@@ -194,7 +194,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         "Notifications ntfy",
         if ntfy { Status::Ok } else { Status::Missing },
         if ntfy {
-            format!("{}/{}", cfg.notifications.ntfy_url.trim_end_matches('/'), cfg.notifications.ntfy_topic)
+            format!(
+                "{} — sujet configuré (afficher avec : helix connect)",
+                cfg.notifications.ntfy_url.trim_end_matches('/')
+            )
         } else {
             "aucun sujet : pas de notification sur Android".to_string()
         },
@@ -385,10 +388,12 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         },
         if https && ntfy {
             format!("prêt : ouvrir {} dans Chrome puis « Installer l'application »", cfg.server.base_url)
-        } else if !https {
-            "il manque HTTPS et/ou ntfy".to_string()
-        } else {
+        } else if !https && ntfy {
+            "HTTPS manquant : la PWA ne peut pas s'installer (ntfy est prêt)".to_string()
+        } else if https {
             "HTTPS prêt, mais pas de notifications (ntfy)".to_string()
+        } else {
+            "il manque HTTPS et un sujet ntfy".to_string()
         },
         if https && ntfy {
             None
