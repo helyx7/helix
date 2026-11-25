@@ -69,6 +69,8 @@ enum SourceCmd {
         category: Option<String>,
     },
     List,
+    /// List the source kinds this build supports.
+    Kinds,
 }
 
 #[tokio::main]
@@ -215,6 +217,11 @@ async fn source(cmd: SourceCmd) -> Result<()> {
                     s.last_status.as_deref().unwrap_or("-"),
                     s.last_sync_at.as_deref().unwrap_or("jamais")
                 );
+            }
+        }
+        SourceCmd::Kinds => {
+            for (kind, description) in helix_ingest::KINDS {
+                println!("{kind:<10} {description}");
             }
         }
     }
