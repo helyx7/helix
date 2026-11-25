@@ -1,0 +1,13 @@
+/target
+/data
+*.db
+*.db-wal
+*.db-shm
+.env
+/config.toml
+web/build
+web/.svelte-kit
+web/node_modules
+.DS_Store
+*.log
+/tmp

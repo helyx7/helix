@@ -1,0 +1,27 @@
+[package]
+name = "helix-ingest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+helix-core = { path = "../core" }
+helix-notify = { path = "../notify" }
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+sqlx.workspace = true
+reqwest.workspace = true
+walkdir.workspace = true
+mime_guess.workspace = true
+async-trait.workspace = true
+sha2.workspace = true
+hex.workspace = true
+url.workspace = true

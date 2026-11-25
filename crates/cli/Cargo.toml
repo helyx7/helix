@@ -1,0 +1,26 @@
+[package]
+name = "helix-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "helix"
+path = "src/main.rs"
+
+[dependencies]
+helix-core = { path = "../core" }
+helix-ingest = { path = "../ingest" }
+helix-notify = { path = "../notify" }
+helix-server = { path = "../server" }
+anyhow.workspace = true
+clap.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+sqlx.workspace = true

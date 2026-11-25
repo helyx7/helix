@@ -1,0 +1,190 @@
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+    #[serde(skip_serializing)]
+    pub password_hash: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Source {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub config: String,
+    pub enabled: i64,
+    pub schedule_hours: i64,
+    pub last_sync_at: Option<String>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Item {
+    pub id: i64,
+    pub source_id: Option<i64>,
+    pub external_id: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: Option<String>,
+    pub body_md: Option<String>,
+    pub url: Option<String>,
+    pub author: Option<String>,
+    pub category: Option<String>,
+    pub labels: Option<String>,
+    pub due_at: Option<String>,
+    pub start_at: Option<String>,
+    pub end_at: Option<String>,
+    pub status: String,
+    pub priority: i64,
+    pub content_hash: Option<String>,
+    pub raw: Option<String>,
+    pub fetched_at: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Document {
+    pub id: i64,
+    pub item_id: Option<i64>,
+    pub title: String,
+    pub path: String,
+    pub mime: Option<String>,
+    pub sha256: String,
+    pub size: i64,
+    pub pages: Option<i64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Annotation {
+    pub id: i64,
+    pub document_id: i64,
+    pub user_id: i64,
+    pub page: i64,
+    pub kind: String,
+    pub rect: Option<String>,
+    pub color: Option<String>,
+    pub note_md: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Note {
+    pub id: i64,
+    pub item_id: Option<i64>,
+    pub document_id: Option<i64>,
+    pub title: String,
+    pub body_md: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Event {
+    pub id: i64,
+    pub item_id: Option<i64>,
+    pub uid: String,
+    pub title: String,
+    pub start_at: String,
+    pub end_at: Option<String>,
+    pub all_day: i64,
+    pub location: Option<String>,
+    pub rrule: Option<String>,
+    pub category: Option<String>,
+    pub labels: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Task {
+    pub id: i64,
+    pub item_id: Option<i64>,
+    pub title: String,
+    pub due_at: Option<String>,
+    pub done_at: Option<String>,
+    pub priority: i64,
+    pub category: Option<String>,
+    pub labels: Option<String>,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Notification {
+    pub id: i64,
+    pub item_id: Option<i64>,
+    pub title: String,
+    pub body: Option<String>,
+    pub channel: String,
+    pub priority: i64,
+    pub scheduled_at: Option<String>,
+    pub sent_at: Option<String>,
+    pub status: String,
+    pub actions: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct SyncRun {
+    pub id: i64,
+    pub source_id: i64,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub status: String,
+    pub items_new: i64,
+    pub items_updated: i64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Category {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub rules: String,
+    pub sort: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Dashboard {
+    pub totals: Totals,
+    pub by_category: Vec<CountRow>,
+    pub by_source: Vec<CountRow>,
+    pub by_kind: Vec<CountRow>,
+    pub per_day: Vec<DayRow>,
+    pub upcoming: Vec<Item>,
+    pub overdue: Vec<Item>,
+    pub recent: Vec<Item>,
+    pub last_runs: Vec<SyncRun>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, FromRow)]
+pub struct Totals {
+    pub items: i64,
+    pub unread: i64,
+    pub documents: i64,
+    pub notes: i64,
+    pub events_upcoming: i64,
+    pub tasks_open: i64,
+    pub tasks_overdue: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct CountRow {
+    pub key: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct DayRow {
+    pub day: String,
+    pub count: i64,
+}

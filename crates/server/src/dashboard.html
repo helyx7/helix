@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>Helix</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#111821; --panel2:#0e141c; --line:#1e2a37;
+    --text:#e6edf3; --muted:#8b98a5; --accent:#5eead4; --accent2:#818cf8;
+    --warn:#fbbf24; --bad:#f87171; --good:#4ade80;
+    --radius:14px; --shadow:0 10px 30px rgba(0,0,0,.35);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(1200px 600px at 80% -10%, #12202b 0%, var(--bg) 55%);color:var(--text)}
+  a{color:var(--accent);text-decoration:none}
+  button{font:inherit;cursor:pointer}
+  .muted{color:var(--muted)}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .row{display:flex;align-items:center;gap:10px}
+  .spread{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .grid{display:grid;gap:14px}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow)}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:3px 9px;font-size:12px;color:var(--muted);background:#0c1219}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .btn{background:#16202b;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 13px;transition:.15s}
+  .btn:hover{border-color:#2c3b4c;background:#1a2531}
+  .btn.primary{background:var(--accent);color:#06231f;border-color:transparent;font-weight:650}
+  .btn.primary:hover{filter:brightness(1.05)}
+  .btn.ghost{background:transparent}
+  .btn.small{padding:5px 9px;font-size:12px;border-radius:8px}
+  input,textarea,select{background:#0a1017;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px 12px;width:100%;font:inherit;outline:none}
+  input:focus,textarea:focus{border-color:#2f4a5c;box-shadow:0 0 0 3px rgba(94,234,212,.08)}
+  h1,h2,h3{margin:0;line-height:1.2}
+  h1{font-size:22px;letter-spacing:-.02em}
+  h2{font-size:15px;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);font-weight:650}
+  .app{display:grid;grid-template-columns:230px 1fr;min-height:100dvh}
+  .side{border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:6px;background:rgba(9,13,18,.6);backdrop-filter:blur(8px)}
+  .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 18px}
+  .logo{width:30px;height:30px;border-radius:9px;background:conic-gradient(from 210deg,var(--accent),var(--accent2),var(--accent));box-shadow:0 0 24px rgba(94,234,212,.25)}
+  .brand b{font-size:17px;letter-spacing:-.02em}
+  .nav{display:flex;flex-direction:column;gap:4px}
+  .nav button{display:flex;align-items:center;gap:10px;text-align:left;background:transparent;border:0;color:var(--muted);padding:10px 11px;border-radius:10px;font-size:14px}
+  .nav button:hover{background:#101821;color:var(--text)}
+  .nav button.on{background:#13202a;color:var(--text);box-shadow:inset 0 0 0 1px #1d3341}
+  .nav .ico{width:18px;text-align:center;opacity:.9}
+  .sidefoot{margin-top:auto;font-size:12px;color:var(--muted);padding:10px}
+  main{padding:26px 30px 60px;max-width:1180px;width:100%}
+  .top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px}
+  .statgrid{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .stat .n{font-size:30px;font-weight:700;letter-spacing:-.03em;margin-top:6px}
+  .stat .l{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .two{grid-template-columns:1.25fr .75fr}
+  .bars{display:flex;align-items:flex-end;gap:4px;height:110px;margin-top:10px}
+  .bars .b{flex:1;background:linear-gradient(180deg,var(--accent),#1f6f68);border-radius:4px 4px 2px 2px;min-height:2px;opacity:.85}
+  .bars .b:hover{opacity:1}
+  .list{display:flex;flex-direction:column}
+  .item{display:flex;gap:12px;align-items:flex-start;padding:12px 4px;border-bottom:1px solid #16202b}
+  .item:last-child{border-bottom:0}
+  .item .t{font-weight:600;font-size:14px;line-height:1.35}
+  .item .s{font-size:12px;color:var(--muted);margin-top:3px}
+  .item .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+  .empty{color:var(--muted);padding:26px 6px;text-align:center;font-size:14px}
+  .calgroup{margin-bottom:18px}
+  .calday{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px}
+  .ev{display:flex;gap:12px;align-items:baseline;padding:10px 0;border-bottom:1px solid #16202b}
+  .ev time{font-variant-numeric:tabular-nums;color:var(--accent);font-size:13px;min-width:52px}
+  .overlay{position:fixed;inset:0;background:rgba(3,6,10,.66);backdrop-filter:blur(4px);display:flex;justify-content:flex-end;z-index:50}
+  .sheet{width:min(560px,100%);height:100%;background:var(--panel);border-left:1px solid var(--line);padding:24px;overflow:auto}
+  .sheet h3{font-size:20px;margin-bottom:10px}
+  .prose{white-space:pre-wrap;line-height:1.55;font-size:14px;color:#cfd8e3}
+  .login{min-height:100dvh;display:grid;place-items:center;padding:24px}
+  .login .card{width:min(380px,100%);padding:26px}
+  .err{color:var(--bad);font-size:13px;min-height:18px}
+  .mobile{display:none}
+  @media (max-width:900px){
+    .app{grid-template-columns:1fr}
+    .side{position:fixed;bottom:0;left:0;right:0;top:auto;flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:8px;z-index:40;background:#0a0f15}
+    .brand,.sidefoot{display:none}
+    .nav{flex-direction:row;justify-content:space-around;width:100%}
+    .nav button{flex-direction:column;gap:4px;font-size:10px;padding:7px 6px}
+    .nav .ico{font-size:17px}
+    main{padding:18px 16px 92px}
+    .statgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .two{grid-template-columns:1fr}
+    .top{flex-direction:column;align-items:flex-start}
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const root = document.getElementById('root');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state = { view: 'dashboard', user: null, cfg: null, timer: null };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+  if (res.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  if (!res.ok) { let t = await res.text(); throw new Error(t || res.statusText); }
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('json') ? res.json() : res.text();
+}
+
+function showLogin(msg = '') {
+  root.innerHTML = `
+    <div class="login">
+      <form class="card" id="login">
+        <div class="brand" style="padding:0 0 18px"><div class="logo"></div><b>Helix</b></div>
+        <h1 style="font-size:20px;margin-bottom:4px">Connexion</h1>
+        <p class="muted" style="font-size:13px;margin:0 0 18px">Ton hub personnel.</p>
+        <label class="muted" style="font-size:12px">Utilisateur</label>
+        <input name="username" autocomplete="username" style="margin:6px 0 12px" autofocus>
+        <label class="muted" style="font-size:12px">Mot de passe</label>
+        <input name="password" type="password" autocomplete="current-password" style="margin:6px 0 12px">
+        <div class="err" id="lerr">${esc(msg)}</div>
+        <button class="btn primary" style="width:100%;margin-top:8px">Entrer</button>
+      </form>
+    </div>`;
+  document.getElementById('login').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api('/api/login', { method: 'POST', body: JSON.stringify({ username: f.get('username'), password: f.get('password') }) });
+      boot();
+    } catch (err) { document.getElementById('lerr').textContent = 'Identifiants invalides'; }
+  };
+}
+
+function showApp() {
+  root.innerHTML = `
+    <div class="app">
+      <aside class="side">
+        <div class="brand"><div class="logo"></div><b>Helix</b></div>
+        <nav class="nav" id="nav">
+          <button data-v="dashboard" class="on"><span class="ico">◈</span>Tableau</button>
+          <button data-v="inbox"><span class="ico">▤</span>Boîte</button>
+          <button data-v="calendar"><span class="ico">▦</span>Calendrier</button>
+          <button data-v="documents"><span class="ico">◫</span>Documents</button>
+          <button data-v="notes"><span class="ico">✎</span>Notes</button>
+          <button data-v="settings"><span class="ico">⚙</span>Réglages</button>
+        </nav>
+        <div class="sidefoot"><span id="who"></span><br><span class="mono" id="clock"></span></div>
+      </aside>
+      <main><div id="view"></div></main>
+    </div>`;
+  document.getElementById('nav').onclick = (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (b) navigate(b.dataset.v);
+  };
+  document.getElementById('who').textContent = state.user?.username || '';
+  setInterval(() => { const c = document.getElementById('clock'); if (c) c.textContent = new Date().toLocaleTimeString('fr-CH', {hour:'2-digit',minute:'2-digit'}); }, 1000);
+  navigate('dashboard');
+  if (state.timer) clearInterval(state.timer);
+  state.timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
+  try {
+    const es = new EventSource('/api/stream');
+    es.addEventListener('refresh', () => refresh());
+  } catch (_) {}
+}
+
+function navigate(v) {
+  state.view = v;
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  refresh();
+}
+
+function refresh() {
+  if (state.view === 'dashboard') return viewDashboard();
+  if (state.view === 'inbox') return viewInbox();
+  if (state.view === 'calendar') return viewCalendar();
+  if (state.view === 'documents') return viewDocuments();
+  if (state.view === 'notes') return viewNotes();
+  if (state.view === 'settings') return viewSettings();
+}
+
+async function viewDashboard() {
+  const v = document.getElementById('view');
+  v.innerHTML = `<div class="empty">Chargement…</div>`;
+  try {
+    const [d, cfg] = await Promise.all([api('/api/dashboard'), api('/api/config')]);
+    state.cfg = cfg;
+    const max = Math.max(1, ...d.per_day.map(x => x.count));
+    const bars = d.per_day.map(x => `<div class="b" style="height:${Math.round(100*x.count/max)}%" title="${esc(x.day)}: ${x.count}"></div>`).join('');
+    const cats = d.by_category.map(c => `<div class="spread" style="padding:7px 0;border-bottom:1px solid #16202b"><span class="row"><span class="dot" style="background:${catColor(c.key)}"></span>${esc(c.key)}</span><b>${c.count}</b></div>`).join('');
+    v.innerHTML = `
+      <div class="top">
+        <div><h1>Tableau de bord</h1><div class="muted" style="font-size:13px;margin-top:4px">${d.totals.items} éléments · dernière synchro ${d.last_runs[0]?.finished_at ? new Date(d.last_runs[0].finished_at).toLocaleString('fr-CH') : 'jamais'}</div></div>
+        <div class="row"><button class="btn" onclick="refresh()">Rafraîchir</button><button class="btn primary" onclick="syncAll(this)">Synchroniser</button></div>
+      </div>
+      <div class="grid statgrid" style="margin-bottom:14px">
+        ${stat(d.totals.items,'Éléments')}${stat(d.totals.unread,'Non lus')}${stat(d.totals.tasks_open,'Tâches')}${stat(d.totals.documents,'Documents')}${stat(d.totals.tasks_overdue,'En retard', d.totals.tasks_overdue ? 'var(--bad)' : '')}
+      </div>
+      <div class="grid two">
+        <section class="card">
+          <div class="spread"><h2>Flux (30 jours)</h2><span class="chip">${d.per_day.reduce((a,b)=>a+b.count,0)} nouveaux</span></div>
+          <div class="bars">${bars || '<div class="empty">Aucune donnée</div>'}</div>
+        </section>
+        <section class="card">
+          <h2>Par catégorie</h2>
+          <div style="margin-top:8px">${cats || '<div class="empty">Rien encore</div>'}</div>
+        </section>
+      </div>
+      <div class="grid two" style="margin-top:14px">
+        <section class="card">
+          <div class="spread"><h2>À venir</h2><span class="chip">${d.upcoming.length}</span></div>
+          <div class="list">${d.upcoming.map(itemRow).join('') || '<div class="empty">Rien de prévu</div>'}</div>
+        </section>
+        <section class="card">
+          <div class="spread"><h2>En retard</h2><span class="chip" style="color:var(--bad)">${d.overdue.length}</span></div>
+          <div class="list">${d.overdue.map(itemRow).join('') || '<div class="empty">Aucun retard</div>'}</div>
+        </section>
+      </div>
+      <section class="card" style="margin-top:14px">
+        <div class="spread"><h2>Derniers éléments</h2><span class="chip">${d.recent.length}</span></div>
+        <div class="list">${d.recent.map(itemRow).join('') || '<div class="empty">La boîte est vide</div>'}</div>
+      </section>`;
+  } catch (e) { v.innerHTML = `<div class="empty">Erreur: ${esc(e.message)}</div>`; }
+}
+
+function stat(n, l, color) {
+  return `<div class="card stat"><div class="l">${esc(l)}</div><div class="n" ${color?`style="color:${color}"`:''}>${n}</div></div>`;
+}
+function catColor(name) {
+  const map = {'École':'#5b8def','Travail':'#e0a458','Administratif':'#9b7ede','Projets':'#4fb286','Personnel':'#e06c75','Urgent':'#d9534f','À trier':'#7d8590'};
+  return map[name] || '#7d8590';
+}
+function fmtDate(s) {
+  if (!s) return '';
+  try { return new Date(s).toLocaleString('fr-CH', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }); } catch { return s; }
+}
+function itemRow(i) {
+  return `<div class="item" onclick="openItem(${i.id})" style="cursor:pointer">
+    <div style="flex:1">
+      <div class="t">${esc(i.title)}</div>
+      <div class="s">${esc(i.summary || i.body_md || '').slice(0,150)}</div>
+      <div class="meta">
+        <span class="chip"><span class="dot" style="background:${catColor(i.category)}"></span>${esc(i.category || 'À trier')}</span>
+        <span class="chip">${esc(i.kind)}</span>
+        ${i.due_at ? `<span class="chip" style="color:var(--warn)">${fmtDate(i.due_at)}</span>` : ''}
+      </div>
+    </div>
+  </div>`;
+}
+
+async function openItem(id) {
+  const d = await api('/api/items/' + id);
+  const i = d.item;
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+  overlay.innerHTML = `<div class="sheet">
+    <div class="spread" style="margin-bottom:16px"><span class="chip">${esc(i.kind)} · ${esc(i.category || 'À trier')}</span><button class="btn small" onclick="this.closest('.overlay').remove()">Fermer</button></div>
+    <h3>${esc(i.title)}</h3>
+    <div class="muted" style="font-size:12px;margin:8px 0 16px">${i.author ? esc(i.author)+' · ' : ''}${fmtDate(i.fetched_at)}${i.url ? ' · <a href="'+esc(i.url)+'" target="_blank" rel="noreferrer">source</a>' : ''}</div>
+    <div class="prose">${esc(i.body_md || i.summary || 'Pas de contenu.')}</div>
+    ${d.documents.length ? `<h2 style="margin:22px 0 8px">Documents</h2>${d.documents.map(x=>`<div class="item"><a href="/api/documents/${x.id}/file" target="_blank">${esc(x.title)}</a><span class="muted" style="font-size:12px">${(x.size/1024).toFixed(0)} Ko</span></div>`).join('')}` : ''}
+    <div class="row" style="margin-top:22px">
+      <button class="btn" onclick="markRead(${i.id}, this)">Marquer lu</button>
+      <button class="btn" onclick="addNote(${i.id})">Ajouter une note</button>
+    </div>
+  </div>`;
+  document.body.appendChild(overlay);
+}
+async function markRead(id, btn) {
+  await api('/api/items/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'read' }) });
+  btn.textContent = 'Lu ✓';
+  btn.disabled = true;
+}
+async function addNote(itemId) {
+  const body = prompt('Note :');
+  if (!body) return;
+  await api('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Note', body_md: body, item_id: itemId }) });
+  alert('Note enregistrée');
+}
+async function syncAll(btn) {
+  btn.disabled = true; btn.textContent = 'Synchro…';
+  try { await api('/api/sources'); } catch (_) {}
+  const sources = await api('/api/sources');
+  for (const s of sources) { if (s.enabled) await api('/api/sources/'+s.id+'/sync', { method: 'POST' }); }
+  setTimeout(() => { btn.disabled = false; btn.textContent = 'Synchroniser'; refresh(); }, 1500);
+}
+
+async function viewInbox() {
+  const v = document.getElementById('view');
+  v.innerHTML = `
+    <div class="top"><div><h1>Boîte</h1><div class="muted" style="font-size:13px;margin-top:4px">Tout ce qui est arrivé, cherchable.</div></div></div>
+    <div class="card" style="margin-bottom:14px"><input id="q" placeholder="Rechercher (titre, contenu, expéditeur)…"></div>
+    <div class="card"><div class="list" id="items"><div class="empty">Chargement…</div></div></div>`;
+  const load = async () => {
+    const q = document.getElementById('q').value.trim();
+    const items = await api('/api/items?limit=100' + (q ? '&q=' + encodeURIComponent(q) : ''));
+    document.getElementById('items').innerHTML = items.map(itemRow).join('') || '<div class="empty">Aucun résultat</div>';
+  };
+  let t; document.getElementById('q').oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
+  load();
+}
+
+async function viewCalendar() {
+  const v = document.getElementById('view');
+  v.innerHTML = `<div class="top"><div><h1>Calendrier</h1><div class="muted" style="font-size:13px;margin-top:4px">Événements et échéances à venir.</div></div></div><div id="cal"><div class="empty">Chargement…</div></div>`;
+  const events = await api('/api/events');
+  const groups = {};
+  for (const e of events) {
+    const d = new Date(e.start_at);
+    const key = d.toLocaleDateString('fr-CH', { weekday:'long', day:'2-digit', month:'long' });
+    (groups[key] ||= []).push(e);
+  }
+  const html = Object.entries(groups).map(([day, evs]) => `
+    <section class="calgroup"><div class="calday">${esc(day)}</div>
+      <div class="card">${evs.map(e => `<div class="ev"><time>${e.all_day ? 'jour' : new Date(e.start_at).toLocaleTimeString('fr-CH',{hour:'2-digit',minute:'2-digit'})}</time><div><div style="font-weight:600">${esc(e.title)}</div>${e.location?`<div class="muted" style="font-size:12px">${esc(e.location)}</div>`:''}</div></div>`).join('')}</div>
+    </section>`).join('');
+  document.getElementById('cal').innerHTML = html || '<div class="card"><div class="empty">Aucun événement</div></div>';
+}
+
+async function viewDocuments() {
+  const v = document.getElementById('view');
+  v.innerHTML = `<div class="top"><div><h1>Documents</h1><div class="muted" style="font-size:13px;margin-top:4px">Fichiers importés et consultables.</div></div></div><div class="card"><div class="list" id="docs"><div class="empty">Chargement…</div></div></div>`;
+  const docs = await api('/api/documents');
+  document.getElementById('docs').innerHTML = docs.map(d => `
+    <div class="item"><div style="flex:1"><div class="t"><a href="/api/documents/${d.id}/file" target="_blank">${esc(d.title)}</a></div>
+    <div class="s">${esc(d.mime || 'fichier')} · ${(d.size/1024).toFixed(0)} Ko</div></div></div>`).join('') || '<div class="empty">Aucun document</div>';
+}
+
+async function viewNotes() {
+  const v = document.getElementById('view');
+  v.innerHTML = `<div class="top"><div><h1>Notes</h1><div class="muted" style="font-size:13px;margin-top:4px">Tes annotations personnelles.</div></div></div>
+    <div class="card" style="margin-bottom:14px"><input id="nt" placeholder="Titre" style="margin-bottom:8px"><textarea id="nb" rows="4" placeholder="Écrire en Markdown…"></textarea><div class="row" style="margin-top:8px;justify-content:flex-end"><button class="btn primary" onclick="saveNote()">Enregistrer</button></div></div>
+    <div class="card"><div class="list" id="notes"><div class="empty">Chargement…</div></div></div>`;
+  const notes = await api('/api/notes');
+  document.getElementById('notes').innerHTML = notes.map(n => `<div class="item"><div><div class="t">${esc(n.title)}</div><div class="s">${esc(n.body_md).slice(0,200)}</div></div></div>`).join('') || '<div class="empty">Aucune note</div>';
+}
+async function saveNote() {
+  const title = document.getElementById('nt').value.trim() || 'Note';
+  const body_md = document.getElementById('nb').value;
+  if (!body_md.trim()) return;
+  await api('/api/notes', { method: 'POST', body: JSON.stringify({ title, body_md }) });
+  viewNotes();
+}
+
+async function viewSettings() {
+  const v = document.getElementById('view');
+  const [cfg, sources, settings] = await Promise.all([api('/api/config'), api('/api/sources'), api('/api/settings')]);
+  state.cfg = cfg;
+  v.innerHTML = `<div class="top"><div><h1>Réglages</h1><div class="muted" style="font-size:13px;margin-top:4px">Connexions, calendrier et notifications.</div></div></div>
+    <div class="grid two">
+      <section class="card"><h2>Calendrier (ICS)</h2><p class="muted" style="font-size:13px">Abonne ton téléphone à cette URL dans ton app calendrier.</p>
+        <div class="row"><input class="mono" id="calurl" readonly value="${esc(cfg.calendar_url)}"><button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('calurl').value)">Copier</button></div>
+        <p class="muted" style="font-size:12px;margin-top:10px">Fuseau : ${esc(cfg.timezone)} · synchro toutes les ${cfg.sync_interval_hours} h</p>
+      </section>
+      <section class="card"><h2>Notifications</h2><p class="muted" style="font-size:13px">ntfy : ${cfg.ntfy_configured ? 'configuré' : 'non configuré (édite config.toml)'}.</p>
+        <button class="btn" onclick="testNotify(this)">Envoyer un test</button>
+      </section>
+    </div>
+    <section class="card" style="margin-top:14px"><div class="spread"><h2>Sources</h2><span class="chip">${sources.length}</span></div>
+      <div class="list">${sources.map(s => `<div class="item"><div style="flex:1"><div class="t">${esc(s.name)}</div><div class="s">${esc(s.kind)} · ${s.last_status || 'jamais'} · ${s.last_sync_at ? fmtDate(s.last_sync_at) : 'jamais'}</div>${s.last_error?`<div class="s" style="color:var(--bad)">${esc(s.last_error)}</div>`:''}</div><button class="btn small" onclick="syncOne(${s.id},this)">Sync</button></div>`).join('') || '<div class="empty">Aucune source. Ajoute-en avec <span class="mono">helix source add-local</span>.</div>'}</div>
+    </section>
+    <section class="card" style="margin-top:14px"><h2>Réglages bruts</h2><pre class="mono" style="font-size:12px;color:var(--muted);white-space:pre-wrap">${esc(JSON.stringify(settings, null, 2))}</pre></section>`;
+}
+async function testNotify(btn) {
+  btn.disabled = true;
+  try { await api('/api/notifications/test', { method: 'POST' }); btn.textContent = 'Envoyé ✓'; }
+  catch (e) { btn.textContent = 'Échec'; }
+  setTimeout(() => { btn.disabled = false; btn.textContent = 'Envoyer un test'; }, 1800);
+}
+async function syncOne(id, btn) {
+  btn.disabled = true; btn.textContent = '…';
+  await api('/api/sources/'+id+'/sync', { method: 'POST' });
+  setTimeout(() => { btn.disabled = false; btn.textContent = 'Sync'; refresh(); }, 1200);
+}
+
+async function boot() {
+  try {
+    state.user = await api('/api/me');
+    showApp();
+  } catch (e) {
+    if (e.message !== 'unauthorized') showLogin(e.message);
+  }
+}
+boot();
+</script>
+</body>
+</html>

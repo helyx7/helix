@@ -1,0 +1,26 @@
+# Modèle /etc/wireguard/wg0.conf — ne pas committer de vraies clés.
+#
+# Génération :
+#   umask 077
+#   wg genkey | tee server.key | wg pubkey > server.pub
+#   wg genkey | tee iphone.key | wg pubkey > iphone.pub
+#
+# Rediriger UDP 51820 vers le Pi sur le routeur, réserver son IP en DHCP.
+
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = REPLACE_WITH_SERVER_PRIVATE_KEY
+# Le Pi route aussi vers le LAN si besoin (optionnel) :
+# PostUp   = iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT
+# PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT
+
+[Peer]
+# iPhone 12
+PublicKey = REPLACE_WITH_IPHONE_PUBLIC_KEY
+AllowedIPs = 10.8.0.2/32
+
+[Peer]
+# PC maison (CachyOS)
+PublicKey = REPLACE_WITH_HOME_PC_PUBLIC_KEY
+AllowedIPs = 10.8.0.3/32
