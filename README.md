@@ -4,9 +4,10 @@ Hub personnel auto-hébergé : agrège Outlook, Teams, SharePoint, Moodle et un
 vault Obsidian, puis expose un tableau de bord web/PWA, un calendrier, des
 documents annotables, des notes et des notifications.
 
-Tout est en Rust (axum + SQLite) sauf l'interface, volontairement sans
-dépendance : un seul fichier HTML servi par le binaire pour l'instant, une PWA
-SvelteKit ensuite.
+Backend Rust (axum + SQLite) ; interface web/PWA sans dépendances npm, embarquée
+dans le binaire Rust. L'app s'installe depuis Chrome/Android et Safari/iOS.
+Le shell reste fixe comme une application ; les longues listes défilent dans le
+contenu, sans défilement global de la page.
 
 ## État
 
@@ -16,11 +17,14 @@ SvelteKit ensuite.
 | Ingestion dossier local + flux ICS | fonctionnel |
 | Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
-| Notifications bureau + ntfy | envoi + rappels 7/3/1 + heures calmes |
+| Notifications bureau + ntfy | rappels 7/3/1 + push si retard + heures calmes |
+| Tâches | créer, filtrer, reporter, terminer, garder en retard ou retirer de Helix |
+| Interface PWA responsive | Today-first, thème rouge/noir, shell fixe, vue hors ligne |
+| Rappel d’échéance dépassée | notification ntfy verrouillage Android (serveur allumé requis) |
 | Ingestion Microsoft Graph (Outlook/Teams/SharePoint) | à faire (plan B ICS déjà là) |
 | Ingestion Moodle (token/ICS) | ICS prêt, à brancher |
 | Export Obsidian | à faire |
-| PWA SvelteKit | à faire |
+| APK Android natif | pas encore ; PWA installable disponible |
 
 ## Installation
 

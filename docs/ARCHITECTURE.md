@@ -34,7 +34,7 @@ défaut), plus un déclenchement manuel par source depuis l'UI ou la CLI.
 | `helix-core` | config, chemins, pool SQLite, migrations, modèles, auth, ICS | aucune I/O réseau |
 | `helix-ingest` | fetchers, normalisation, dédup, blobs, catégories, runs | aucune route HTTP |
 | `helix-notify` | envoi ntfy et bureau, heures calmes | ne décide pas *quand* notifier |
-| `helix-server` | routes axum, sessions, SSE, export ICS, UI HTML | aucune synchro directe |
+| `helix-server` | routes axum, sessions, SSE, export ICS, shell PWA | aucune synchro directe |
 | `helix-cli` | binaire `helix`, commandes, boucle de fond | aucune logique métier propre |
 
 Règle de dépendance : `cli → server → ingest → notify → core`. Aucun retour en
@@ -53,8 +53,11 @@ arrière.
    - insère ou met à jour `items` ;
    - écrit les fichiers dans `blobs/<sha256>` et une ligne `documents` ;
    - crée/met à jour `events` si `event_uid` est présent ;
-   - crée une `tasks` si `due_at` est présent et que ce n'est pas un événement ;
-   - crée une ligne `notifications` (`pending`) pour un nouvel item.
+   - crée/met à jour une `tasks` liée si `due_at` est présent et que ce n'est pas un événement ;
+     une tâche source suit les changements tant qu'elle est ouverte et non
+     modifiée par l'utilisateur ;
+   - le worker de rappels crée séparément les notifications `pending` pour les
+     tâches à échéance.
 5. Le run est clôturé (`ok` ou `error`), `sources.last_*` est mis à jour.
 6. Les échéances à moins de 7 jours déclenchent une notification immédiate.
 7. `broadcast` envoie `refresh` aux onglets ouverts via SSE.
@@ -77,7 +80,7 @@ Propriétés importantes :
 | `annotations` | surlignage/note par page de document (schéma prêt, UI à faire) |
 | `notes` | notes personnelles Markdown, liées à un item ou un document |
 | `events` | calendrier, UID stable pour l'export ICS |
-| `tasks` | échéances, priorité, statut |
+| `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`) et `managed_by_source` ; `dismissed` masque la tâche sans effacer la source |
 | `notifications` | file d'envoi (canal, priorité, planification) |
 | `sync_runs` | historique de synchro par source |
 | `categories` | nom, couleur, règles (liste de mots-clés) |
@@ -85,8 +88,25 @@ Propriétés importantes :
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
 | `items_fts` | index FTS5 maintenu par triggers |
 
-Migrations : `crates/core/migrations/0001_init.sql`, appliquées par sqlx au
-démarrage. Ne jamais modifier une migration déjà livrée.
+Migrations : `crates/core/migrations/0001_*.sql` à `0004_*.sql`, appliquées
+par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
+
+## Cycle des tâches
+
+- `open` : tâche active. Si son échéance est passée, elle apparaît dans la
+  file de décision à chaque nouvelle ouverture de l'app.
+- `late` : l'utilisateur a choisi « Garder en retard ». Elle reste active,
+  mais ne redemande pas la même décision à chaque ouverture.
+- `done` : terminée, avec `done_at`.
+- `dismissed` : retirée de la liste Helix. L'élément importé, le document et la
+  source externe restent intacts.
+
+Reporter une tâche exige une date future, remet son statut à `open` et annule
+les rappels en attente liés à l'ancienne échéance. Une tâche reliée à une
+source (`managed_by_source = 1`) suit ses mises à jour tant qu'elle est ouverte;
+modifier son titre ou sa date la rend gérée par l'utilisateur, et la synchro
+ne l'écrase plus. Les rappels sont dédupliqués par tâche, échéance et nombre de
+jours d'avance.
 
 ## API HTTP
 
@@ -95,6 +115,7 @@ Publiques :
 | Route | Rôle |
 |---|---|
 | `GET /` | UI (HTML embarqué) |
+| `GET /app.css`, `GET /app.js` | styles et interface PWA embarqués |
 | `GET /healthz` | sonde de vie |
 | `POST /api/login` | session cookie `helix_session` |
 | `GET /cal/{token}/helix.ics` | abonnement calendrier en lecture seule |
@@ -110,7 +131,11 @@ Authentifiées (cookie) :
 | `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
 | `GET /api/events?from=&to=` | calendrier |
-| `GET /api/tasks`, `GET /api/documents` | listes |
+| `GET /api/tasks?view=active|review|late|done|dismissed|history|all` | listes et files de décision |
+| `POST /api/tasks` | créer une tâche manuelle ou liée à un élément |
+| `PATCH /api/tasks/{id}` | modifier une tâche active |
+| `POST /api/tasks/{id}/action` | `complete`, `keep_overdue`, `reschedule`, `dismiss` |
+| `GET /api/documents` | liste des documents |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes |
 | `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |
@@ -131,11 +156,22 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 - **heures calmes** : fenêtre `HH:MM` qui peut traverser minuit ; une
   notification de priorité ≥ 4 passe quand même.
 
-Limite actuelle : le worker tourne toutes les 5 minutes dans `helix serve`. Il
-crée les rappels 7/3/1 jours avant chaque tâche ouverte (clé
-`task:<id>:<jours>`), puis envoie les lignes `pending` échues. Les heures calmes
-laissent les rappels de priorité < 4 en attente au lieu de les perdre. Pas
-encore de digest quotidien groupé ni de préférence par catégorie.
+Le worker tourne toutes les 5 minutes dans `helix serve`. Il crée les rappels
+7/3/1 jours avant chaque tâche ouverte et envoie une notification ntfy
+prioritaire à la première échéance dépassée (dédupliquée par tâche + date).
+Elle peut s'afficher sur l'écran verrouillé Android même si la PWA est fermée;
+son lien ouvre Helix sur `base_url`. Les heures calmes laissent les rappels de
+priorité < 4 en attente au lieu de les perdre. Pas encore de digest quotidien
+groupé ni de préférence par catégorie.
+
+## PWA et indisponibilité du serveur
+
+`/` sert le shell HTML; `/app.css`, `/app.js`, manifeste, icônes et service worker
+sont intégrés au binaire. Le service worker met en cache uniquement ce shell
+statique, jamais `/api/*` ni les données privées. Si l'hôte est arrêté, l'app
+installée affiche une page hors ligne avec vérification Tailscale et bouton
+Réessayer; elle ne prétend pas afficher les dernières données à jour. Le
+document garde le viewport fixe et laisse défiler uniquement la zone de contenu.
 
 ## Checklist de préparation
 
@@ -145,7 +181,7 @@ par `helix doctor`, `helix connect` et l'écran Réglages de l'UI. Trois états 
 - **Missing** (✗) : une action est nécessaire pour que la promesse soit tenue
   (compte absent, aucune source, pas de HTTPS, pas de ntfy, pas de sauvegarde).
 - **Warn** (!) : optionnel, recommandé, ou bloqué par un tiers (Graph en attente
-  de consentement, planificateur à venir, sauvegarde non copiée hors site).
+  de consentement, sauvegarde non copiée hors site).
 - **Ok** (✓) : vérifié.
 
 Chaque contrôle porte une `action` concrète. Ils couvrent : configuration,
@@ -185,10 +221,12 @@ et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
 
 ## Dette connue
 
-- UI HTML monolithique : à remplacer par SvelteKit (PWA, mode hors ligne).
-- Pas de scheduler de notifications, pas de digest.
+- PWA en HTML/CSS/JS embarqués; SvelteKit reste une option future, APK Android
+  natif non construit.
+- Pas de digest quotidien groupé.
 - Pas d'export Obsidian.
 - `resolve_path` et `default_lead_days` sont inutilisés.
-- Pas de tests d'intégration HTTP (le smoke test est manuel).
+- L'API des tâches a un test HTTP de cycle de vie; les autres routes n'ont pas
+  encore de tests d'intégration dédiés.
 - `secrets` n'est pas encore branché.
 - L'ingestion Obsidian passe par `local` : frontmatter et wikilinks non traités.

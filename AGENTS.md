@@ -10,8 +10,9 @@ Moodle et un vault Obsidian, puis expose un tableau de bord web/PWA, un
 calendrier, des documents annotables, des notes et des notifications.
 
 - **Backend** : Rust 2024, axum 0.8, SQLite via sqlx (WAL), tokio.
-- **Frontend actuel** : un seul fichier HTML servi par le binaire
-  (`crates/server/src/dashboard.html`). La PWA SvelteKit viendra ensuite.
+- **Frontend actuel** : shell HTML (`crates/server/src/dashboard.html`), CSS/JS
+  séparés dans `crates/server/assets/`, intégrés dans le binaire Rust.
+  PWA Android/iOS installable ; APK natif pas encore construit.
 - **Cible** : Raspberry Pi 4 8 Go, Debian, WireGuard + Tailscale, Caddy.
 - **Langue** : interface et messages d'erreur en français ; code et identifiants
   en anglais.
@@ -59,7 +60,8 @@ cargo run -p helix-cli -- serve --port 8799
 | `crates/ingest` | moteur de synchro (dédup, blobs, catégories, runs) |
 | `crates/ingest/src/sources/` | **un fichier par type de source** + registre |
 | `crates/notify` | ntfy + notifications bureau + heures calmes |
-| `crates/server` | API axum, auth de session, SSE, export ICS, UI actuelle |
+| `crates/server` | API axum, auth de session, SSE, export ICS, shell PWA |
+| `crates/server/assets` | CSS, JavaScript, manifeste, service worker et icônes PWA |
 | `crates/cli` | binaire `helix` (serve, user, source, sync, doctor) |
 | `deploy/` | unité systemd, Caddyfile, modèle WireGuard |
 | `docs/` | architecture, ajout de source, décisions, matériel, accès distant |
@@ -104,14 +106,18 @@ La procédure complète, avec exemple compilable, est dans
 ## État réel (à tenir à jour)
 
 Fait : config, schéma, auth, ICS, ingestion dossier local + ICS, dédup, blobs,
-catégories par règles, API complète, export ICS, UI HTML, ntfy, tests,
+catégories par règles, API complète, export ICS, PWA Today-first
+(desktop/Android, shell fixe, thème rouge/noir), cycle de tâches (créer,
+décider en retard, reporter, terminer, retirer sans effacer la source), ntfy,
+rappel push au verrouillage pour les échéances dépassées, écran hors ligne,
+tests,
 checklist de préparation (`helix doctor`, `/api/readiness`), scripts
 install/update/backup/first-run, guide Android, PWA installable (manifeste,
 icônes, service worker), rappels 7/3/1 avec heures calmes.
 
 Pas encore fait : ingestion Microsoft Graph, kind `obsidian` dédié (frontmatter,
-wikilinks, tâches), export Obsidian, PWA SvelteKit, sauvegardes hors site
-automatiques, digest quotidien groupé.
+wikilinks, tâches), export Obsidian, APK Android natif, PWA SvelteKit,
+sauvegardes hors site automatiques, digest quotidien groupé.
 
 ## Pièges connus
 

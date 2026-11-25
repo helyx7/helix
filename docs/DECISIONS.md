@@ -34,20 +34,24 @@ déduplication naturelle des pièces jointes identiques, intégrité vérifiable
 **Conséquence** : pas d'écriture concurrente massive (inutile ici) ; il faut
 désactiver la mise en veille du disque et sauvegarder avec `.backup`.
 
-## ADR-003 — Une UI HTML servie par le binaire, puis SvelteKit
+## ADR-003 — Une PWA sans chaîne de build front
 
 **Contexte** : il faut une interface utilisable tout de suite, puis une PWA
 installable sur Android et iOS.
 
-**Décision** : pour l'instant `crates/server/src/dashboard.html`, sans build
-front. Ensuite `web/` en SvelteKit, servi par le même binaire (assets statiques),
-avec manifest et service worker.
+**Décision** : `crates/server/src/dashboard.html` fournit le shell HTML ;
+`crates/server/assets/dashboard.css` et `dashboard.js` portent l'interface.
+Le serveur les embarque avec `include_str!`, avec manifeste, icônes et service
+worker. La PWA s'installe comme application autonome; pas d'APK natif pour
+l'instant.
 
-**Pourquoi** : zéro outil front tant que le modèle de données bouge ; SvelteKit
-donne la PWA, le routage et le hors-ligne sans alourdir le backend.
+**Pourquoi** : zéro dépendance npm ni étape de compilation front à maintenir sur
+le Raspberry Pi ; la PWA donne l'installation, le plein écran et le shell hors
+ligne.
 
-**Conséquence** : l'UI actuelle est un monolithe à remplacer, pas à faire
-grandir.
+**Conséquence** : les fichiers front restent simples et servis depuis le même
+binaire. SvelteKit ou un wrapper TWA pourront être ajoutés si les limites de la
+PWA deviennent concrètes.
 
 ## ADR-004 — Sources normalisées derrière un registre
 

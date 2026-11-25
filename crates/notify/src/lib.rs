@@ -76,17 +76,36 @@ impl Notifier {
             tracing::debug!("quiet hours, skipping notification: {}", n.title);
             return Ok(());
         }
+        let mut attempted = false;
+        let mut delivered = false;
+        let mut errors = Vec::new();
         if self.cfg.desktop {
-            if let Err(e) = self.desktop(n).await {
-                tracing::warn!("desktop notification failed: {e}");
+            attempted = true;
+            match self.desktop(n).await {
+                Ok(()) => delivered = true,
+                Err(e) => {
+                    tracing::warn!("desktop notification failed: {e}");
+                    errors.push(format!("bureau: {e}"));
+                }
             }
         }
         if self.ntfy_configured() {
-            if let Err(e) = self.ntfy(n).await {
-                tracing::warn!("ntfy notification failed: {e}");
+            attempted = true;
+            match self.ntfy(n).await {
+                Ok(()) => delivered = true,
+                Err(e) => {
+                    tracing::warn!("ntfy notification failed: {e}");
+                    errors.push(format!("ntfy: {e}"));
+                }
             }
         }
-        Ok(())
+        if delivered {
+            return Ok(());
+        }
+        if !attempted {
+            anyhow::bail!("aucun canal de notification n'est configuré");
+        }
+        anyhow::bail!("échec de tous les canaux de notification : {}", errors.join(", "))
     }
 
     async fn desktop(&self, n: &Notice) -> Result<()> {
@@ -176,6 +195,8 @@ fn header_safe(s: &str) -> String {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
 
     fn at(h: u32, m: u32) -> chrono::DateTime<Local> {
         Local.with_ymd_and_hms(2026, 11, 25, h, m, 0).unwrap()
@@ -208,5 +229,58 @@ mod tests {
     fn bad_times_never_mute() {
         assert!(!in_quiet_window(at(3, 0), "", ""));
         assert!(!in_quiet_window(at(3, 0), "nope", "07:00"));
+    }
+
+    #[tokio::test]
+    async fn ntfy_push_includes_priority_and_open_app_link() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                request.push_str(&line);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            request
+        });
+
+        let mut cfg = NotificationsConfig::default();
+        cfg.desktop = false;
+        cfg.ntfy_url = format!("http://{address}");
+        cfg.ntfy_topic = "helix-test-topic".into();
+        cfg.quiet_start.clear();
+        cfg.quiet_end.clear();
+
+        let notice = Notice::new("Échéance dépassée", "À traiter dans Helix.")
+            .priority(4)
+            .click("https://helix.example.test");
+        Notifier::new(cfg).send(&notice).await.unwrap();
+
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /helix-test-topic "));
+        assert!(request.contains("priority: 4"));
+        assert!(request.contains("click: https://helix.example.test"));
+    }
+
+    #[tokio::test]
+    async fn sending_fails_when_no_notification_channel_is_configured() {
+        let mut cfg = NotificationsConfig::default();
+        cfg.desktop = false;
+        cfg.ntfy_topic.clear();
+        cfg.quiet_start.clear();
+        cfg.quiet_end.clear();
+        let result = Notifier::new(cfg)
+            .send(&Notice::new("Test", "Message"))
+            .await;
+        assert!(result.is_err());
     }
 }
