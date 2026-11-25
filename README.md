@@ -16,7 +16,7 @@ SvelteKit ensuite.
 | Ingestion dossier local + flux ICS | fonctionnel |
 | Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
-| Notifications bureau + ntfy | envoi fonctionnel, planificateur à faire |
+| Notifications bureau + ntfy | envoi + rappels 7/3/1 + heures calmes |
 | Ingestion Microsoft Graph (Outlook/Teams/SharePoint) | à faire (plan B ICS déjà là) |
 | Ingestion Moodle (token/ICS) | ICS prêt, à brancher |
 | Export Obsidian | à faire |
@@ -33,6 +33,9 @@ Le script compile en release, installe le binaire, crée la config et la base,
 démarre le service et affiche l'état. Ensuite :
 
 ```bash
+./scripts/first-run.sh                # compte + première synchro + état
+./scripts/first-run.sh aidan ~/vault  # idem, avec un dossier local (Obsidian)
+# ou, étape par étape :
 ~/.local/bin/helix user add aidan     # crée le compte (mot de passe ≥ 8 caractères)
 ~/.local/bin/helix doctor             # ce qui marche, ce qui manque, quoi faire
 ~/.local/bin/helix connect            # URL + sujet ntfy + QR code pour le téléphone
@@ -84,6 +87,7 @@ cargo test --workspace
 - `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
 - `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
 - `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
+- `docs/ACCOUNTS.md` — quels comptes créer, quoi fournir, ce qui ne se partage jamais
 - `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
 - `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
 - `docs/HARDWARE.md` — liste d'achat et montage du mini-serveur

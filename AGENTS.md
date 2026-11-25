@@ -97,12 +97,12 @@ La procédure complète, avec exemple compilable, est dans
 Fait : config, schéma, auth, ICS, ingestion dossier local + ICS, dédup, blobs,
 catégories par règles, API complète, export ICS, UI HTML, ntfy, tests,
 checklist de préparation (`helix doctor`, `/api/readiness`), scripts
-install/update/backup, guide Android.
+install/update/backup/first-run, guide Android, PWA installable (manifeste,
+icônes, service worker), rappels 7/3/1 avec heures calmes.
 
 Pas encore fait : ingestion Microsoft Graph, kind `obsidian` dédié (frontmatter,
-wikilinks, tâches), planificateur de rappels (les lignes `notifications` sont
-créées mais aucun scheduler ne les envoie), export Obsidian, PWA SvelteKit,
-sauvegardes hors site automatiques.
+wikilinks, tâches), export Obsidian, PWA SvelteKit, sauvegardes hors site
+automatiques, digest quotidien groupé.
 
 ## Pièges connus
 

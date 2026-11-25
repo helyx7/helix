@@ -75,24 +75,11 @@ impl Engine {
         };
 
         let mut outcome = SyncOutcome::default();
-        let mut notices: Vec<Notice> = Vec::new();
         for item in items {
             match self.upsert(source, item).await {
-                Ok((created, changed, title, due)) => {
+                Ok((created, changed, _title, _due)) => {
                     if created {
                         outcome.new += 1;
-                        if let Some(due) = due {
-                            if due <= Utc::now() + Duration::days(7) {
-                                notices.push(
-                                    Notice::new(
-                                        title,
-                                        format!("Échéance {}", due.with_timezone(&chrono::Local).format("%d.%m %H:%M")),
-                                    )
-                                    .priority(4)
-                                    .tag("calendar"),
-                                );
-                            }
-                        }
                     } else if changed {
                         outcome.updated += 1;
                     } else {
@@ -126,11 +113,15 @@ impl Engine {
             .await;
         }
 
-        for notice in notices.into_iter().take(5) {
-            let _ = self
-                .notifier
-                .send(&notice)
-                .await;
+        if let Err(e) = enqueue_due_reminders(&self.cfg, &self.pool).await {
+            tracing::warn!("enqueue reminders failed: {e}");
+        }
+        match dispatch_notifications(&self.pool, &self.notifier, &self.cfg.server.base_url).await {
+            Ok((sent, failed)) if sent + failed > 0 => {
+                tracing::info!("notifications: {sent} envoyée(s), {failed} échec(s)");
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("dispatch notifications failed: {e}"),
         }
         outcome
     }
@@ -273,18 +264,6 @@ impl Engine {
             }
         }
 
-        if created {
-            let _ = sqlx::query(
-                "INSERT INTO notifications (item_id, title, body, channel, priority, status)
-                 VALUES (?, ?, ?, 'ntfy', 3, 'pending')",
-            )
-            .bind(id)
-            .bind(&item.title)
-            .bind(item.summary.clone().or_else(|| item.body_md.clone()))
-            .execute(&self.pool)
-            .await;
-        }
-
         Ok((created, changed, item.title, item.due_at))
     }
 
@@ -361,6 +340,186 @@ pub fn default_lead_days(cfg: &Config) -> Vec<i64> {
         .collect()
 }
 
+/// True when a task due in `days_until` days should produce a reminder.
+/// Day 0 always reminds, even if the user configured only 7/3/1.
+fn reminder_due(days_until: i64, leads: &[i64]) -> bool {
+    days_until == 0 || leads.contains(&days_until)
+}
+
+/// Create the reminders that are due today for open tasks.
+///
+/// Idempotent: the `dedupe_key` (`task:<id>:<days>`) makes a second run a
+/// no-op, so a 5-minute worker never spams the phone.
+pub async fn enqueue_due_reminders(cfg: &Config, pool: &SqlitePool) -> Result<usize> {
+    let leads = default_lead_days(cfg);
+    let horizon = leads.iter().copied().max().unwrap_or(7).max(0);
+    let now = Utc::now();
+
+    let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
+        "SELECT id, item_id, title, due_at FROM tasks
+         WHERE status = 'open' AND due_at IS NOT NULL
+           AND due_at >= ? AND due_at <= ?
+         ORDER BY due_at",
+    )
+    .bind((now - Duration::days(1)).to_rfc3339())
+    .bind((now + Duration::days(horizon + 1)).to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    let mut created = 0usize;
+    for (task_id, item_id, title, due_at) in rows {
+        let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
+            continue;
+        };
+        let days = (due.with_timezone(&Utc).date_naive() - now.date_naive()).num_days();
+        if !reminder_due(days, &leads) {
+            continue;
+        }
+        let body = format!(
+            "Échéance {}",
+            due.with_timezone(&chrono::Local).format("%d.%m %H:%M")
+        );
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO notifications
+             (item_id, title, body, channel, priority, dedupe_key, status)
+             VALUES (?, ?, ?, 'ntfy', 4, ?, 'pending')",
+        )
+        .bind(item_id)
+        .bind(format!("Rappel : {title}"))
+        .bind(body)
+        .bind(format!("task:{task_id}:{days}"))
+        .execute(pool)
+        .await?;
+        created += result.rows_affected() as usize;
+    }
+    Ok(created)
+}
+
+/// Send the pending notifications that are due now.
+///
+/// A row is claimed with `status = 'sending'` before the network call so two
+/// concurrent dispatchers cannot send it twice. Quiet hours leave low-priority
+/// rows pending; they go out once the window closes.
+pub async fn dispatch_notifications(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+) -> Result<(usize, usize)> {
+    let rows: Vec<(i64, Option<i64>, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id, item_id, title, body, priority FROM notifications
+         WHERE status = 'pending'
+           AND (scheduled_at IS NULL OR scheduled_at <= ?)
+         ORDER BY id LIMIT 20",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    let mut sent = 0usize;
+    let mut failed = 0usize;
+    for (id, item_id, title, body, priority) in rows {
+        if priority < 4 && notifier.quiet() {
+            continue;
+        }
+        let claimed = sqlx::query(
+            "UPDATE notifications SET status = 'sending' WHERE id = ? AND status = 'pending'",
+        )
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        if claimed == 0 {
+            continue;
+        }
+
+        let mut notice = Notice::new(title, body.unwrap_or_default()).priority(priority as i32);
+        if item_id.is_some() {
+            notice = notice.click(base_url.trim_end_matches('/').to_string());
+        }
+
+        match notifier.send(&notice).await {
+            Ok(()) => {
+                sqlx::query(
+                    "UPDATE notifications SET status = 'sent',
+                     sent_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+                )
+                .bind(id)
+                .execute(pool)
+                .await?;
+                sent += 1;
+            }
+            Err(e) => {
+                tracing::warn!("notification {id} failed: {e}");
+                sqlx::query("UPDATE notifications SET status = 'failed' WHERE id = ?")
+                    .bind(id)
+                    .execute(pool)
+                    .await?;
+                failed += 1;
+            }
+        }
+    }
+    Ok((sent, failed))
+}
+
 pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reminder_matches_configured_days_and_the_day_itself() {
+        let leads = [7, 3, 1];
+        assert!(reminder_due(7, &leads));
+        assert!(reminder_due(3, &leads));
+        assert!(reminder_due(1, &leads));
+        assert!(reminder_due(0, &leads));
+        assert!(!reminder_due(5, &leads));
+        assert!(!reminder_due(-2, &leads));
+    }
+
+    #[test]
+    fn lead_days_parses_and_ignores_garbage() {
+        let mut cfg = Config::default();
+        cfg.notifications.lead_days = "7, 3,1, x".into();
+        assert_eq!(default_lead_days(&cfg), vec![7, 3, 1]);
+    }
+
+    #[tokio::test]
+    async fn reminders_are_idempotent_and_dispatched_once() {
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+
+        let mut cfg = Config::default();
+        cfg.notifications.desktop = false;
+        cfg.notifications.ntfy_topic.clear();
+        cfg.notifications.quiet_start.clear();
+        cfg.notifications.quiet_end.clear();
+
+        sqlx::query("INSERT INTO tasks (title, due_at, status) VALUES ('Devoir', ?, 'open')")
+            .bind(Utc::now().to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 1);
+        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 0);
+
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let (sent, failed) =
+            dispatch_notifications(&pool, &notifier, &cfg.server.base_url).await.unwrap();
+        assert_eq!((sent, failed), (1, 0));
+
+        let (status,): (String,) =
+            sqlx::query_as("SELECT status FROM notifications").fetch_one(&pool).await.unwrap();
+        assert_eq!(status, "sent");
+    }
 }

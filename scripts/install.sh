@@ -78,7 +78,8 @@ HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA" "$BIN" doctor || true
 cat <<'EOF'
 
 Next steps
-  1. create the account:   ~/.local/bin/helix user add <nom>
+  1. create the account:   ./scripts/first-run.sh [nom] [dossier]
+     ou seulement :        ~/.local/bin/helix user add <nom>
   2. add a source:         ~/.local/bin/helix source kinds
   3. connect a phone:      ~/.local/bin/helix connect
   4. update later:         ./scripts/update.sh

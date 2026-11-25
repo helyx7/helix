@@ -65,6 +65,12 @@ impl Notifier {
         !self.cfg.ntfy_topic.is_empty()
     }
 
+    /// True inside the configured quiet window. The scheduler leaves
+    /// low-priority notifications pending instead of dropping them.
+    pub fn quiet(&self) -> bool {
+        self.is_quiet()
+    }
+
     pub async fn send(&self, n: &Notice) -> Result<()> {
         if self.is_quiet() && n.priority < 4 {
             tracing::debug!("quiet hours, skipping notification: {}", n.title);

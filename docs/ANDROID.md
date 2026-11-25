@@ -1,16 +1,23 @@
 # Connecter un téléphone (Android / iPhone)
 
-Objectif : Helix installé comme une application, avec les notifications et le
-calendrier, en cinq minutes et une seule fois.
+Trois choses, une seule fois :
 
-Deux prérequis, tous les deux vérifiés par `helix doctor` :
+1. **sur l'ordinateur** : obtenir une URL `https` et un sujet ntfy ;
+2. **sur le téléphone** : installer trois applications (Tailscale, ntfy, Chrome) ;
+3. **vérifier** : `helix doctor` doit afficher la ligne « Téléphone Android » en vert.
 
-1. une URL **https** (une PWA ne s'installe pas depuis `http://`) ;
-2. un **sujet ntfy** (sinon le téléphone ne reçoit rien).
+Le téléphone ne se connecte **jamais** directement au port 8787/8788 : il passe par
+Tailscale (ou par un domaine HTTPS). C'est ce qui donne un certificat valide et
+permet d'installer la PWA.
 
-## 1. Obtenir HTTPS
+> Port : les exemples utilisent `8787`. Si ton `config.toml` dit autre chose
+> (`grep '^port' ~/.config/helix/config.toml`), remplace partout.
 
-### Option A — Tailscale (recommandé, gratuit, 2 minutes)
+---
+
+## Partie 1 — sur l'ordinateur (ou le Raspberry Pi)
+
+### 1.1 Obtenir HTTPS avec Tailscale (recommandé, gratuit, 5 minutes)
 
 ```bash
 curl -fsSL https://tailscale.com/install.sh | sh
@@ -18,111 +25,206 @@ sudo tailscale up
 sudo tailscale serve --bg 8787
 ```
 
-Tailscale affiche une URL du type `https://helix.<ton-tailnet>.ts.net`.
-Déclare-la comme adresse publique et redémarre :
+La dernière commande affiche une URL du type :
+
+```
+https://helix.ton-tailnet.ts.net
+```
+
+Déclare-la comme adresse officielle dans `~/.config/helix/config.toml` :
 
 ```toml
-# ~/.config/helix/config.toml
 [server]
-base_url = "https://helix.<ton-tailnet>.ts.net"
+base_url = "https://helix.ton-tailnet.ts.net"
 secure_cookies = true
 ```
 
+Puis redémarre :
+
 ```bash
-systemctl --user restart helix      # ou: sudo systemctl restart helix
+systemctl --user restart helix        # poste de bureau
+sudo systemctl restart helix          # Raspberry Pi (service système)
 ```
 
-C'est cette URL qu'il faut utiliser **partout** (téléphone, PC, PWA). Elle ne
-change pas.
+Vérifie depuis l'ordinateur :
 
-### Option B — ton domaine + Caddy
+```bash
+curl -fsS https://helix.ton-tailnet.ts.net/healthz
+# {"ok":true,"service":"helix"}
+```
 
-Voir `deploy/Caddyfile` et `docs/REMOTE-ACCESS.md`. Il faut un domaine
-(~10.–/an) et les ports 80/443 ouverts.
+**Pourquoi Tailscale et pas WireGuard seul ?** WireGuard chiffre le transport,
+mais l'adresse reste `http://10.0.0.x:8787` : pas de certificat, donc pas
+d'installation PWA. WireGuard reste utile pour le PC et les transferts ;
+Tailscale fournit l'URL HTTPS dont le téléphone a besoin.
 
-### Pourquoi pas WireGuard seul ?
+**Alternative sans Tailscale** : un domaine (~10.–/an) + Caddy + ports 80/443.
+Voir `docs/REMOTE-ACCESS.md`. Le résultat doit être le même : une URL `https`.
 
-WireGuard chiffre le transport, mais l'URL reste `http://10.0.0.x:8787` : pas de
-certificat, donc pas d'installation PWA. WireGuard reste excellent pour le PC
-et les transferts ; l'URL canonique du téléphone doit être en HTTPS
-(Tailscale ou domaine).
+### 1.2 Choisir un sujet ntfy
 
-## 2. Configurer ntfy
+Aucun compte n'est nécessaire avec `ntfy.sh`. Il faut juste un **sujet secret**,
+long et impossible à deviner :
 
-Choisis un sujet long, aléatoire, impossible à deviner (par exemple
-`helix-a7f3c9e1b2d4`). Dans `config.toml` :
+```bash
+openssl rand -hex 12
+# exemple : 9f3c1a7b2e4d6f8a0b1c2d3e
+```
+
+Dans `~/.config/helix/config.toml` :
 
 ```toml
 [notifications]
 desktop = true
 ntfy_url = "https://ntfy.sh"
-ntfy_topic = "helix-a7f3c9e1b2d4"
-# ntfy_token = "..."   # seulement si tu auto-héberges ntfy avec auth
+ntfy_topic = "helix-9f3c1a7b2e4d6f8a0b1c2d3e"
 quiet_start = "22:30"
 quiet_end = "07:00"
 ```
 
-Redémarre le service. Puis, sur le téléphone :
-
-1. installe **ntfy** (F-Droid ou Play Store) ;
-2. **Subscribe to topic** → colle exactement le même sujet ;
-3. dans les réglages Android, autorise les notifications et **désactive
-   l'optimisation de batterie** pour ntfy (sinon les messages arrivent en
-   retard) ;
-4. teste : dans Helix, **Réglages → Notifications → Envoyer un test**, ou
-   `curl -d "test" https://ntfy.sh/<sujet>`.
-
-Le serveur public ntfy voit le contenu des messages. Pour du privé, héberge
-ntfy sur le Pi et mets `ntfy_url` en conséquence.
-
-## 3. Installer la PWA
-
-1. `helix connect` affiche l'URL, le sujet ntfy et un **QR code**.
-2. Scanne le QR code, ou ouvre l'URL dans le navigateur du téléphone.
-3. Connecte-toi avec le compte Helix.
-4. **Android/Chrome** : menu ⋮ → « Installer l'application ».
-   **iOS/Safari** : Partager → « Sur l'écran d'accueil ».
-5. L'icône Helix apparaît comme une application.
-
-Notes iOS : les notifications web ne fonctionnent que sur iOS 16.4+ et
-seulement si la PWA est installée. L'app ntfy, elle, fonctionne partout — c'est
-pour ça qu'on l'utilise.
-
-## 4. Calendrier
-
-Dans Google Calendar / Etar / l'app Calendrier du téléphone :
-
-- **Ajouter un calendrier → Depuis une URL** ;
-- colle l'adresse affichée par `helix connect`
-  (`https://…/cal/<token>/helix.ics`).
-
-Le token est un secret de lecture : ne le partage pas. Pour le révoquer, change
-`calendar.token` dans `config.toml` et redémarre.
-
-## 5. Vérifier
+Redémarre le service, puis teste :
 
 ```bash
-helix doctor
+curl -d "test helix" https://ntfy.sh/helix-9f3c1a7b2e4d6f8a0b1c2d3e
 ```
 
-La ligne **Téléphone Android** doit être verte :
+Si le téléphone n'est pas encore abonné, le message est simplement perdu : ce
+n'est pas grave, on retestera à la partie 3.
+
+### 1.3 Afficher l'URL et le QR code
+
+```bash
+helix connect
+```
+
+La commande dit exactement ce qui est prêt et ce qui manque, affiche le QR code
+(seulement si l'URL est en `https`) et rappelle le sujet ntfy.
+
+---
+
+## Partie 2 — sur le téléphone Android
+
+### 2.1 Installer Tailscale (obligatoire avec l'option 1.1)
+
+1. Play Store → **Tailscale**.
+2. Ouvre l'app → **Sign in** avec **le même compte** que sur l'ordinateur
+   (Google, GitHub, Microsoft ou e-mail).
+3. Active l'interrupteur **Connected**.
+4. Ouvre l'URL `https://helix.….ts.net` dans Chrome : la page de connexion
+   Helix doit apparaître.
+
+Si l'URL ne répond pas : Tailscale est déconnecté, ou le téléphone n'est pas
+sur le même tailnet.
+
+### 2.2 Installer ntfy (notifications)
+
+1. Play Store ou **F-Droid** → **ntfy**.
+2. Bouton **+** → **Subscribe to topic** → colle **exactement** le sujet
+   (`helix-…`), sans espace.
+3. Android → Paramètres → Applications → ntfy → Notifications : **autoriser**.
+4. Batterie → **Sans restriction** (sinon les rappels arrivent avec des heures
+   de retard, voire jamais).
+5. Test : `curl -d "test" https://ntfy.sh/<sujet>` depuis l'ordinateur.
+
+### 2.3 Installer Helix comme application (PWA)
+
+1. Ouvre l'URL `https://…` dans **Chrome** (pas dans un navigateur intégré).
+2. Connecte-toi avec le compte Helix.
+3. Menu **⋮** → **Installer l'application** (ou « Ajouter à l'écran d'accueil »).
+4. L'icône Helix apparaît sur l'écran d'accueil ; elle s'ouvre en plein écran.
+
+Helix est une **vraie PWA** : manifeste, icônes, service worker. La coquille de
+l'application s'ouvre hors ligne ; les données (`/api/…`) ne sont jamais mises
+en cache, pour ne pas afficher des notes ou des dates périmées.
+
+### 2.4 Ajouter le calendrier
+
+L'app Google Calendar pour Android **n'accepte pas** les abonnements par URL.
+Deux solutions :
+
+- **Google Calendar** : ouvre `calendar.google.com` dans Chrome (version
+  ordinateur), « Autres agendas » → **+** → **À partir de l'URL**, colle
+  l'adresse donnée par `helix connect` (`https://…/cal/<token>/helix.ics`).
+  L'agenda apparaît ensuite sur le téléphone après synchronisation.
+- **Etar** (F-Droid) ou une app qui gère les abonnements ICS : ajoute l'URL
+  directement.
+
+Le token du calendrier est un secret de lecture : ne le partage pas.
+
+### 2.5 Vérifier
+
+- Envoie une notification depuis Helix → **Réglages → Envoyer un test**.
+- Coupe le Wi-Fi et rouvre l'app installée : la page doit s'afficher.
+- `helix doctor` sur l'ordinateur doit montrer :
 
 ```
 ✓ Téléphone Android   prêt : ouvrir https://… dans Chrome puis « Installer l'application »
 ```
 
+---
+
+## Application, PWA ou Termux ?
+
+| Besoin | Solution | Statut |
+|---|---|---|
+| Utiliser Helix tous les jours | **PWA installée** (icône, plein écran, hors ligne) | prêt |
+| Recevoir les rappels | **app ntfy** | prêt |
+| Joindre le serveur hors de la maison | **app Tailscale** | prêt |
+| Terminal, diagnostic, SSH | **Termux** (optionnel) | prêt, non requis |
+| APK autonome dans le Play Store | TWA/Bubblewrap | pas encore |
+
+Il n'y a **pas d'APK** pour l'instant : la PWA est l'application. Elle
+s'installe, s'épingle et fonctionne hors ligne sans passer par un store. Un
+APK (wrapper TWA) pourra être ajouté plus tard sans changer le backend.
+
+### Termux (optionnel)
+
+Termux ne remplace pas la PWA : c'est un terminal Android pour vérifier ou
+scripter. Installe-le depuis **F-Droid** (la version Play Store est obsolète).
+
+```bash
+pkg update && pkg install curl
+curl -fsS https://helix.….ts.net/healthz
+
+# Recevoir les notifications ntfy en direct dans le terminal :
+curl -s https://ntfy.sh/helix-9f3c…/json
+
+# Ouvrir Helix depuis le terminal :
+termux-open-url https://helix.….ts.net
+```
+
+Avec `openssh`, Termux peut aussi se connecter au Pi :
+
+```bash
+pkg install openssh
+ssh aidan@10.0.0.x        # via WireGuard, ou l'IP Tailscale
+```
+
+---
+
+## iPhone (bonus)
+
+Même principe : app **Tailscale**, app **ntfy**, puis Safari → Partager →
+**Sur l'écran d'accueil**. Les notifications web iOS exigent iOS 16.4+ et une
+PWA installée ; l'app ntfy fonctionne partout, c'est pour ça qu'on l'utilise.
+
+---
+
 ## Dépannage
 
 | Symptôme | Cause probable | Solution |
 |---|---|---|
-| Pas de bouton « Installer » | URL en http, ou déjà installée | `helix doctor`, vérifier la ligne HTTPS |
-| Notifications muettes | mauvais sujet, batterie optimisée | revérifier le sujet, désactiver l'optimisation pour ntfy |
-| « Connexion impossible » hors de la maison | Tailscale arrêté sur le téléphone | ouvrir l'app Tailscale et se connecter |
+| Pas de bouton « Installer » | URL en `http://`, ou déjà installée | `helix doctor` ; passer en `https` |
+| L'URL `ts.net` ne répond pas | Tailscale déconnecté sur le téléphone | ouvrir Tailscale → Connected |
+| Notifications muettes | mauvais sujet, batterie optimisée | recopier le sujet ; « Sans restriction » |
 | Session perdue sans cesse | cookie `Secure` sans HTTPS | `secure_cookies = false` en http, ou passer en https |
-| Le calendrier ne se met pas à jour | abonnement en cache | forcer la synchro de l'app calendrier |
-| QR code illisible | terminal trop petit | agrandir la fenêtre, ou copier l'URL |
+| Calendrier absent | Google Calendar mobile n'ajoute pas d'URL | passer par `calendar.google.com` |
+| QR code illisible | terminal trop petit | agrandir la fenêtre ou copier l'URL |
+| `tailscale serve` échoue | HTTPS pas activé sur le tailnet | `sudo tailscale serve --bg 8787` puis suivre le lien d'activation |
 
-## Si tu utilises WireGuard pour le PC
+## Ce qu'il ne faut jamais faire
 
-Garde l'URL Tailscale comme origine de la PWA. Sur le PC, WireGuard peut
-coexister : il donne accès au Pi et au LAN, sans changer l'URL du téléphone.
+- Exposer le port 8787/8788 directement sur Internet.
+- Utiliser un sujet ntfy court ou devinable.
+- Partager le token du calendrier.
+- Mettre un mot de passe dans un message, un fichier versionné ou un log.
