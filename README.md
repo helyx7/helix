@@ -57,7 +57,7 @@ n'est installée (`npm install` est inutile).
 ```bash
 cp .env.example .env.local     # une fois (déjà fait sur cette machine)
 npm run helix                  # dev  → http://helix.localhost:8790
-npm start                      # service installé → http://helix.localhost:8788
+npm start                      # service installé → URL de config.toml (HTTPS)
 npm run open                   # ouvre l'URL dans le navigateur
 npm run doctor                 # état / ce qui manque
 npm run sync                   # synchro immédiate
@@ -67,7 +67,8 @@ npm run backup                 # snapshot base + blobs
 ```
 
 `helix-run` ouvre le serveur de développement, `helix` reste la CLI. Pour
-l'activer : `source ~/.zshrc`, puis `helix-run`.
+l'activer : `source ~/.zshrc`, puis `helix-run`. Si le port dev est déjà pris
+par Helix, l'alias ouvre l'instance existante au lieu d'afficher une erreur.
 
 `helix.localhost` est un alias : les navigateurs (Chrome, Firefox) résolvent
 tout `*.localhost` vers `127.0.0.1`, sans toucher `/etc/hosts`. Le port vient de
