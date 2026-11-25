@@ -17,6 +17,7 @@
     taskQuery: "",
     reviewSeen: new Set(),
   };
+  const PWA_CACHE_VERSION = "helix-shell-v11";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -141,6 +142,10 @@
         state.user = { username: result.user };
         await showApp();
       } catch (failure) {
+        if (failure.offline) {
+          showOffline(failure.message);
+          return;
+        }
         error.textContent = failure.message.includes("identifiants")
           ? "Nom d'utilisateur ou mot de passe incorrect."
           : failure.message;
@@ -1218,7 +1223,18 @@
     || location.hostname.endsWith(".localhost")
     || location.hostname === "127.0.0.1";
   if ("serviceWorker" in navigator && (location.protocol === "https:" || localDevelopmentHost)) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    if (hadController) {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        const refreshKey = `helix-sw-reloaded:${PWA_CACHE_VERSION}`;
+        if (sessionStorage.getItem(refreshKey) === "1") return;
+        sessionStorage.setItem(refreshKey, "1");
+        location.reload();
+      }, { once: true });
+    }
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+      .then((registration) => registration.update())
+      .catch(() => {});
   }
 
   boot();
