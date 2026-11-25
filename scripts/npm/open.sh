@@ -6,8 +6,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 PORT="$(helix_port)"
-HOST="${HELIX_HOST_ALIAS:-helix.localhost}"
-URL="${HELIX_URL:-http://$HOST:$PORT}"
+URL="${HELIX_URL:-$(helix_base_url)}"
 
 if ! curl -fsS -m 2 "$URL/healthz" >/dev/null 2>&1; then
   echo "!! rien ne répond sur $URL"
