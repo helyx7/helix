@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Install or reinstall Helix. Idempotent.
+#
+#   ./scripts/install.sh          # user install (desktop, no sudo)
+#   ./scripts/install.sh system   # system install (Pi, needs sudo)
+#
+# What it does: build --release, install the binary, create config/data dirs,
+# install and start a systemd unit, then print the readiness checklist.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+MODE="${1:-user}"
+
+echo "==> build (release)"
+cargo build --release -p helix-cli
+
+if [ "$MODE" = "system" ]; then
+  BIN=/usr/local/bin/helix
+  DATA=/srv/helix
+  CONF=/srv/helix/config.toml
+  echo "==> install $BIN (sudo)"
+  sudo install -Dm755 target/release/helix "$BIN"
+  if ! id helix >/dev/null 2>&1; then
+    sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helix
+  fi
+  sudo install -d -o helix -g helix "$DATA" "$DATA/data"
+  sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
+  sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now helix
+  echo "==> installed as a system service (helix.service)"
+  HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor || true
+  exit 0
+fi
+
+BIN="$HOME/.local/bin/helix"
+DATA="$HOME/.local/share/helix"
+CONF="$HOME/.config/helix/config.toml"
+
+echo "==> install $BIN"
+install -Dm755 target/release/helix "$BIN"
+mkdir -p "$HOME/.config/helix" "$DATA"
+
+# First run writes config.toml (and its calendar token) and creates the database.
+HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA" "$BIN" doctor >/dev/null 2>&1 || true
+
+# Stop a previous instance so the port preflight does not see ourselves.
+systemctl --user stop helix 2>/dev/null || true
+
+PORT=$(grep -E '^port *= *[0-9]+' "$CONF" 2>/dev/null | head -1 | tr -dc '0-9')
+PORT=${PORT:-8787}
+if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -qE "[:.]$PORT "; then
+  echo "!! le port $PORT est déjà utilisé par un autre programme"
+  echo "   choix d'un autre port :"
+  echo "     sed -i 's/^port = .*/port = 8788/' \"$CONF\""
+  echo "     sed -i 's|^base_url = .*|base_url = \"http://127.0.0.1:8788\"|' \"$CONF\""
+  echo "   puis relancer ./scripts/install.sh"
+  ss -ltnp 2>/dev/null | grep -E "[:.]$PORT " | head -3
+  exit 1
+fi
+
+echo "==> install user service"
+mkdir -p "$HOME/.config/systemd/user"
+sed "s|@HOME@|$HOME|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
+systemctl --user daemon-reload
+systemctl --user enable --now helix
+
+sleep 1
+if systemctl --user is-active --quiet helix; then
+  echo "==> helix is running on http://127.0.0.1:$PORT"
+else
+  echo "!! service did not start, check: systemctl --user status helix"
+fi
+
+HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA" "$BIN" doctor || true
+
+cat <<'EOF'
+
+Next steps
+  1. create the account:   ~/.local/bin/helix user add <nom>
+  2. add a source:         ~/.local/bin/helix source kinds
+  3. connect a phone:      ~/.local/bin/helix connect
+  4. update later:         ./scripts/update.sh
+EOF

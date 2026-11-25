@@ -105,6 +105,7 @@ Authentifiées (cookie) :
 |---|---|
 | `GET /api/me`, `POST /api/logout` | identité, déconnexion |
 | `GET /api/config` | URL du calendrier, timezone, état ntfy |
+| `GET /api/readiness` | checklist prêt / à vérifier / manquant + actions |
 | `GET /api/dashboard`, `GET /api/stats?days=` | agrégats et séries |
 | `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
@@ -134,6 +135,23 @@ Limite actuelle : aucun scheduler ne consomme la table `notifications`. Seules
 les échéances proches détectées pendant un sync partent immédiatement. Le
 prochain chantier est un worker qui lit `notifications` et respecte
 `lead_days`, l'heure du digest et les heures calmes.
+
+## Checklist de préparation
+
+`helix_core::readiness` produit une liste de contrôles indépendants, utilisée
+par `helix doctor`, `helix connect` et l'écran Réglages de l'UI. Trois états :
+
+- **Missing** (✗) : une action est nécessaire pour que la promesse soit tenue
+  (compte absent, aucune source, pas de HTTPS, pas de ntfy, pas de sauvegarde).
+- **Warn** (!) : optionnel, recommandé, ou bloqué par un tiers (Graph en attente
+  de consentement, planificateur à venir, sauvegarde non copiée hors site).
+- **Ok** (✓) : vérifié.
+
+Chaque contrôle porte une `action` concrète. Ils couvrent : configuration,
+espace disque, base, compte, sources, fraîcheur de synchro, HTTPS/PWA, ntfy,
+notifications en attente, WireGuard, Tailscale, accès distant, VPS (utile
+seulement sans IPv4 publique), Moodle, Microsoft, Obsidian, sauvegarde, service
+systemd et préparation du téléphone.
 
 ## Sécurité
 

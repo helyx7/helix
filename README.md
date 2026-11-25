@@ -22,7 +22,27 @@ SvelteKit ensuite.
 | Export Obsidian | à faire |
 | PWA SvelteKit | à faire |
 
-## Démarrage
+## Installation
+
+```bash
+./scripts/install.sh          # poste de bureau : binaire + service utilisateur
+./scripts/install.sh system   # Raspberry Pi : service système (sudo)
+```
+
+Le script compile en release, installe le binaire, crée la config et la base,
+démarre le service et affiche l'état. Ensuite :
+
+```bash
+~/.local/bin/helix user add aidan     # crée le compte (mot de passe ≥ 8 caractères)
+~/.local/bin/helix doctor             # ce qui marche, ce qui manque, quoi faire
+~/.local/bin/helix connect            # URL + sujet ntfy + QR code pour le téléphone
+```
+
+Mise à jour : `./scripts/update.sh` (refuse un arbre Git sale, reconstruit,
+réinstalle, redémarre).
+Sauvegarde locale : `./scripts/backup.sh` (puis copie hors site).
+
+## Démarrage manuel (développement)
 
 ```bash
 cargo build --release
@@ -43,7 +63,9 @@ Variables utiles : `HELIX_CONFIG`, `HELIX_DATA_DIR`, `HELIX_BIND`,
 ## CLI
 
 ```bash
-helix doctor                 # chemins, compteurs, état ntfy
+helix doctor                 # checklist : prêt / à vérifier / manquant + actions
+helix doctor --json          # même rapport en JSON
+helix connect                # connexion téléphone : URL, ntfy, QR code
 helix user list
 helix source list
 helix source kinds          # types de sources supportés
@@ -62,6 +84,7 @@ cargo test --workspace
 - `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
 - `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
 - `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
+- `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
 - `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
 - `docs/HARDWARE.md` — liste d'achat et montage du mini-serveur
 - `docs/REMOTE-ACCESS.md` — WireGuard + Tailscale + HTTPS pour la PWA

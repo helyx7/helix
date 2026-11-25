@@ -34,7 +34,7 @@ pub fn token_hash(token: &str) -> String {
 
 pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> Result<User> {
     if password.len() < 8 {
-        return Err(anyhow!("password must be at least 8 characters"));
+        return Err(anyhow!("le mot de passe doit faire au moins 8 caractères"));
     }
     let hash = hash_password(password)?;
     let id = sqlx::query(
