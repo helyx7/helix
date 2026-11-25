@@ -10,6 +10,11 @@ Le téléphone ne se connecte **jamais** directement au port 8787/8788 : il pass
 Tailscale (ou par un domaine HTTPS). C'est ce qui donne un certificat valide et
 permet d'installer la PWA.
 
+Helix s'installe comme une **PWA plein écran** depuis Chrome : c'est
+l'application Android pour le moment, pas un APK distinct. L'en-tête et la
+navigation restent fixes; seuls les contenus longs (listes et documents)
+défilent dans la zone de travail.
+
 > Port : les exemples utilisent `8787`. Si ton `config.toml` dit autre chose
 > (`grep '^port' ~/.config/helix/config.toml`), remplace partout.
 
@@ -122,20 +127,36 @@ sur le même tailnet.
 2. Bouton **+** → **Subscribe to topic** → colle **exactement** le sujet
    (`helix-…`), sans espace.
 3. Android → Paramètres → Applications → ntfy → Notifications : **autoriser**.
-4. Batterie → **Sans restriction** (sinon les rappels arrivent avec des heures
-   de retard, voire jamais).
-5. Test : `curl -d "test" https://ntfy.sh/<sujet>` depuis l'ordinateur.
+4. Dans les réglages de notification ntfy, choisis **Alerte** (pas Silencieux)
+   et autorise l'affichage sur l'écran verrouillé.
+5. Batterie → **Sans restriction** (sinon les notifications peuvent arriver en
+   retard, voire jamais).
+6. Test : `curl -d "test" https://ntfy.sh/<sujet>` depuis l'ordinateur, puis
+   verrouille le téléphone pour vérifier l'écran verrouillé.
+
+Quand une tâche ouverte dépasse son échéance, le serveur envoie une seule
+notification ntfy prioritaire. Elle arrive même si Helix est fermé ou que
+l'écran du téléphone est verrouillé. En touchant la notification, Helix s'ouvre
+sur l'adresse Tailscale : Tailscale doit donc être connecté pour accéder aux
+détails et choisir « Terminer », « Garder en retard » ou « Reporter ».
+
+Le serveur doit être allumé et connecté à Internet pour envoyer ce rappel.
+S'il était arrêté, il rattrape les échéances récentes à son redémarrage.
 
 ### 2.3 Installer Helix comme application (PWA)
 
 1. Ouvre l'URL `https://…` dans **Chrome** (pas dans un navigateur intégré).
 2. Connecte-toi avec le compte Helix.
 3. Menu **⋮** → **Installer l'application** (ou « Ajouter à l'écran d'accueil »).
-4. L'icône Helix apparaît sur l'écran d'accueil ; elle s'ouvre en plein écran.
+4. L'icône Helix apparaît sur l'écran d'accueil ; elle s'ouvre en plein écran,
+   comme une application.
 
-Helix est une **vraie PWA** : manifeste, icônes, service worker. La coquille de
-l'application s'ouvre hors ligne ; les données (`/api/…`) ne sont jamais mises
-en cache, pour ne pas afficher des notes ou des dates périmées.
+Helix est une **PWA installable** avec manifeste, icônes, service worker et
+navigation mobile. L'écran et les barres de navigation restent fixes; seules
+les listes et les pages longues défilent à l'intérieur, comme dans une app.
+Si le serveur est indisponible, Helix affiche un écran « hors ligne » avec les
+étapes de reconnexion et un bouton Réessayer. Les données (`/api/…`) ne sont
+pas gardées en cache : l'app ne présente pas des notes ou dates périmées.
 
 ### 2.4 Ajouter le calendrier
 
@@ -154,7 +175,10 @@ Le token du calendrier est un secret de lecture : ne le partage pas.
 ### 2.5 Vérifier
 
 - Envoie une notification depuis Helix → **Réglages → Envoyer un test**.
-- Coupe le Wi-Fi et rouvre l'app installée : la page doit s'afficher.
+- Verrouille le téléphone et envoie un test ntfy : la notification doit
+  apparaître sur l'écran verrouillé.
+- Rouvre la PWA et vérifie que les tâches, l'agenda et le bouton de
+  synchronisation restent utilisables dans la navigation mobile.
 - `helix doctor` sur l'ordinateur doit montrer :
 
 ```
@@ -168,13 +192,13 @@ Le token du calendrier est un secret de lecture : ne le partage pas.
 | Besoin | Solution | Statut |
 |---|---|---|
 | Utiliser Helix tous les jours | **PWA installée** (icône, plein écran, hors ligne) | prêt |
-| Recevoir les rappels | **app ntfy** | prêt |
+| Recevoir les rappels, écran verrouillé inclus | **app ntfy** | prêt |
 | Joindre le serveur hors de la maison | **app Tailscale** | prêt |
 | Terminal, diagnostic, SSH | **Termux** (optionnel) | prêt, non requis |
 | APK autonome dans le Play Store | TWA/Bubblewrap | pas encore |
 
-Il n'y a **pas d'APK** pour l'instant : la PWA est l'application. Elle
-s'installe, s'épingle et fonctionne hors ligne sans passer par un store. Un
+Il n'y a **pas d'APK** pour l'instant : la PWA installée est l'application. Elle
+s'installe et s'épingle sans passer par un store. Son shell s'ouvre hors ligne; un
 APK (wrapper TWA) pourra être ajouté plus tard sans changer le backend.
 
 ### Termux (optionnel)

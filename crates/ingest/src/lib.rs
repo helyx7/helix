@@ -247,17 +247,85 @@ impl Engine {
             }
         }
 
-        if let Some(due_at) = &due {
-            if item.kind != "event" {
+        if item.kind != "event" {
+            if let Some(due_at) = &due {
                 sqlx::query(
-                    "INSERT INTO tasks (item_id, title, due_at, priority, category, labels)
-                     SELECT ?, ?, ?, 0, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)",
+                    "INSERT INTO tasks
+                     (item_id, title, due_at, priority, category, labels, managed_by_source)
+                     SELECT ?, ?, ?, 0, ?, ?, 1
+                     WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)",
                 )
                 .bind(id)
                 .bind(&item.title)
                 .bind(due_at)
                 .bind(&category)
                 .bind(&labels)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+
+                // Source-managed tasks track updated assignment text/dates
+                // until the user edits or triages them.
+                let managed_task: Option<(i64, Option<String>)> = sqlx::query_as(
+                    "SELECT id, due_at FROM tasks
+                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
+                     LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+                if let Some((task_id, old_due)) = managed_task {
+                    if old_due.as_deref() != Some(due_at.as_str()) {
+                        sqlx::query(
+                            "DELETE FROM notifications
+                             WHERE status = 'pending' AND dedupe_key LIKE ?",
+                        )
+                        .bind(format!("task:{task_id}:%"))
+                        .execute(&self.pool)
+                        .await?;
+                    }
+                }
+                sqlx::query(
+                    "UPDATE tasks SET title = ?, due_at = ?, category = ?, labels = ?
+                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
+                       AND (title IS NOT ? OR due_at IS NOT ? OR category IS NOT ? OR labels IS NOT ?)",
+                )
+                .bind(&item.title)
+                .bind(due_at)
+                .bind(&category)
+                .bind(&labels)
+                .bind(id)
+                .bind(&item.title)
+                .bind(due_at)
+                .bind(&category)
+                .bind(&labels)
+                .execute(&self.pool)
+                .await?;
+            } else {
+                // A source may remove a deadline; don't leave a stale due date.
+                let managed_task: Option<(i64,)> = sqlx::query_as(
+                    "SELECT id FROM tasks
+                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
+                       AND due_at IS NOT NULL
+                     LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+                if let Some((task_id,)) = managed_task {
+                    sqlx::query(
+                        "DELETE FROM notifications
+                         WHERE status = 'pending' AND dedupe_key LIKE ?",
+                    )
+                    .bind(format!("task:{task_id}:%"))
+                    .execute(&self.pool)
+                    .await?;
+                }
+                sqlx::query(
+                    "UPDATE tasks SET due_at = NULL
+                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
+                       AND due_at IS NOT NULL",
+                )
                 .bind(id)
                 .execute(&self.pool)
                 .await?;
@@ -346,10 +414,11 @@ fn reminder_due(days_until: i64, leads: &[i64]) -> bool {
     days_until == 0 || leads.contains(&days_until)
 }
 
-/// Create the reminders that are due today for open tasks.
+/// Create upcoming reminders and one overdue push for open tasks.
 ///
-/// Idempotent: the `dedupe_key` (`task:<id>:<days>`) makes a second run a
-/// no-op, so a 5-minute worker never spams the phone.
+/// Idempotent: the due-date-specific dedupe key makes a second run a no-op.
+/// Overdue tasks receive one high-priority ntfy push so Android can show it on
+/// the lock screen even when the PWA is closed.
 pub async fn enqueue_due_reminders(cfg: &Config, pool: &SqlitePool) -> Result<usize> {
     let leads = default_lead_days(cfg);
     let horizon = leads.iter().copied().max().unwrap_or(7).max(0);
@@ -358,10 +427,11 @@ pub async fn enqueue_due_reminders(cfg: &Config, pool: &SqlitePool) -> Result<us
     let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
         "SELECT id, item_id, title, due_at FROM tasks
          WHERE status = 'open' AND due_at IS NOT NULL
-           AND due_at >= ? AND due_at <= ?
-         ORDER BY due_at",
+           AND julianday(due_at) >= julianday(?)
+           AND julianday(due_at) <= julianday(?)
+         ORDER BY julianday(due_at)",
     )
-    .bind((now - Duration::days(1)).to_rfc3339())
+    .bind((now - Duration::days(7)).to_rfc3339())
     .bind((now + Duration::days(horizon + 1)).to_rfc3339())
     .fetch_all(pool)
     .await?;
@@ -371,7 +441,23 @@ pub async fn enqueue_due_reminders(cfg: &Config, pool: &SqlitePool) -> Result<us
         let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
             continue;
         };
-        let days = (due.with_timezone(&Utc).date_naive() - now.date_naive()).num_days();
+        let due_utc = due.with_timezone(&Utc);
+        if due_utc < now {
+            let result = sqlx::query(
+                "INSERT OR IGNORE INTO notifications
+                 (item_id, title, body, channel, priority, dedupe_key, status)
+                 VALUES (?, ?, ?, 'ntfy', 4, ?, 'pending')",
+            )
+            .bind(item_id)
+            .bind(format!("Échéance dépassée : {title}"))
+            .bind("Ouvre Helix pour terminer, garder en retard ou reporter cette tâche.")
+            .bind(format!("task:{task_id}:{}:overdue", due_utc.date_naive()))
+            .execute(pool)
+            .await?;
+            created += result.rows_affected() as usize;
+            continue;
+        }
+        let days = (due_utc.date_naive() - now.date_naive()).num_days();
         if !reminder_due(days, &leads) {
             continue;
         }
@@ -387,7 +473,7 @@ pub async fn enqueue_due_reminders(cfg: &Config, pool: &SqlitePool) -> Result<us
         .bind(item_id)
         .bind(format!("Rappel : {title}"))
         .bind(body)
-        .bind(format!("task:{task_id}:{days}"))
+        .bind(format!("task:{task_id}:{}:{days}", due.date_naive()))
         .execute(pool)
         .await?;
         created += result.rows_affected() as usize;
@@ -405,8 +491,8 @@ pub async fn dispatch_notifications(
     notifier: &Notifier,
     base_url: &str,
 ) -> Result<(usize, usize)> {
-    let rows: Vec<(i64, Option<i64>, String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT id, item_id, title, body, priority FROM notifications
+    let rows: Vec<(i64, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id, title, body, priority FROM notifications
          WHERE status = 'pending'
            AND (scheduled_at IS NULL OR scheduled_at <= ?)
          ORDER BY id LIMIT 20",
@@ -417,7 +503,7 @@ pub async fn dispatch_notifications(
 
     let mut sent = 0usize;
     let mut failed = 0usize;
-    for (id, item_id, title, body, priority) in rows {
+    for (id, title, body, priority) in rows {
         if priority < 4 && notifier.quiet() {
             continue;
         }
@@ -433,9 +519,7 @@ pub async fn dispatch_notifications(
         }
 
         let mut notice = Notice::new(title, body.unwrap_or_default()).priority(priority as i32);
-        if item_id.is_some() {
-            notice = notice.click(base_url.trim_end_matches('/').to_string());
-        }
+        notice = notice.click(base_url.trim_end_matches('/').to_string());
 
         match notifier.send(&notice).await {
             Ok(()) => {
@@ -468,6 +552,31 @@ pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    fn fake_ntfy() -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                request.push_str(&line);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            request
+        });
+        (format!("http://{address}"), server)
+    }
 
     #[test]
     fn reminder_matches_configured_days_and_the_day_itself() {
@@ -500,7 +609,9 @@ mod tests {
 
         let mut cfg = Config::default();
         cfg.notifications.desktop = false;
-        cfg.notifications.ntfy_topic.clear();
+        let (ntfy_url, server) = fake_ntfy();
+        cfg.notifications.ntfy_url = ntfy_url;
+        cfg.notifications.ntfy_topic = "helix-test".into();
         cfg.notifications.quiet_start.clear();
         cfg.notifications.quiet_end.clear();
 
@@ -517,9 +628,57 @@ mod tests {
         let (sent, failed) =
             dispatch_notifications(&pool, &notifier, &cfg.server.base_url).await.unwrap();
         assert_eq!((sent, failed), (1, 0));
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.contains("priority: 4"));
+        assert!(request.contains("click: http://127.0.0.1:8787"));
 
         let (status,): (String,) =
             sqlx::query_as("SELECT status FROM notifications").fetch_one(&pool).await.unwrap();
         assert_eq!(status, "sent");
+    }
+
+    #[tokio::test]
+    async fn newly_overdue_task_sends_one_push_even_when_the_app_is_closed() {
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+
+        let mut cfg = Config::default();
+        cfg.notifications.desktop = false;
+        let (ntfy_url, server) = fake_ntfy();
+        cfg.notifications.ntfy_url = ntfy_url;
+        cfg.notifications.ntfy_topic = "helix-test".into();
+        cfg.notifications.quiet_start.clear();
+        cfg.notifications.quiet_end.clear();
+        let yesterday_late = Utc::now()
+            .date_naive()
+            .pred_opt()
+            .unwrap()
+            .and_hms_opt(23, 59, 0)
+            .unwrap()
+            .and_utc()
+            .to_rfc3339();
+        sqlx::query("INSERT INTO tasks (title, due_at, status) VALUES ('Dossier à rendre', ?, 'open')")
+            .bind(yesterday_late)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 1);
+        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 0);
+
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let (sent, failed) =
+            dispatch_notifications(&pool, &notifier, &cfg.server.base_url).await.unwrap();
+        assert_eq!((sent, failed), (1, 0));
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /helix-test "));
+        assert!(request.contains("priority: 4"));
+        assert!(request.contains("click: http://127.0.0.1:8787"));
     }
 }

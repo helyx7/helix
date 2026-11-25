@@ -115,6 +115,7 @@ pub struct Task {
     pub labels: Option<String>,
     pub status: String,
     pub created_at: String,
+    pub managed_by_source: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
