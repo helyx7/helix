@@ -113,6 +113,12 @@ pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/", get(index))
         .route("/healthz", get(healthz))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/sw.js", get(service_worker))
+        .route("/icon-192.png", get(icon_192))
+        .route("/icon-512.png", get(icon_512))
+        .route("/icon-maskable-512.png", get(icon_maskable))
+        .route("/apple-touch-icon.png", get(apple_touch_icon))
         .route("/api/login", post(login))
         .route("/cal/{token}/helix.ics", get(calendar_feed));
 
@@ -169,6 +175,55 @@ async fn index() -> Response {
         include_str!("dashboard.html"),
     )
         .into_response()
+}
+
+async fn manifest() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/manifest+json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        include_str!("../assets/manifest.webmanifest"),
+    )
+        .into_response()
+}
+
+async fn service_worker() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        include_str!("../assets/sw.js"),
+    )
+        .into_response()
+}
+
+fn png(bytes: &'static [u8]) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=604800"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn icon_192() -> Response {
+    png(include_bytes!("../assets/icon-192.png"))
+}
+
+async fn icon_512() -> Response {
+    png(include_bytes!("../assets/icon-512.png"))
+}
+
+async fn icon_maskable() -> Response {
+    png(include_bytes!("../assets/icon-maskable-512.png"))
+}
+
+async fn apple_touch_icon() -> Response {
+    png(include_bytes!("../assets/apple-touch-icon.png"))
 }
 
 #[derive(Deserialize)]

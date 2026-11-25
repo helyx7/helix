@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0f14">
+<meta name="description" content="Hub personnel : cours, documents, notes et calendrier.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Helix">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Helix</title>
 <style>
   :root{
@@ -397,6 +404,12 @@ async function boot() {
   }
 }
 boot();
+
+// PWA: cache the shell so the app opens offline. Registration is skipped on
+// plain http (except localhost) because browsers refuse service workers there.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
 </script>
 </body>
 </html>

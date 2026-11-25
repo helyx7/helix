@@ -125,6 +125,31 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         }
     });
 
+    // Reminder worker: generate 7/3/1-day reminders, then send what is due.
+    let worker_pool = state.pool.clone();
+    let worker_notifier = state.notifier.clone();
+    let worker_cfg = state.cfg.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+        loop {
+            tick.tick().await;
+            if let Err(e) =
+                helix_ingest::enqueue_due_reminders(&worker_cfg, &worker_pool).await
+            {
+                tracing::warn!("reminder worker: {e}");
+            }
+            if let Err(e) = helix_ingest::dispatch_notifications(
+                &worker_pool,
+                &worker_notifier,
+                &worker_cfg.server.base_url,
+            )
+            .await
+            {
+                tracing::warn!("notification worker: {e}");
+            }
+        }
+    });
+
     let app = helix_server::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -315,45 +340,104 @@ async fn doctor(json: bool) -> Result<()> {
 async fn connect() -> Result<()> {
     let cfg = Config::load()?;
     let base = cfg.server.base_url.trim_end_matches('/');
+    let https = base.starts_with("https://");
+    let port = cfg.server.port;
+    let conf = Config::config_path();
+    let ntfy = cfg.notifications.ntfy_url.trim_end_matches('/');
+    let topic = cfg.notifications.ntfy_topic.trim();
 
     println!("Helix — connecter un téléphone\n");
-    println!("1. Ouvre cette adresse sur le téléphone :\n   {base}\n");
 
-    if base.starts_with("https://") {
+    println!("PARTIE 1 — SUR L'ORDINATEUR (une seule fois)");
+    if https {
+        println!("  ✓ HTTPS prêt : {base}\n");
+    } else {
+        println!("  ✗ Pas encore de HTTPS : la PWA ne peut pas s'installer.\n");
+        println!("    a) installe Tailscale :");
+        println!("         curl -fsSL https://tailscale.com/install.sh | sh");
+        println!("         sudo tailscale up");
+        println!("         sudo tailscale serve --bg {port}");
+        println!("    b) note l'URL affichée (https://….ts.net) et déclare-la dans");
+        println!("       {} :", conf.display());
+        println!("         [server]");
+        println!("         base_url = \"https://….ts.net\"");
+        println!("         secure_cookies = true");
+        println!("    c) redémarre : systemctl --user restart helix");
+        println!("       (sur le Pi : sudo systemctl restart helix)\n");
+    }
+
+    if topic.is_empty() {
+        let suggestion = format!("helix-{}", random_hex(12));
+        println!("  ✗ Aucun sujet ntfy : le téléphone ne recevra rien.\n");
+        println!("    a) génère un sujet long et imprévisible :");
+        println!("         openssl rand -hex 12     (exemple : {suggestion})");
+        println!("    b) dans {} :", conf.display());
+        println!("         [notifications]");
+        println!("         ntfy_url = \"https://ntfy.sh\"");
+        println!("         ntfy_topic = \"{suggestion}\"");
+        println!("    c) redémarre le service, puis teste :");
+        println!("         curl -d \"test helix\" {ntfy}/{suggestion}\n");
+    } else {
+        println!("  ✓ ntfy prêt : sujet « {topic} »");
+        println!("    {ntfy}/{topic}\n");
+    }
+
+    println!("PARTIE 2 — SUR LE TÉLÉPHONE ANDROID (une seule fois)");
+    println!("  1. Installe l'app « Tailscale » (Play Store), connecte-toi avec le");
+    println!("     MÊME compte que sur l'ordinateur, active le VPN.");
+    println!("     Sans elle, une URL https://….ts.net ne répond pas.");
+    if topic.is_empty() {
+        println!("  2. Installe l'app « ntfy » (Play Store ou F-Droid) et abonne-toi");
+        println!("     au sujet défini en partie 1 (bouton « Subscribe to topic »).");
+    } else {
+        println!("  2. Installe l'app « ntfy » (Play Store ou F-Droid),");
+        println!("     « Subscribe to topic » → {topic}");
+    }
+    println!("     Autorise les notifications et désactive l'optimisation de");
+    println!("     batterie pour ntfy (sinon les rappels arrivent en retard).");
+
+    if https {
+        println!("  3. Ouvre {base} dans Chrome, connecte-toi,");
+        println!("     menu ⋮ → « Installer l'application ».");
+        println!();
         let code = qrcode::QrCode::new(base.as_bytes())?;
         let qr = code
             .render::<qrcode::render::unicode::Dense1x2>()
             .dark_color(qrcode::render::unicode::Dense1x2::Light)
             .light_color(qrcode::render::unicode::Dense1x2::Dark)
             .build();
-        println!("{qr}\n");
+        println!("{qr}");
     } else {
-        println!("   ⚠ http:// : la PWA ne s'installera pas.");
-        println!("   Utilise Tailscale ou Caddy pour obtenir une URL https (docs/REMOTE-ACCESS.md).\n");
+        println!("  3. Une fois la partie 1 terminée, ouvre l'URL https dans Chrome,");
+        println!("     connecte-toi, puis menu ⋮ → « Installer l'application ».");
     }
+    println!("  4. Calendrier : app Calendrier → « Ajouter un calendrier →");
+    println!("     Depuis une URL » → colle :");
+    println!("     {base}/cal/{}/helix.ics", cfg.calendar.token);
+    println!("  5. Teste : Réglages → « Envoyer un test » dans Helix, puis coupe");
+    println!("     le Wi-Fi et rouvre l'app (la coquille s'ouvre hors ligne).\n");
 
-    println!("2. Menu du navigateur → « Installer l'application » (Android)");
-    println!("   ou « Ajouter à l'écran d'accueil » (iOS).\n");
-
-    if cfg.notifications.ntfy_topic.is_empty() {
-        println!("3. Notifications : aucun sujet ntfy configuré.");
-        println!("   Choisis un sujet long et aléatoire dans config.toml.\n");
+    println!("PARTIE 3 — TERMUX (optionnel, pour le terminal)");
+    println!("  pkg install curl");
+    println!("  curl -fsS {base}/healthz");
+    if topic.is_empty() {
+        println!("  curl -s {ntfy}/<sujet>/json        # notifications en direct");
     } else {
-        println!("3. Notifications : installe l'app ntfy et abonne-toi au sujet");
-        println!("   « {} »", cfg.notifications.ntfy_topic);
-        println!(
-            "   {}/{}\n",
-            cfg.notifications.ntfy_url.trim_end_matches('/'),
-            cfg.notifications.ntfy_topic
-        );
+        println!("  curl -s {ntfy}/{topic}/json        # notifications en direct");
     }
-
-    println!("4. Calendrier : ajoute cet abonnement dans ton app calendrier");
-    println!(
-        "   {}/cal/{}/helix.ics\n",
-        base, cfg.calendar.token
-    );
-
-    println!("Détails et dépannage : docs/ANDROID.md");
+    println!("  termux-open-url {base}");
+    println!();
+    println!("Application du quotidien : la PWA installée (pas encore d'APK).");
+    println!("Guide complet et dépannage : docs/ANDROID.md");
     Ok(())
+}
+
+/// 12 random bytes as hex, read from the OS. Used only to suggest a topic.
+fn random_hex(bytes: usize) -> String {
+    use std::io::Read;
+    let mut buf = vec![0u8; bytes];
+    match std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)) {
+        Ok(()) => buf.iter().map(|b| format!("{b:02x}")).collect(),
+        Err(_) => "a-changer".into(),
+    }
 }

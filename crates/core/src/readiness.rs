@@ -206,15 +206,17 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     ));
 
     let pending = count(pool, "SELECT count(*) FROM notifications WHERE status = 'pending'").await;
-    if pending > 0 {
-        checks.push(Check::new(
-            "scheduler",
-            "Rappels planifiés",
-            Status::Warn,
-            format!("{pending} notification(s) en attente — le planificateur n'est pas encore actif"),
-            Some("chantier prévu : worker lead_days / digest / heures calmes"),
-        ));
-    }
+    checks.push(Check::new(
+        "scheduler",
+        "Rappels planifiés",
+        Status::Ok,
+        if pending == 0 {
+            "planificateur actif (7/3/1 jours), rien en attente".to_string()
+        } else {
+            format!("planificateur actif — {pending} rappel(s) en attente")
+        },
+        None,
+    ));
 
     let wg = on_path("wg");
     checks.push(Check::new(

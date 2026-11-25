@@ -131,10 +131,11 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 - **heures calmes** : fenêtre `HH:MM` qui peut traverser minuit ; une
   notification de priorité ≥ 4 passe quand même.
 
-Limite actuelle : aucun scheduler ne consomme la table `notifications`. Seules
-les échéances proches détectées pendant un sync partent immédiatement. Le
-prochain chantier est un worker qui lit `notifications` et respecte
-`lead_days`, l'heure du digest et les heures calmes.
+Limite actuelle : le worker tourne toutes les 5 minutes dans `helix serve`. Il
+crée les rappels 7/3/1 jours avant chaque tâche ouverte (clé
+`task:<id>:<jours>`), puis envoie les lignes `pending` échues. Les heures calmes
+laissent les rappels de priorité < 4 en attente au lieu de les perdre. Pas
+encore de digest quotidien groupé ni de préférence par catégorie.
 
 ## Checklist de préparation
 
