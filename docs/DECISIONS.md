@@ -1,0 +1,179 @@
+# Décisions
+
+Journal des choix structurants. Format court : contexte, décision,
+conséquences. On ajoute une entrée, on ne réécrit pas l'histoire.
+
+## ADR-001 — Backend en Rust avec axum
+
+**Contexte** : le hub tourne 24/7 sur un Pi 4 8 Go et doit rester réactif avec
+une base locale, des téléchargements et des flux.
+
+**Décision** : Rust 2024, tokio, axum 0.8, sqlx/SQLite.
+
+**Pourquoi** : empreinte mémoire faible et prévisible, un seul binaire à
+déployer, pas de runtime à maintenir, typage fort sur un domaine qui va grossir.
+
+**Rejeté** : Node/Next (deux runtimes, plus de RAM), Python/FastAPI (plus simple
+mais plus gourmand et typage plus faible), Go (bon candidat, mais l'écosystème
+Rust couvre déjà ICS, argon2, sqlx et l'apprentissage était l'un des buts).
+
+**Conséquence** : compilation plus lente ; cross-compilation ARM à prévoir ou
+compilation directe sur le Pi.
+
+## ADR-002 — SQLite en WAL, fichiers adressés par hash
+
+**Contexte** : un utilisateur, des milliers d'éléments, des pièces jointes, des
+sauvegardes simples.
+
+**Décision** : une base SQLite (`helix.db`) en WAL sur le disque USB, et des
+blobs nommés par leur SHA-256 dans `blobs/`.
+
+**Pourquoi** : un seul fichier à sauvegarder, pas de serveur à administrer,
+déduplication naturelle des pièces jointes identiques, intégrité vérifiable.
+
+**Conséquence** : pas d'écriture concurrente massive (inutile ici) ; il faut
+désactiver la mise en veille du disque et sauvegarder avec `.backup`.
+
+## ADR-003 — Une UI HTML servie par le binaire, puis SvelteKit
+
+**Contexte** : il faut une interface utilisable tout de suite, puis une PWA
+installable sur Android et iOS.
+
+**Décision** : pour l'instant `crates/server/src/dashboard.html`, sans build
+front. Ensuite `web/` en SvelteKit, servi par le même binaire (assets statiques),
+avec manifest et service worker.
+
+**Pourquoi** : zéro outil front tant que le modèle de données bouge ; SvelteKit
+donne la PWA, le routage et le hors-ligne sans alourdir le backend.
+
+**Conséquence** : l'UI actuelle est un monolithe à remplacer, pas à faire
+grandir.
+
+## ADR-004 — Sources normalisées derrière un registre
+
+**Contexte** : Outlook, Teams, SharePoint, Moodle et Obsidian n'ont ni le même
+format ni le même mode d'authentification. Il faut pouvoir en ajouter sans
+toucher au reste.
+
+**Décision** : un fichier par source dans `crates/ingest/src/sources/`, un trait
+`SourceFetcher`, une structure `IncomingItem`, un registre `fetcher()` et une
+liste `KINDS`.
+
+**Pourquoi** : une source ne connaît ni SQL ni HTTP interne ; le moteur de
+dédup, les blobs, les catégories et les notifications sont écrits une fois.
+
+**Conséquence** : ajouter une source = un fichier + quatre lignes de registre +
+une commande CLI. Voir `docs/ADDING-A-SOURCE.md`.
+
+## ADR-005 — Catégorisation par règles, pas de modèle
+
+**Contexte** : il faut trier automatiquement sans envoyer de données scolaires
+à un service tiers.
+
+**Décision** : chaque catégorie porte une liste de mots-clés (`categories.rules`,
+JSON). Premier mot-clé trouvé dans titre + corps + auteur gagne.
+
+**Pourquoi** : explicable, modifiable depuis l'UI, zéro dépendance, zéro fuite.
+
+**Conséquence** : moins fin qu'un classifieur ; on pourra ajouter des règles
+prioritaires et des regex plus tard, sans changer le schéma.
+
+## ADR-006 — ntfy pour les notifications
+
+**Contexte** : notifications sur Linux (Arch/Fedora) et Android/iOS, sans
+compte obligatoire, avec priorité, heures calmes et action au clic.
+
+**Décision** : ntfy (serveur public ou auto-hébergé) + `notify-send` en local.
+
+**Pourquoi** : une simple requête HTTP, pas de SDK, pas de compte, application
+mobile mature, sujet privé difficile à deviner, auto-hébergement possible.
+
+**Rejeté** : Firebase (compte Google, SDK, confidentialité), e-mail (lent,
+facilement ignoré), Telegram (compte et bot).
+
+**Conséquence** : le sujet ntfy est un secret ; il doit être long et aléatoire.
+Le serveur public voit le contenu des messages si aucun chiffrement de bout en
+bout n'est utilisé.
+
+## ADR-007 — WireGuard auto-hébergé + Tailscale
+
+**Contexte** : accès depuis le PC maison, le PC travail et les téléphones, avec
+une IPv4 publique disponible mais pas de garantie que le routeur coopère.
+
+**Décision** : WireGuard sur le Pi comme chemin principal (UDP 51820 redirigé,
+DDNS), Tailscale installé en parallèle comme filet de sécurité et pour obtenir
+un HTTPS valide via `tailscale serve`.
+
+**Pourquoi** : WireGuard est simple, audité, et ne dépend de personne ;
+Tailscale règle le NAT, les certificats et l'installation PWA en cinq minutes.
+
+**Conséquence** : deux plans à maintenir, mais aucun point de défaillance unique.
+Les deux peuvent tourner simultanément.
+
+## ADR-008 — ICS comme plan B pour Microsoft
+
+**Contexte** : le tenant scolaire peut interdire l'enregistrement d'application
+et le consentement admin ; les comptes personnels compliquent Graph.
+
+**Décision** : commencer par les flux ICS (Moodle, calendriers publiés) et les
+liens de synchronisation SharePoint ; Graph seulement si le consentement passe.
+
+**Pourquoi** : un flux ICS ne demande aucune permission spéciale et ne casse
+pas quand l'admin change les politiques.
+
+**Conséquence** : moins de données (pas de corps de mail), mais un chemin qui
+fonctionne dès aujourd'hui.
+
+## ADR-009 — Raspberry Pi 4 8 Go + stockage USB
+
+**Contexte** : budget serré, livraison suisse, consommation, silence.
+
+**Décision** : kit Pi 4 8 Go (case, alim, carte), OS sur microSD, base et
+documents sur un disque USB alimenté par hub.
+
+**Pourquoi** : 10–15 W, ARM64 supporté par Debian, 8 Go suffisent pour
+compiler et servir, prix inférieur à un mini-PC neuf.
+
+**Conséquence** : pas de SATA natif, donc USB ; la fiabilité dépend de l'alim et
+du hub. Un SSD externe est préférable au HDD pour SQLite.
+
+## ADR-010 — Un seul compte, argon2id, sessions hashées
+
+**Contexte** : usage strictement personnel, mais accessible depuis Internet via
+le tunnel.
+
+**Décision** : un compte local, mot de passe argon2id, session aléatoire de 32
+octets dont seul le SHA-256 est stocké, cookie `HttpOnly` + `SameSite=Lax` +
+`Secure` en HTTPS.
+
+**Pourquoi** : surface d'attaque minimale, pas de fournisseur d'identité
+externe, révocation immédiate côté serveur.
+
+**Conséquence** : pas de multi-utilisateur, pas de récupération de mot de passe
+(la CLI `helix user add` recrée un compte).
+
+## ADR-011 — Aucun mot de passe dans le chat
+
+**Contexte** : l'assistant doit aider à connecter des comptes Microsoft et
+Moodle.
+
+**Décision** : device-code flow Microsoft, tokens Moodle fournis par
+l'utilisateur, credentials GitHub via `gh auth login`. L'agent ne demande et ne
+stocke jamais un mot de passe.
+
+**Conséquence** : quelques allers-retours manuels, mais aucun secret dans
+l'historique de conversation ni dans un commit.
+
+## ADR-012 — Dédup par hash de contenu
+
+**Contexte** : les sources réémettent les mêmes éléments à chaque synchro.
+
+**Décision** : identité = `(source_id, external_id)` ; mise à jour seulement si
+le hash de (titre, résumé, corps, dates) change.
+
+**Pourquoi** : évite les notifications en double et les écritures inutiles sur
+le disque.
+
+**Conséquence** : un changement de catégorie manuel n'est pas écrasé par un
+sync (la catégorie n'entre pas dans le hash) ; un champ non hashé qui change ne
+provoque pas de mise à jour — à garder en tête quand on ajoute un champ.

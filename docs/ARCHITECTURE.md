@@ -1,0 +1,175 @@
+# Architecture
+
+## But et contraintes
+
+Un seul utilisateur, plusieurs sources, un seul endroit pour tout retrouver.
+Contraintes qui expliquent la plupart des choix :
+
+- **Auto-hébergé**, sur un Raspberry Pi 4 8 Go, connexion Swisscom avec IPv4
+  publique.
+- **Rust au maximum**, interface web légère, installable en PWA sur Android et
+  iOS.
+- **Hors ligne d'abord** : la base et les fichiers vivent à la maison.
+- **Sources hostiles** : les API Microsoft et Moodle peuvent changer, limiter,
+  ou refuser le consentement. Chaque source doit pouvoir échouer seule.
+
+## Vue d'ensemble
+
+```
+ Outlook / Teams / SharePoint ─┐
+ Moodle (ICS) ─────────────────┼──> crates/ingest ──> SQLite ──> crates/server ──> navigateur
+ Dossier local / Obsidian ─────┘        │                          │
+                                        │                          └──> flux ICS (téléphone)
+                                        └──> crates/notify (ntfy, bureau)
+```
+
+Le serveur et le planificateur tournent dans le même processus (`helix serve`).
+La synchro est une boucle tokio toutes les `sync.interval_hours` (72 h par
+défaut), plus un déclenchement manuel par source depuis l'UI ou la CLI.
+
+## Crates
+
+| Crate | Responsabilité | Ne fait pas |
+|---|---|---|
+| `helix-core` | config, chemins, pool SQLite, migrations, modèles, auth, ICS | aucune I/O réseau |
+| `helix-ingest` | fetchers, normalisation, dédup, blobs, catégories, runs | aucune route HTTP |
+| `helix-notify` | envoi ntfy et bureau, heures calmes | ne décide pas *quand* notifier |
+| `helix-server` | routes axum, sessions, SSE, export ICS, UI HTML | aucune synchro directe |
+| `helix-cli` | binaire `helix`, commandes, boucle de fond | aucune logique métier propre |
+
+Règle de dépendance : `cli → server → ingest → notify → core`. Aucun retour en
+arrière.
+
+## Flux de synchronisation
+
+1. `Engine::sync_source(&source)` ouvre une ligne `sync_runs` (`running`).
+2. `sources::fetcher()` mappe `source.kind` vers une implémentation de
+   `SourceFetcher`.
+3. `fetch()` renvoie des `IncomingItem` normalisés. Une source ne connaît ni
+   SQL ni le schéma.
+4. Pour chaque item, `Engine::upsert` :
+   - cherche `(source_id, external_id)` ;
+   - compare `content_hash` (titre, résumé, corps, dates) ;
+   - insère ou met à jour `items` ;
+   - écrit les fichiers dans `blobs/<sha256>` et une ligne `documents` ;
+   - crée/met à jour `events` si `event_uid` est présent ;
+   - crée une `tasks` si `due_at` est présent et que ce n'est pas un événement ;
+   - crée une ligne `notifications` (`pending`) pour un nouvel item.
+5. Le run est clôturé (`ok` ou `error`), `sources.last_*` est mis à jour.
+6. Les échéances à moins de 7 jours déclenchent une notification immédiate.
+7. `broadcast` envoie `refresh` aux onglets ouverts via SSE.
+
+Propriétés importantes :
+
+- **Idempotent** : re-synchroniser sans changement donne `inchangés=N`.
+- **Isolé** : l'échec d'une source n'empêche pas les autres.
+- **Traçable** : chaque run garde le nombre de nouveaux, mis à jour, échoués et
+  l'erreur éventuelle.
+
+## Schéma SQLite
+
+| Table | Rôle |
+|---|---|
+| `users`, `sessions` | un compte local, argon2id, sessions hashées SHA-256 |
+| `sources` | kind, nom, config JSON, cadence, dernier état |
+| `items` | tout élément normalisé (mail, event, doc, note externe) |
+| `documents` | fichiers importés, contenu adressé par SHA-256 |
+| `annotations` | surlignage/note par page de document (schéma prêt, UI à faire) |
+| `notes` | notes personnelles Markdown, liées à un item ou un document |
+| `events` | calendrier, UID stable pour l'export ICS |
+| `tasks` | échéances, priorité, statut |
+| `notifications` | file d'envoi (canal, priorité, planification) |
+| `sync_runs` | historique de synchro par source |
+| `categories` | nom, couleur, règles (liste de mots-clés) |
+| `settings` | préférences clé/valeur JSON |
+| `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
+| `items_fts` | index FTS5 maintenu par triggers |
+
+Migrations : `crates/core/migrations/0001_init.sql`, appliquées par sqlx au
+démarrage. Ne jamais modifier une migration déjà livrée.
+
+## API HTTP
+
+Publiques :
+
+| Route | Rôle |
+|---|---|
+| `GET /` | UI (HTML embarqué) |
+| `GET /healthz` | sonde de vie |
+| `POST /api/login` | session cookie `helix_session` |
+| `GET /cal/{token}/helix.ics` | abonnement calendrier en lecture seule |
+
+Authentifiées (cookie) :
+
+| Route | Rôle |
+|---|---|
+| `GET /api/me`, `POST /api/logout` | identité, déconnexion |
+| `GET /api/config` | URL du calendrier, timezone, état ntfy |
+| `GET /api/dashboard`, `GET /api/stats?days=` | agrégats et séries |
+| `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
+| `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
+| `GET /api/events?from=&to=` | calendrier |
+| `GET /api/tasks`, `GET /api/documents` | listes |
+| `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
+| `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes |
+| `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |
+| `GET /api/categories` | catégories et couleurs |
+| `GET /api/notifications`, `POST /api/notifications/test` | historique, test ntfy |
+| `GET|PUT /api/settings` | préférences |
+| `GET /api/stream` | SSE `refresh` |
+
+Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
+
+## Notifications
+
+`helix-notify` expose `Notice` et `Notifier` :
+
+- **ntfy** : POST sur `{ntfy_url}/{topic}` avec `Title`, `Priority`, `Tags`,
+  `Click`, `Actions` ; supporte un token bearer et un serveur auto-hébergé.
+- **bureau** : `notify-send` (Linux). Ne fonctionne pas en service système.
+- **heures calmes** : fenêtre `HH:MM` qui peut traverser minuit ; une
+  notification de priorité ≥ 4 passe quand même.
+
+Limite actuelle : aucun scheduler ne consomme la table `notifications`. Seules
+les échéances proches détectées pendant un sync partent immédiatement. Le
+prochain chantier est un worker qui lit `notifications` et respecte
+`lead_days`, l'heure du digest et les heures calmes.
+
+## Sécurité
+
+- Un compte, mot de passe argon2id, session en cookie `HttpOnly`, `SameSite=Lax`,
+  `Secure` quand `server.secure_cookies = true`.
+- Le token ICS est un secret de lecture : 24 octets aléatoires, comparable en
+  temps constant côté route (à durcir).
+- Aucun port exposé en direct : le serveur écoute sur `127.0.0.1` derrière Caddy
+  ou `tailscale serve` ; WireGuard pour le réseau privé.
+- Les secrets Microsoft devront être chiffrés au repos (clé dérivée d'un secret
+  local) avant d'être stockés dans `secrets`.
+- Aucun mot de passe ne transite par le chat, un commit ou un log.
+
+## Déploiement
+
+- `deploy/helix.service` : service système durci (`ProtectSystem=strict`,
+  `ReadWritePaths=/srv/helix`).
+- `deploy/Caddyfile` : HTTPS public optionnel.
+- `deploy/wg0.conf.example` : modèle WireGuard.
+- `docs/REMOTE-ACCESS.md` : procédure complète, y compris `tailscale serve`
+  pour obtenir un HTTPS valide et installer la PWA.
+
+## Décisions
+
+Les choix et leurs raisons sont dans [`DECISIONS.md`](DECISIONS.md). En résumé :
+Rust + axum pour la robustesse et le coût mémoire, SQLite WAL pour la simplicité
+et les sauvegardes, blobs adressés par hash pour la déduplication, ntfy pour des
+notifications multi-appareils sans compte, WireGuard + Tailscale pour l'accès,
+et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
+
+## Dette connue
+
+- UI HTML monolithique : à remplacer par SvelteKit (PWA, mode hors ligne).
+- Pas de scheduler de notifications, pas de digest.
+- Pas d'export Obsidian.
+- `resolve_path` et `default_lead_days` sont inutilisés.
+- Pas de tests d'intégration HTTP (le smoke test est manuel).
+- `secrets` n'est pas encore branché.
+- L'ingestion Obsidian passe par `local` : frontmatter et wikilinks non traités.

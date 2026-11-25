@@ -1,0 +1,111 @@
+//! Recurse a local folder and ingest its files.
+//!
+//! This is also the Obsidian adapter for now: point it at a vault and every
+//! `.md` note becomes an item. A dedicated `obsidian` kind will later parse
+//! frontmatter, wikilinks and `- [ ]` tasks.
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use std::path::PathBuf;
+use walkdir::WalkDir;
+
+use super::{IncomingDoc, IncomingItem, SourceFetcher};
+
+#[derive(Deserialize)]
+pub struct LocalCfg {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub category: Option<String>,
+}
+
+pub struct LocalFolder {
+    cfg: LocalCfg,
+}
+
+impl LocalFolder {
+    pub fn from_config(raw: &str) -> Result<Self> {
+        Ok(Self {
+            cfg: serde_json::from_str(raw).context("parsing local source config")?,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl SourceFetcher for LocalFolder {
+    fn kind(&self) -> &'static str {
+        "local"
+    }
+
+    async fn fetch(&self) -> Result<Vec<IncomingItem>> {
+        let root = &self.cfg.path;
+        if !root.exists() {
+            bail!("local folder does not exist: {}", root.display());
+        }
+        let mut out = Vec::new();
+        for entry in WalkDir::new(root)
+            .max_depth(6)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if path
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+            {
+                continue;
+            }
+            let meta = entry.metadata().ok();
+            if meta.as_ref().is_some_and(|m| m.len() > 50 * 1024 * 1024) {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .to_string();
+            let title = path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+            let bytes = match tokio::fs::read(path).await {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("skip {}: {e}", path.display());
+                    continue;
+                }
+            };
+            let text = if is_text(&mime) {
+                Some(String::from_utf8_lossy(&bytes).chars().take(200_000).collect())
+            } else {
+                None
+            };
+            let mut item = IncomingItem::new(rel, "document", title);
+            item.body_md = text;
+            item.category = self.cfg.category.clone();
+            item.url = Some(format!("file://{}", path.display()));
+            item.docs.push(IncomingDoc {
+                filename: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string(),
+                mime: Some(mime),
+                bytes,
+            });
+            out.push(item);
+        }
+        Ok(out)
+    }
+}
+
+fn is_text(mime: &str) -> bool {
+    mime.starts_with("text/")
+        || mime.contains("json")
+        || mime.contains("xml")
+        || mime.contains("csv")
+        || mime.contains("markdown")
+}

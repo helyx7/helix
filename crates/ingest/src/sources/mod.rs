@@ -1,0 +1,119 @@
+//! Source registry.
+//!
+//! To add a source kind:
+//!   1. create `sources/<kind>.rs` implementing [`SourceFetcher`],
+//!   2. declare it below with `mod <kind>;`,
+//!   3. add its match arm in [`fetcher`],
+//!   4. add one line to [`KINDS`].
+//!
+//! See `docs/ADDING-A-SOURCE.md` for the full walkthrough.
+
+use anyhow::{bail, Result};
+use chrono::{DateTime, Utc};
+use helix_core::{config::Config, models::Source};
+
+pub mod ics;
+pub mod local;
+
+pub use ics::IcsFeed;
+pub use local::LocalFolder;
+
+/// One attachment discovered by a source.
+#[derive(Debug, Clone)]
+pub struct IncomingDoc {
+    pub filename: String,
+    pub mime: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// Normalised unit of work handed to the sync engine.
+///
+/// Every source converts its own payload (mail, event, file, page…) into this.
+/// The engine only knows about this shape, so a new source never touches the
+/// database layer.
+#[derive(Debug, Clone)]
+pub struct IncomingItem {
+    pub external_id: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: Option<String>,
+    pub body_md: Option<String>,
+    pub url: Option<String>,
+    pub author: Option<String>,
+    pub category: Option<String>,
+    pub labels: Vec<String>,
+    pub due_at: Option<DateTime<Utc>>,
+    pub start_at: Option<DateTime<Utc>>,
+    pub end_at: Option<DateTime<Utc>>,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub event_uid: Option<String>,
+    pub raw: Option<String>,
+    pub docs: Vec<IncomingDoc>,
+}
+
+impl IncomingItem {
+    pub fn new(
+        external_id: impl Into<String>,
+        kind: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Self {
+        Self {
+            external_id: external_id.into(),
+            kind: kind.into(),
+            title: title.into(),
+            summary: None,
+            body_md: None,
+            url: None,
+            author: None,
+            category: None,
+            labels: Vec::new(),
+            due_at: None,
+            start_at: None,
+            end_at: None,
+            all_day: false,
+            location: None,
+            event_uid: None,
+            raw: None,
+            docs: Vec::new(),
+        }
+    }
+}
+
+/// Contract every source implements.
+///
+/// `kind()` must match the `kind` column stored in `sources` and the arm in
+/// [`fetcher`]. `fetch()` is called from a background task: it must be
+/// cancellation-safe and should respect HTTP timeouts.
+#[async_trait::async_trait]
+pub trait SourceFetcher: Send + Sync {
+    fn kind(&self) -> &'static str;
+    async fn fetch(&self) -> Result<Vec<IncomingItem>>;
+}
+
+/// Supported kinds, shown by `helix source kinds`.
+pub const KINDS: &[(&str, &str)] = &[
+    ("local", "Dossier local (Markdown, PDF, images…)"),
+    ("ics", "Flux iCalendar (Moodle, Outlook, tout agenda)"),
+    (
+        "graph",
+        "Microsoft Graph (Outlook, Teams, SharePoint) — à venir",
+    ),
+];
+
+/// Build a fetcher from the row stored in `sources`.
+///
+/// This is the only place that maps a stored `kind` string to an
+/// implementation. Add new sources here.
+pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> {
+    let tz = cfg
+        .calendar
+        .timezone
+        .parse()
+        .unwrap_or(chrono_tz::Europe::Zurich);
+    match source.kind.as_str() {
+        "local" => Ok(Box::new(LocalFolder::from_config(&source.config)?)),
+        "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz)?)),
+        other => bail!("source kind '{other}' is not implemented yet"),
+    }
+}

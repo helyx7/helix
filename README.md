@@ -14,13 +14,13 @@ SvelteKit ensuite.
 |---|---|
 | Cœur (config, DB, modèles, auth, ICS) | fonctionnel |
 | Ingestion dossier local + flux ICS | fonctionnel |
+| Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
-| Notifications bureau + ntfy | fonctionnel, à configurer |
-| Ingestion Microsoft Graph (Outlook/Teams/SharePoint) | à faire |
+| Notifications bureau + ntfy | envoi fonctionnel, planificateur à faire |
+| Ingestion Microsoft Graph (Outlook/Teams/SharePoint) | à faire (plan B ICS déjà là) |
 | Ingestion Moodle (token/ICS) | ICS prêt, à brancher |
 | Export Obsidian | à faire |
 | PWA SvelteKit | à faire |
-| Déploiement (systemd, Caddy, WireGuard, Tailscale) | modèles fournis dans `deploy/` |
 
 ## Démarrage
 
@@ -46,6 +46,7 @@ Variables utiles : `HELIX_CONFIG`, `HELIX_DATA_DIR`, `HELIX_BIND`,
 helix doctor                 # chemins, compteurs, état ntfy
 helix user list
 helix source list
+helix source kinds          # types de sources supportés
 helix source add-ics "Moodle 1251" "https://…/calendar.ics" --category École
 helix sync [--source ID] [--quiet]
 ```
@@ -58,6 +59,10 @@ cargo test --workspace
 
 ## Documentation
 
+- `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
+- `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
+- `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
+- `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
 - `docs/HARDWARE.md` — liste d'achat et montage du mini-serveur
 - `docs/REMOTE-ACCESS.md` — WireGuard + Tailscale + HTTPS pour la PWA
 - `deploy/` — unité systemd, Caddyfile, modèle WireGuard
