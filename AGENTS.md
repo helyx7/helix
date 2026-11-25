@@ -29,6 +29,12 @@ cargo run -p helix-cli -- source kinds    # kinds supportés
 ./scripts/install.sh                      # installe et démarre le service
 ./scripts/update.sh                       # pull + build + réinstalle + restart
 ./scripts/backup.sh                       # snapshot SQLite + blobs
+
+# raccourcis npm (le backend reste Rust, aucune dépendance npm)
+npm run helix                             # dev sur http://helix.localhost:8790
+npm start                                 # service installé (port de config.toml)
+npm run open                              # alias helix.localhost dans le navigateur
+npm run doctor                            # ce qui manque
 ```
 
 Test manuel de bout en bout (sans toucher aux vraies données) :
