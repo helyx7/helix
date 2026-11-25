@@ -7,6 +7,15 @@ set -euo pipefail
 # shellcheck disable=SC1091
 source "$(dirname "$0")/common.sh"
 
+# Dev-only overrides. Never sourced by start/open/cli, so the service config
+# and the real port stay untouched.
+if [ -f .env.local ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env.local
+  set +a
+fi
+
 PORT="${HELIX_PORT:-8790}"
 HOST="${HELIX_HOST_ALIAS:-helix.localhost}"
 
