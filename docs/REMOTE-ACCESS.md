@@ -106,6 +106,37 @@ Mettre `HELIX_BASE_URL=https://helix.<tailnet>.ts.net` et
 `HELIX_SECURE_COOKIES=1` pour que les liens du calendrier et le cookie de
 session soient corrects.
 
+### Changer de compte Tailscale
+
+Le nœud appartient à un compte (un tailnet). Pour passer à un autre compte :
+
+```bash
+./scripts/tailscale-account.sh
+```
+
+Le script déconnecte le nœud, ouvre la connexion, attend le nouveau nom
+`https://….ts.net`, relance `tailscale serve` sur le port de Helix, met à jour
+`base_url` et `secure_cookies`, puis redémarre le service.
+
+Conséquences à prévoir :
+
+- l'ancienne URL HTTPS et l'ancienne PWA ne fonctionnent plus ;
+- le téléphone doit se connecter à Tailscale avec le **nouveau** compte,
+  puis réinstaller la PWA depuis la nouvelle URL ;
+- l'abonnement calendrier doit être refait (`helix connect` affiche la
+  nouvelle URL ICS) ;
+- les notifications ntfy ne changent pas.
+
+Manuellement, l'équivalent est :
+
+```bash
+sudo tailscale logout
+sudo tailscale up                 # ouvrir l'URL, choisir le nouveau compte
+sudo tailscale serve --bg "$(grep -E '^port' ~/.config/helix/config.toml | tr -dc 0-9)"
+# puis mettre à jour base_url + secure_cookies et redémarrer helix
+```
+
+
 ## 3. Caddy, si tu veux ton propre domaine
 
 `deploy/Caddyfile` :
