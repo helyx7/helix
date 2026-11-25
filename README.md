@@ -71,6 +71,7 @@ helix doctor --json          # même rapport en JSON
 helix connect                # connexion téléphone : URL, ntfy, QR code
 helix user list
 helix source list
+helix source remove 2        # supprime la source et ses éléments importés
 helix source kinds          # types de sources supportés
 helix source add-ics "Moodle 1251" "https://…/calendar.ics" --category École
 helix sync [--source ID] [--quiet]

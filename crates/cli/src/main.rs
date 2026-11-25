@@ -74,6 +74,8 @@ enum SourceCmd {
         category: Option<String>,
     },
     List,
+    /// Remove a source and everything it imported (items, documents, events).
+    Remove { id: i64 },
     /// List the source kinds this build supports.
     Kinds,
 }
@@ -251,6 +253,20 @@ async fn source(cmd: SourceCmd) -> Result<()> {
                     s.last_sync_at.as_deref().unwrap_or("jamais")
                 );
             }
+        }
+        SourceCmd::Remove { id } => {
+            let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&pool)
+                .await?;
+            let Some((name,)) = row else {
+                bail!("source {id} introuvable (helix source list)");
+            };
+            sqlx::query("DELETE FROM sources WHERE id = ?")
+                .bind(id)
+                .execute(&pool)
+                .await?;
+            println!("source supprimée : {name} (#{id}) et ses éléments importés");
         }
         SourceCmd::Kinds => {
             for (kind, description) in helix_ingest::KINDS {
