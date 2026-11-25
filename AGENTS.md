@@ -23,8 +23,12 @@ cargo check --workspace --all-targets     # doit rester silencieux
 cargo test --workspace                    # tests unitaires
 cargo run -p helix-cli -- --help
 cargo run -p helix-cli -- serve           # http://127.0.0.1:8787
-cargo run -p helix-cli -- doctor
+cargo run -p helix-cli -- doctor          # checklist prêt / à vérifier / manquant
+cargo run -p helix-cli -- connect         # URL + ntfy + QR code téléphone
 cargo run -p helix-cli -- source kinds    # kinds supportés
+./scripts/install.sh                      # installe et démarre le service
+./scripts/update.sh                       # pull + build + réinstalle + restart
+./scripts/backup.sh                       # snapshot SQLite + blobs
 ```
 
 Test manuel de bout en bout (sans toucher aux vraies données) :
@@ -91,12 +95,14 @@ La procédure complète, avec exemple compilable, est dans
 ## État réel (à tenir à jour)
 
 Fait : config, schéma, auth, ICS, ingestion dossier local + ICS, dédup, blobs,
-catégories par règles, API complète, export ICS, UI HTML, ntfy, tests.
+catégories par règles, API complète, export ICS, UI HTML, ntfy, tests,
+checklist de préparation (`helix doctor`, `/api/readiness`), scripts
+install/update/backup, guide Android.
 
 Pas encore fait : ingestion Microsoft Graph, kind `obsidian` dédié (frontmatter,
 wikilinks, tâches), planificateur de rappels (les lignes `notifications` sont
 créées mais aucun scheduler ne les envoie), export Obsidian, PWA SvelteKit,
-scripts d'installation, sauvegardes automatiques.
+sauvegardes hors site automatiques.
 
 ## Pièges connus
 
@@ -110,6 +116,12 @@ scripts d'installation, sauvegardes automatiques.
   SharePoint, déjà supporté pour ICS.
 - `gh` doit être authentifié sur **helyx7**, pas sur le compte `kodix75` dont la
   clé SSH est présente sur cette machine.
+- Le port 8787 peut déjà être pris par un autre projet (un simple
+  `python3 -m http.server`). `scripts/install.sh` le détecte et refuse de
+  démarrer ; changer `server.port` et `server.base_url` dans `config.toml`.
+- `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
+  jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
+  machine partagée.
 
 ## Definition of done
 

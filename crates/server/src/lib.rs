@@ -120,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/me", get(me))
         .route("/api/logout", post(logout))
         .route("/api/config", get(config_info))
+        .route("/api/readiness", get(readiness_report))
         .route("/api/dashboard", get(dashboard))
         .route("/api/stats", get(stats))
         .route("/api/items", get(list_items))
@@ -208,14 +209,21 @@ async fn me(CurrentUser(user): CurrentUser) -> Json<Value> {
     Json(json!({ "id": user.id, "username": user.username }))
 }
 
-async fn config_info(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({
+async fn config_info(State(state): State<AppState>) -> Json<Value> {    Json(json!({
         "base_url": state.cfg.server.base_url,
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
         "ntfy_configured": !state.cfg.notifications.ntfy_topic.is_empty(),
         "sync_interval_hours": state.cfg.sync.interval_hours,
     }))
+}
+
+async fn readiness_report(
+    State(state): State<AppState>,
+) -> Result<Json<helix_core::readiness::Readiness>, AppError> {
+    Ok(Json(
+        helix_core::readiness::check(&state.cfg, &state.pool).await,
+    ))
 }
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Dashboard>, AppError> {

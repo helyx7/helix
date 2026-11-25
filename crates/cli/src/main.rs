@@ -1,12 +1,11 @@
-use anyhow::{Context, Result};
-use chrono::Utc;
+use anyhow::{bail, Context, Result};
+
 use clap::{Parser, Subcommand};
 use helix_core::config::Config;
 use helix_core::db;
 use helix_core::models::Source;
 use helix_ingest::Engine;
 use helix_notify::Notifier;
-use std::io::Write;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -44,8 +43,14 @@ enum Cmd {
         #[arg(long, default_value_t = false)]
         quiet: bool,
     },
-    /// Print paths, counts and notification status.
-    Doctor,
+    /// Print the readiness checklist: what works, what is missing, what to do.
+    Doctor {
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the URL, ntfy topic and QR code to connect a phone.
+    Connect,
 }
 
 #[derive(Subcommand)]
@@ -88,7 +93,8 @@ async fn main() -> Result<()> {
         Cmd::User { cmd } => user(cmd).await,
         Cmd::Source { cmd } => source(cmd).await,
         Cmd::Sync { source, quiet } => sync(source, quiet).await,
-        Cmd::Doctor => doctor().await,
+        Cmd::Doctor { json } => doctor(json).await,
+        Cmd::Connect => connect().await,
     }
 }
 
@@ -156,11 +162,13 @@ async fn user(cmd: UserCmd) -> Result<()> {
             let password = if let Ok(p) = std::env::var("HELIX_PASSWORD") {
                 p
             } else {
-                eprint!("Mot de passe pour {username} (visible, ou utilise HELIX_PASSWORD) : ");
-                std::io::stderr().flush()?;
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line)?;
-                line.trim().to_string()
+                let first =
+                    rpassword::prompt_password(format!("Mot de passe pour {username} : "))?;
+                let second = rpassword::prompt_password("Confirmer le mot de passe : ")?;
+                if first != second {
+                    bail!("les mots de passe ne correspondent pas");
+                }
+                first
             };
             let user = helix_core::auth::create_user(&pool, &username, &password).await?;
             println!("utilisateur créé : {} (id {})", user.username, user.id);
@@ -263,42 +271,89 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
     Ok(())
 }
 
-async fn doctor() -> Result<()> {
+async fn doctor(json: bool) -> Result<()> {
     let cfg = Config::load()?;
-    println!("config      : {}", Config::config_path().display());
-    println!("data dir    : {}", cfg.paths.data_dir.display());
-    println!("database    : {}", cfg.db_path().display());
-    println!("bind        : {}", cfg.bind_addr());
-    println!("base url    : {}", cfg.server.base_url);
-    println!("timezone    : {}", cfg.calendar.timezone);
-    println!("sync        : every {} h", cfg.sync.interval_hours);
+    let pool = db::connect(&cfg).await?;
+    let report = helix_core::readiness::check(&cfg, &pool).await;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+
     println!(
-        "calendar    : {}/cal/{}/helix.ics",
-        cfg.server.base_url.trim_end_matches('/'),
-        cfg.calendar.token
-    );
-    println!(
-        "ntfy        : {}",
-        if cfg.notifications.ntfy_topic.is_empty() {
-            "not configured".to_string()
-        } else {
-            format!("{}/{}", cfg.notifications.ntfy_url, cfg.notifications.ntfy_topic)
-        }
+        "helix {} — état\n  config {}  |  données {}\n",
+        env!("CARGO_PKG_VERSION"),
+        Config::config_path().display(),
+        cfg.paths.data_dir.display()
     );
 
-    let pool = db::connect(&cfg).await?;
-    let users = helix_core::auth::user_count(&pool).await?;
-    let items: (i64,) = sqlx::query_as("SELECT count(*) FROM items").fetch_one(&pool).await?;
-    let events: (i64,) = sqlx::query_as("SELECT count(*) FROM events").fetch_one(&pool).await?;
-    let docs: (i64,) = sqlx::query_as("SELECT count(*) FROM documents").fetch_one(&pool).await?;
-    let sources: (i64,) = sqlx::query_as("SELECT count(*) FROM sources").fetch_one(&pool).await?;
+    for check in &report.checks {
+        let mark = match check.status {
+            helix_core::readiness::Status::Ok => '✓',
+            helix_core::readiness::Status::Warn => '!',
+            helix_core::readiness::Status::Missing => '✗',
+        };
+        println!("  {mark} {:<20} {}", check.label, check.detail);
+        if let Some(action) = &check.action {
+            println!("      → {action}");
+        }
+    }
+
     println!(
-        "users={users} items={} events={} documents={} sources={} (now {})",
-        items.0,
-        events.0,
-        docs.0,
-        sources.0,
-        Utc::now().format("%Y-%m-%d %H:%M UTC")
+        "\n{} prêt(s), {} à vérifier, {} manquant(s).",
+        report.ok, report.warnings, report.missing
     );
+    if report.android_ready {
+        println!("Téléphone : prêt — lance `helix connect` pour le lien et le QR code.");
+    } else {
+        println!("Téléphone : pas encore prêt — voir docs/ANDROID.md.");
+    }
+    Ok(())
+}
+
+async fn connect() -> Result<()> {
+    let cfg = Config::load()?;
+    let base = cfg.server.base_url.trim_end_matches('/');
+
+    println!("Helix — connecter un téléphone\n");
+    println!("1. Ouvre cette adresse sur le téléphone :\n   {base}\n");
+
+    if base.starts_with("https://") {
+        let code = qrcode::QrCode::new(base.as_bytes())?;
+        let qr = code
+            .render::<qrcode::render::unicode::Dense1x2>()
+            .dark_color(qrcode::render::unicode::Dense1x2::Light)
+            .light_color(qrcode::render::unicode::Dense1x2::Dark)
+            .build();
+        println!("{qr}\n");
+    } else {
+        println!("   ⚠ http:// : la PWA ne s'installera pas.");
+        println!("   Utilise Tailscale ou Caddy pour obtenir une URL https (docs/REMOTE-ACCESS.md).\n");
+    }
+
+    println!("2. Menu du navigateur → « Installer l'application » (Android)");
+    println!("   ou « Ajouter à l'écran d'accueil » (iOS).\n");
+
+    if cfg.notifications.ntfy_topic.is_empty() {
+        println!("3. Notifications : aucun sujet ntfy configuré.");
+        println!("   Choisis un sujet long et aléatoire dans config.toml.\n");
+    } else {
+        println!("3. Notifications : installe l'app ntfy et abonne-toi au sujet");
+        println!("   « {} »", cfg.notifications.ntfy_topic);
+        println!(
+            "   {}/{}\n",
+            cfg.notifications.ntfy_url.trim_end_matches('/'),
+            cfg.notifications.ntfy_topic
+        );
+    }
+
+    println!("4. Calendrier : ajoute cet abonnement dans ton app calendrier");
+    println!(
+        "   {}/cal/{}/helix.ics\n",
+        base, cfg.calendar.token
+    );
+
+    println!("Détails et dépannage : docs/ANDROID.md");
     Ok(())
 }

@@ -343,9 +343,25 @@ async function saveNote() {
 
 async function viewSettings() {
   const v = document.getElementById('view');
-  const [cfg, sources, settings] = await Promise.all([api('/api/config'), api('/api/sources'), api('/api/settings')]);
+  const [cfg, sources, settings, ready] = await Promise.all([api('/api/config'), api('/api/sources'), api('/api/settings'), api('/api/readiness')]);
   state.cfg = cfg;
+  const statusColor = { ok: 'var(--good)', warn: 'var(--warn)', missing: 'var(--bad)' };
+  const statusLabel = { ok: 'prêt', warn: 'à vérifier', missing: 'manquant' };
+  const checklist = ready.checks.map(c => `
+    <div class="item">
+      <div style="flex:1">
+        <div class="t"><span class="dot" style="background:${statusColor[c.status] || 'var(--muted)'};margin-right:7px"></span>${esc(c.label)}
+          <span class="muted" style="font-weight:400;font-size:11px;margin-left:6px">${statusLabel[c.status] || ''}</span></div>
+        <div class="s">${esc(c.detail)}</div>
+        ${c.action ? `<div class="s" style="color:var(--accent)">→ ${esc(c.action)}</div>` : ''}
+      </div>
+    </div>`).join('');
   v.innerHTML = `<div class="top"><div><h1>Réglages</h1><div class="muted" style="font-size:13px;margin-top:4px">Connexions, calendrier et notifications.</div></div></div>
+    <section class="card" style="margin-bottom:14px">
+      <div class="spread"><h2>État du hub</h2><span class="chip">${ready.missing} manquant(s) · ${ready.warnings} à vérifier</span></div>
+      <div class="list" style="margin-top:6px">${checklist}</div>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">Même rapport en terminal : <span class="mono">helix doctor</span> · téléphone : <span class="mono">helix connect</span></p>
+    </section>
     <div class="grid two">
       <section class="card"><h2>Calendrier (ICS)</h2><p class="muted" style="font-size:13px">Abonne ton téléphone à cette URL dans ton app calendrier.</p>
         <div class="row"><input class="mono" id="calurl" readonly value="${esc(cfg.calendar_url)}"><button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('calurl').value)">Copier</button></div>
