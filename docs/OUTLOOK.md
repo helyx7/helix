@@ -32,6 +32,29 @@ Limites : pas de mails, pas de pièces jointes, pas de Teams/SharePoint. Le
 calendrier est en lecture seule et se met à jour à chaque synchro Helix.
 Si l'administration interdit la publication, ce chemin est fermé : passe au B.
 
+### B.0 Si Entra ne marche pas
+
+C'est le cas le plus fréquent avec un tenant scolaire :
+
+- « Inscriptions d'applications » absent ou grisé ;
+- consentement administrateur impossible ;
+- `AADSTS65001` (consentement requis) au moment du device-code.
+
+Dans ce cas, **ne bloque pas** : garde les calendriers ICS et récupère les
+fichiers autrement.
+
+- **SharePoint / OneDrive** : dans le navigateur, ouvre la bibliothèque
+  `employer`, bouton **Synchroniser** → le dossier apparaît dans l'explorateur
+  Windows/Files. Puis :
+  ```bash
+  helix source add-local "SharePoint employer" "$HOME/OneDrive - employer/..." --category Travail
+  helix sync
+  ```
+  Les PDF, Word et notes sont ingérés avec leur format d'origine.
+- **Mails** : sans Graph, ils ne sont pas ingérés. Une règle Outlook peut les
+  copier dans un dossier synchronisé si tu en as vraiment besoin.
+- **Teams** : sans Graph, les messages ne sont pas ingérés.
+
 ---
 
 ## B. Microsoft Graph (mails, Teams, SharePoint)

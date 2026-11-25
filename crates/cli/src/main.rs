@@ -213,14 +213,23 @@ async fn user(cmd: UserCmd) -> Result<()> {
     Ok(())
 }
 
-async fn source_exists(pool: &sqlx::SqlitePool, kind: &str, config: &str) -> Result<bool> {
-    let row: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM sources WHERE kind = ? AND config = ? LIMIT 1")
-            .bind(kind)
-            .bind(config)
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.is_some())
+/// Same URL/path is the same source, even if the category was typed
+/// differently. Prevents duplicates across repeated `source add` calls.
+async fn source_field_exists(
+    pool: &sqlx::SqlitePool,
+    kind: &str,
+    field: &str,
+    value: &str,
+) -> Result<Option<i64>> {
+    let sql = format!(
+        "SELECT id FROM sources WHERE kind = ? AND json_extract(config, '$.{field}') = ? LIMIT 1"
+    );
+    let row: Option<(i64,)> = sqlx::query_as(&sql)
+        .bind(kind)
+        .bind(value)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|r| r.0))
 }
 
 async fn source(cmd: SourceCmd) -> Result<()> {
@@ -229,11 +238,11 @@ async fn source(cmd: SourceCmd) -> Result<()> {
     match cmd {
         SourceCmd::AddLocal { name, path, category } => {
             let config = serde_json::json!({ "path": path, "category": category }).to_string();
-            if source_exists(&pool, "local", &config).await? {
-                println!("source locale déjà présente : {name}");
+            if let Some(id) = source_field_exists(&pool, "local", "path", &path).await? {
+                println!("source locale déjà présente (#{id}) : {name}");
                 return Ok(());
             }
-            sqlx::query("INSERT INTO sources (kind, name, config) VALUES ('local', ?, ?)")
+            sqlx::query("INSERT OR IGNORE INTO sources (kind, name, config) VALUES ('local', ?, ?)")
                 .bind(&name)
                 .bind(config)
                 .execute(&pool)
@@ -242,11 +251,11 @@ async fn source(cmd: SourceCmd) -> Result<()> {
         }
         SourceCmd::AddIcs { name, url, category } => {
             let config = serde_json::json!({ "url": url, "category": category }).to_string();
-            if source_exists(&pool, "ics", &config).await? {
-                println!("source ICS déjà présente : {name}");
+            if let Some(id) = source_field_exists(&pool, "ics", "url", &url).await? {
+                println!("source ICS déjà présente (#{id}) : {name}");
                 return Ok(());
             }
-            sqlx::query("INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?)")
+            sqlx::query("INSERT OR IGNORE INTO sources (kind, name, config) VALUES ('ics', ?, ?)")
                 .bind(&name)
                 .bind(config)
                 .execute(&pool)

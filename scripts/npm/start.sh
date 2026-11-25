@@ -6,7 +6,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 PORT="$(helix_port)"
-HOST="${HELIX_HOST_ALIAS:-helix.localhost}"
+BASE="$(helix_base_url)"
 
 if ! systemctl --user cat helix >/dev/null 2>&1; then
   echo "!! service utilisateur « helix » absent."
@@ -19,7 +19,7 @@ systemctl --user start helix
 
 for _ in $(seq 1 20); do
   if curl -fsS -m 1 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
-    echo "Helix : http://$HOST:$PORT"
+    echo "Helix : $BASE"
     exit 0
   fi
   sleep 0.5

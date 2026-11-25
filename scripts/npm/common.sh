@@ -25,6 +25,19 @@ helix_bin() {
   fi
 }
 
+# Canonical public URL: base_url from config when set (https://….ts.net),
+# otherwise the helix.localhost alias on the configured port.
+helix_base_url() {
+  local conf="${HELIX_CONFIG:-$HOME/.config/helix/config.toml}"
+  local url
+  url=$(grep -E '^base_url *= *"' "$conf" 2>/dev/null | head -1 | sed -E 's/.*"([^"]*)".*/\1/')
+  if [ -n "$url" ]; then
+    echo "${url%/}"
+  else
+    echo "http://${HELIX_HOST_ALIAS:-helix.localhost}:$(helix_port)"
+  fi
+}
+
 port_busy() {
   ss -ltn 2>/dev/null | grep -qE "[:.]$1 "
 }

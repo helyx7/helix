@@ -305,19 +305,28 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     ));
 
     let has_graph = sources.iter().any(|s| s.0 == "graph");
+    let has_outlook_ics = sources
+        .iter()
+        .any(|s| s.0 == "ics" && s.2.to_lowercase().contains("outlook"));
     checks.push(Check::new(
         "microsoft",
         "Microsoft 365 / Teams",
-        if has_graph { Status::Ok } else { Status::Warn },
+        if has_graph || has_outlook_ics {
+            Status::Ok
+        } else {
+            Status::Warn
+        },
         if has_graph {
-            "source Graph configurée".to_string()
+            "source Graph configurée (mails, calendrier, fichiers, Teams)".to_string()
+        } else if has_outlook_ics {
+            "calendriers Outlook via ICS ; mails, Teams et SharePoint restent hors périmètre".to_string()
         } else {
             "pas encore branché : Outlook/Teams via Graph, plan B ICS".to_string()
         },
-        if has_graph {
+        if has_graph || has_outlook_ics {
             None
         } else {
-            Some("fournir les 2 adresses + consentement Entra ; source graph à implémenter (docs/ADDING-A-SOURCE.md)")
+            Some("docs/OUTLOOK.md : ICS immédiat, ou Graph avec consentement Entra")
         },
     ));
 
