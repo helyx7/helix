@@ -1,0 +1,38 @@
+[Unit]
+Description=Helix personal hub
+Documentation=https://github.com/helyx7/helix
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=helix
+Group=helix
+# Le binaire lit sa config ici ; les données (SQLite, blobs) sont sur le disque USB.
+Environment=HELIX_CONFIG=/srv/helix/config.toml
+Environment=HELIX_DATA_DIR=/srv/helix/data
+Environment=RUST_LOG=helix=info,tower_http=warn
+ExecStart=/usr/local/bin/helix serve
+Restart=on-failure
+RestartSec=5
+
+# Durcissement. Le service n'a besoin que de /srv/helix en écriture.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/helix
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+# Note : les notifications bureau (notify-send) ne fonctionnent pas depuis un
+# service système, il n'y a pas de bus de session. Sur le Pi, utiliser ntfy.
+# Sur un poste de bureau, lancer helix en service --user à la place.
+
+[Install]
+WantedBy=multi-user.target

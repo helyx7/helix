@@ -1,0 +1,81 @@
+# Matériel
+
+## Décision
+
+Raspberry Pi 4, 8 Go. C'est le meilleur rapport puissance/prix/consommation
+pour ce projet (10–15 W, ARM64, Debian stable, SQLite sans souci).
+
+Les deux appareils déjà possédés ne conviennent pas :
+
+- **Hidizs AP80 Pro Max** : lecteur HiBy OS, 64 Mo de RAM, OS fermé, pas de
+  shell. Ne peut pas héberger un serveur.
+- **Marauder v8** : ESP32-C5, 8 Mo de flash, ~400 Ko de RAM. Outil d'analyse
+  Wi-Fi, pas un ordinateur.
+
+L'iPhone 12 ne peut pas être le serveur non plus (iOS tue les démons), mais il
+fait un excellent client PWA + récepteur ntfy.
+
+## Liste d'achat
+
+| Article | Prix | Où | Pourquoi |
+|---|---:|---|---|
+| HutoPi Raspberry Pi 4 8 Go Starter Kit | 168.– | Galaxus | Boîtier, alim USB-C, dissipateurs, carte 32 Go |
+| Seagate Expansion Portable 1 To | 83.30 | Galaxus | Données, documents, sauvegardes |
+| Hub USB alimenté (4 ports, 5 V/2 A) | ~20 | Galaxus/digitec | Le Pi 4 ne doit pas alimenter seul un disque 2,5" |
+| Raspberry Pi 4 officielle USB-C 5 V/3 A | 10.50 | Galaxus | Secours / prise CH garantie |
+| Adaptateur EU → CH (si besoin) | ~3 | n'importe où | Seulement si le bloc livré est en prise EU |
+| **Total** | **~285** | | |
+
+Sans le hub et l'alim de secours : ~251.–.
+
+### Les critiques du kit HutoPi, et quoi en faire
+
+- **« Le boîtier ne s'ajuste pas »** : c'est cosmétique. Le PCB reste maintenu
+  par les entretoises ; au pire un coup de lime sur les ergots. Un boîtier officiel
+  Pi 4 coûte ~10.– si le résultat ne plaît pas.
+- **« Vis manquantes »** : un sachet de M2.5 coûte quelques francs. Le kit
+  fonctionne sans vis le temps de la livraison.
+- **« OS obsolète »** : sans objet. On ne démarre **jamais** la carte fournie.
+  On flashe nous-mêmes Raspberry Pi OS Lite 64-bit (Bookworm) avec
+  Raspberry Pi Imager, SSH activé, hostname `helix`.
+- **« Pas d'alimentation »** : le kit annonce bien un bloc USB-C. S'il arrive
+  en prise EU, l'adaptateur à 3.– ou l'alim officielle à 10.50 règle le
+  problème. Une alim sous-dimensionnée est la première cause de corruption de
+  carte SD : ne pas économiser ici.
+
+### Pourquoi pas moins cher
+
+- **Pi 4 8 Go nu** : 165.– + alim 12.– + boîtier 10.– = 187.–, sans carte. Le
+  kit est moins cher.
+- **Pi 4 4 Go d'occasion** : 110–140.– avec alim/boîtier, pas de garantie.
+  Économie réelle ~40.–, risque non nul sur un appareil qui tourne 24/7.
+- **Thin client x86 d'occasion** : 120–150.–, plus gros, plus de conso, mais
+  SATA natif. Seulement si tu veux éviter ARM.
+
+## Stockage : les règles qui évitent la corruption
+
+1. **OS sur microSD** (ta SanDisk 512 Go fait très bien l'affaire ; la 32 Go du
+   kit devient une carte de secours).
+2. **Base SQLite + documents sur le disque USB**, jamais sur la SD.
+3. Désactiver la mise en veille du disque USB :
+   `sudo hdparm -B 255 -S 0 /dev/sda` (ou règle udev), sinon SQLite réveille le
+   disque en permanence et finit par le tuer.
+4. Monter avec `noatime`, et `commit=60` sur la racine pour épargner la SD.
+5. Sauvegarde : `sqlite3 helix.db ".backup"` quotidien + copie chiffrée hors
+   site (Borg vers Infomaniak kDrive ou un disque au travail). Un RAID ne
+   remplace pas une sauvegarde.
+
+Le disque Seagate Expansion est un 2,5" bus-powered : sur un Pi 4 il peut
+décrocher au spin-up si l'alim est limite. D'où le hub alimenté. Variante
+silencieuse et plus fiable pour ~10.– de plus : un SSD 1 To externe (Crucial
+X9/X6), qui supprime le hub et le bruit.
+
+## Assemblage
+
+1. Flasher Raspberry Pi OS Lite 64-bit sur la microSD, activer SSH, hostname
+   `helix`.
+2. Brancher le hub alimenté, puis le disque dessus.
+3. Formater le disque en ext4 (`/dev/sda1` → `/srv/helix`), `noatime`.
+4. `sudo apt install wireguard-tools sqlite3 caddy tailscale`.
+5. Déployer le binaire (`deploy/helix.service`) et suivre
+   `docs/REMOTE-ACCESS.md`.

@@ -1,0 +1,145 @@
+# Accès distant et HTTPS
+
+Deux chemins en parallèle, comme décidé :
+
+1. **WireGuard** auto-hébergé sur le Pi — le chemin principal, celui que tu
+   contrôles.
+2. **Tailscale** — filet de sécurité zéro-config, et surtout le moyen le plus
+   simple d'obtenir un certificat HTTPS valide pour installer la PWA.
+
+Les deux peuvent tourner en même temps sans conflit.
+
+## Pourquoi HTTPS est obligatoire
+
+Une PWA ne s'installe que depuis une origine sécurisée. `http://100.x.y.z` ou
+`http://192.168.1.x` ne suffit pas. Trois solutions, par ordre de simplicité :
+
+| Solution | Certificat | Changement routeur | Coût |
+|---|---|---|---|
+| `tailscale serve` | oui (`*.ts.net`) | aucun | 0 |
+| Domaine + Caddy (Let's Encrypt) | oui | ports 80/443 | ~10.–/an (domaine) |
+| VPS relais + Caddy | oui | aucun | ~6.–/mois |
+
+Recommandation : **Tailscale pour l'installation et l'usage mobile**,
+WireGuard pour le réseau de confiance et les gros transferts.
+
+## 1. WireGuard sur le Pi
+
+Le Pi est le serveur ; chaque appareil (PC maison, PC travail, iPhone,
+Android) est un pair.
+
+```bash
+sudo apt install wireguard-tools
+umask 077
+wg genkey | tee /etc/wireguard/server.key | wg pubkey > /etc/wireguard/server.pub
+```
+
+`/etc/wireguard/wg0.conf` (modèle dans `deploy/wg0.conf.example`) :
+
+```ini
+[Interface]
+Address = 10.0.0.x/24
+ListenPort = 51820
+PrivateKey = <server.key>
+
+[Peer]
+# iPhone
+PublicKey = <iphone.pub>
+AllowedIPs = 10.0.0.x/32
+```
+
+Côté client :
+
+```ini
+[Interface]
+Address = 10.0.0.x/32
+PrivateKey = <client.key>
+DNS = 10.0.0.x
+
+[Peer]
+PublicKey = <server.pub>
+Endpoint = helix.example.ch:51820
+AllowedIPs = 10.0.0.x/24, 192.0.2.x/24
+PersistentKeepalive = 25
+```
+
+`AllowedIPs` limité au tunnel + LAN : le reste du trafic ne passe pas par la
+maison (pas de « full tunnel » inutile).
+
+### Routeur ISP
+
+1. Réserver l'IP du Pi (bail DHCP statique).
+2. Rediriger **UDP 51820** vers cette IP.
+3. Vérifier depuis l'extérieur (`wg show` doit voir un handshake).
+
+Ton IPv4 publique est réelle (pas de CGNAT), donc ça marche. Elle peut changer :
+créer un nom DDNS (DuckDNS gratuit, ou Infomaniak si tu as un domaine) et mettre
+ce nom dans `Endpoint`.
+
+### Pare-feu du Pi
+
+```bash
+sudo ufw default deny incoming
+sudo ufw allow 22/tcp
+sudo ufw allow 51820/udp
+sudo ufw allow 80,443/tcp        # seulement si Caddy expose du HTTPS public
+sudo ufw enable
+```
+
+Helix écoute sur `127.0.0.1:8787` : il n'est **jamais** exposé directement.
+Seuls Caddy et WireGuard parlent à l'extérieur.
+
+## 2. Tailscale
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up --ssh
+sudo tailscale serve --bg 8787
+```
+
+`tailscale serve` publie `https://helix.<tailnet>.ts.net` avec un certificat
+valide, uniquement sur ton tailnet. C'est l'URL à mettre dans l'iPhone et
+l'Android pour « Ajouter à l'écran d'accueil ». Aucun port ouvert, aucun
+domaine à acheter.
+
+Mettre `HELIX_BASE_URL=https://helix.<tailnet>.ts.net` et
+`HELIX_SECURE_COOKIES=1` pour que les liens du calendrier et le cookie de
+session soient corrects.
+
+## 3. Caddy, si tu veux ton propre domaine
+
+`deploy/Caddyfile` :
+
+```caddyfile
+helix.example.ch {
+    encode gzip
+    reverse_proxy 127.0.0.1:8787
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+    }
+}
+```
+
+Let's Encrypt exige les ports 80 et 443 ouverts. Si ton FAI les bloque, utiliser
+le challenge DNS-01 du module Caddy correspondant à ton registrar.
+
+## Sécurité — la liste courte
+
+- Helix : un seul compte, argon2id, sessions en cookie `HttpOnly` + `Secure`,
+  expiration 30 jours.
+- Le token du flux ICS est un secret : il donne un accès en lecture au
+  calendrier. Ne pas le publier.
+- Pas de mot de passe dans un chat ni dans un fichier non chiffré. Les secrets
+  Microsoft iront dans `secrets` (SQLite) ou un fichier `chmod 600`.
+- Mises à jour automatiques : `unattended-upgrades` pour Debian.
+- Sauvegardes chiffrées hors site ; tester la restauration une fois.
+
+## Ordre de mise en place
+
+1. SSH + utilisateur `helix` + UFW.
+2. Binaire + `helix.service`, vérifier `http://127.0.0.1:8787/healthz`.
+3. Tailscale + `tailscale serve`, installer la PWA sur les deux téléphones.
+4. WireGuard + redirection UDP, tester depuis la 4G.
+5. Caddy + domaine seulement si tu veux une URL à toi.
