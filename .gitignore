@@ -4,6 +4,7 @@
 *.db-wal
 *.db-shm
 .env
+.env.local
 /config.toml
 web/build
 web/.svelte-kit
