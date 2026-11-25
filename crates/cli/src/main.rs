@@ -213,12 +213,26 @@ async fn user(cmd: UserCmd) -> Result<()> {
     Ok(())
 }
 
+async fn source_exists(pool: &sqlx::SqlitePool, kind: &str, config: &str) -> Result<bool> {
+    let row: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM sources WHERE kind = ? AND config = ? LIMIT 1")
+            .bind(kind)
+            .bind(config)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.is_some())
+}
+
 async fn source(cmd: SourceCmd) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
     match cmd {
         SourceCmd::AddLocal { name, path, category } => {
             let config = serde_json::json!({ "path": path, "category": category }).to_string();
+            if source_exists(&pool, "local", &config).await? {
+                println!("source locale déjà présente : {name}");
+                return Ok(());
+            }
             sqlx::query("INSERT INTO sources (kind, name, config) VALUES ('local', ?, ?)")
                 .bind(&name)
                 .bind(config)
@@ -228,6 +242,10 @@ async fn source(cmd: SourceCmd) -> Result<()> {
         }
         SourceCmd::AddIcs { name, url, category } => {
             let config = serde_json::json!({ "url": url, "category": category }).to_string();
+            if source_exists(&pool, "ics", &config).await? {
+                println!("source ICS déjà présente : {name}");
+                return Ok(());
+            }
             sqlx::query("INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?)")
                 .bind(&name)
                 .bind(config)

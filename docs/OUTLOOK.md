@@ -1,0 +1,99 @@
+# Outlook / Microsoft 365
+
+Deux comptes sont concernés :
+
+| Compte | Adresse | Usage |
+|---|---|---|
+| École | `pb04lxi@eduvaud.ch` | Outlook, Teams, SharePoint du cours |
+| Travail | `aidan.genoud@jobtrek.ch` | Outlook, Teams, SharePoint jobtrek |
+
+Deux chemins, à choisir par compte. Le premier marche tout de suite ; le second
+donne les mails, Teams et fichiers, mais dépend du consentement Entra.
+
+---
+
+## A. Calendrier par flux ICS (immédiat, sans admin)
+
+Donne les événements Outlook dans Helix, sans autorisation spéciale.
+
+1. Ouvre <https://outlook.office.com> avec le compte concerné.
+2. **Paramètres** (roue) → **Calendrier** → **Calendriers partagés**
+   → **Publier un calendrier**.
+3. Choisis le calendrier, **Publier**, puis copie le lien **ICS**.
+4. Ajoute-le en local (le lien est un secret, ne le colle pas dans le chat) :
+
+```bash
+helix source add-ics "Outlook école" "<lien ICS>" --category École
+helix source add-ics "Outlook jobtrek" "<lien ICS>" --category Travail
+helix sync
+```
+
+Limites : pas de mails, pas de pièces jointes, pas de Teams/SharePoint. Le
+calendrier est en lecture seule et se met à jour à chaque synchro Helix.
+Si l'administration interdit la publication, ce chemin est fermé : passe au B.
+
+---
+
+## B. Microsoft Graph (mails, Teams, SharePoint)
+
+Il faut une **inscription d'application** dans Entra ID. C'est gratuit, mais le
+tenant scolaire peut exiger l'accord d'un administrateur.
+
+### B.1 Vérifier l'accès
+
+1. <https://portal.azure.com> avec le compte concerné.
+2. **Microsoft Entra ID** → **Inscriptions d'applications**
+   (*App registrations*).
+3. Si la page est absente ou affiche « vous n'avez pas la permission » :
+   Graph est bloqué pour ce tenant → reste sur ICS.
+
+### B.2 Créer l'application (une par tenant)
+
+1. **Nouvelle inscription** → nom `Helix` → comptes de cet annuaire
+   uniquement → **Inscrire**.
+2. Note :
+   - **ID d'application (client)** ;
+   - **ID d'annuaire (tenant)**.
+   Ces deux identifiants ne sont pas des secrets, mais ne les publie pas.
+3. **Authentification** → **Autoriser les flux de client public**
+   (*Allow public client flows*) → **Oui** → Enregistrer.
+   C'est ce qui permet le device-code, sans mot de passe dans Helix.
+4. **Autorisations d'API** → **Microsoft Graph** → **Autorisations déléguées** :
+   - `Mail.Read`
+   - `Calendars.Read`
+   - `Files.Read.All`
+   - `Chat.Read`
+5. **Accorder le consentement de l'administrateur** (bouton). Si grisé :
+   demande à l'admin, ou reste sur ICS.
+
+### B.3 Ce qu'il faut transmettre
+
+Pour chaque compte :
+
+- l'adresse (déjà connue) ;
+- l'**ID client** et l'**ID tenant** ;
+- le résultat du consentement admin (accordé / refusé / en attente).
+
+Ensuite Helix affiche un code, tu ouvres <https://microsoft.com/devicelogin>,
+tu colles le code et tu approuves. Le refresh token est stocké côté serveur,
+jamais dans Git.
+
+---
+
+## Ce qui est déjà fait
+
+- Moodle EPSIC 1251 : flux ICS connecté (4 événements, vacances et rendus).
+- Adresses Outlook : connues, en attente du choix A ou B.
+
+## Rappel de sécurité
+
+Le lien Moodle fourni contient un `authtoken` personnel. Il est maintenant dans
+l'historique de la conversation : régénère-le dans Moodle
+(**Calendrier → Exporter → Réinitialiser le token**) quand tu veux, puis
+remplace la source :
+
+```bash
+helix source remove 6
+helix source add-ics "Moodle EPSIC 1251" "<nouveau lien>" --category École
+helix sync
+```

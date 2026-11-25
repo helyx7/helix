@@ -67,6 +67,9 @@ navigateur.
 
 Étapes, une fois les adresses connues :
 
+Procédure détaillée avec les deux options (ICS immédiat ou Graph) :
+[`OUTLOOK.md`](OUTLOOK.md).
+
 1. Enregistrer une application dans Entra (Azure AD) → **App registrations**.
    - Si l'école affiche « pas la permission », c'est bloqué : on reste sur ICS
      + liens SharePoint, déjà supportés.

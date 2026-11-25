@@ -82,6 +82,9 @@ cargo run -p helix-cli -- serve --port 8799
    ICS à token. Ne pas exposer `8787` publiquement.
 7. **Les erreurs utilisateur sont en français**, les erreurs internes sont
    loguées et renvoyées génériquement (`AppError::internal`).
+8. **L'environnement est éphémère** : `HELIX_PORT`, `HELIX_BASE_URL` et
+   `HELIX_DATA_DIR` ne sont jamais réécrits dans `config.toml`. Un serveur de
+   dev (`npm run helix`, port 8790) ne doit pas déplacer le service (8788).
 
 ## Ajouter une source
 

@@ -129,7 +129,8 @@ impl Config {
 
     pub fn load() -> Result<Self> {
         let path = Self::config_path();
-        let mut cfg = if path.exists() {
+        let exists = path.exists();
+        let mut cfg = if exists {
             let text = fs::read_to_string(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
@@ -137,15 +138,20 @@ impl Config {
             Self::default()
         };
 
-        cfg.apply_env();
-
+        // Persist the file itself (generated token, new defaults) BEFORE
+        // applying environment overrides. Environment is runtime-only: a dev
+        // server started with HELIX_PORT=8790 must never rewrite the real
+        // config and move the systemd service to another port.
+        let mut needs_save = !exists;
         if cfg.calendar.token.is_empty() {
             cfg.calendar.token = random_hex(24);
+            needs_save = true;
+        }
+        if needs_save {
+            cfg.save(&path)?;
         }
 
-        // Always write the file back once so the generated token and the
-        // effective defaults are visible and editable.
-        cfg.save(&path)?;
+        cfg.apply_env();
         Ok(cfg)
     }
 

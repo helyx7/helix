@@ -5,13 +5,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-if [ -f .env.local ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . ./.env.local
-  set +a
-fi
-
 # Port stored in config.toml (the service's port).
 helix_port() {
   local conf="${HELIX_CONFIG:-$HOME/.config/helix/config.toml}"

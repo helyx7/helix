@@ -59,7 +59,11 @@ npm run doctor                 # état / ce qui manque
 npm run sync                   # synchro immédiate
 npm run connect                # téléphone : URL, ntfy, QR code
 npm run backup                 # snapshot base + blobs
+./scripts/install-alias.sh     # alias shell : helix-run (une fois)
 ```
+
+`helix-run` ouvre le serveur de développement, `helix` reste la CLI. Pour
+l'activer : `source ~/.zshrc`, puis `helix-run`.
 
 `helix.localhost` est un alias : les navigateurs (Chrome, Firefox) résolvent
 tout `*.localhost` vers `127.0.0.1`, sans toucher `/etc/hosts`. Le port vient de
@@ -109,6 +113,7 @@ cargo test --workspace
 - `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
 - `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
 - `docs/ACCOUNTS.md` — quels comptes créer, quoi fournir, ce qui ne se partage jamais
+- `docs/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
 - `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
 - `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
 - `docs/HARDWARE.md` — liste d'achat et montage du mini-serveur
