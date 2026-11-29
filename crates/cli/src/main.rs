@@ -131,21 +131,9 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
     let addr = cfg.bind_addr();
     let state = helix_server::build_state(cfg.clone()).await?;
 
-    let engine = state.engine.clone();
-    let run_on_start = cfg.sync.run_on_start;
-    let hours = cfg.sync.interval_hours.max(1);
-    tokio::spawn(async move {
-        if run_on_start {
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            let _ = engine.sync_all().await;
-        }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs((hours * 3600) as u64));
-        tick.tick().await;
-        loop {
-            tick.tick().await;
-            let _ = engine.sync_all().await;
-        }
-    });
+    // Automatic sync: schedule from the UI (settings key `sync`), checked
+    // every 30 s; a first run shortly after boot when run_on_start is set.
+    tokio::spawn(helix_ingest::scheduler::run(state.engine.clone(), cfg.sync.run_on_start));
 
     // Notification worker: reminders 7/3/1, overdue push, daily digest,
     // then send what is due. Every minute so the digest is on time; each
@@ -300,6 +288,8 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             .with_context(|| format!("source {id} introuvable"))?;
         vec![(s.name.clone(), engine.sync_source(&s).await)]
     } else {
+        // A manual full sync counts for the schedule like an automatic one.
+        let _ = helix_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;
         engine.sync_all().await
     };
 

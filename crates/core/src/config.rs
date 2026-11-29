@@ -118,7 +118,7 @@ impl Default for NotificationsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncConfig {
-    /// Full refresh cadence. 72 hours = every 3 days.
+    /// Default full refresh cadence (hours); overridden from the UI.
     pub interval_hours: i64,
     pub run_on_start: bool,
     /// Hard timeout per source, seconds.
@@ -127,7 +127,8 @@ pub struct SyncConfig {
 
 impl Default for SyncConfig {
     fn default() -> Self {
-        Self { interval_hours: 72, run_on_start: true, source_timeout_secs: 180 }
+        // Hourly by default; the UI can change it (settings key `sync`).
+        Self { interval_hours: 1, run_on_start: true, source_timeout_secs: 180 }
     }
 }
 

@@ -101,6 +101,13 @@ pub struct Event {
     pub category: Option<String>,
     pub labels: Option<String>,
     pub created_at: String,
+    pub description: Option<String>,
+    pub color: Option<String>,
+    pub reminder_minutes: Option<i64>,
+    pub hidden: i64,
+    pub note: Option<String>,
+    pub manual: i64,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -116,6 +123,14 @@ pub struct Task {
     pub status: String,
     pub created_at: String,
     pub managed_by_source: i64,
+    pub description: Option<String>,
+    pub due_all_day: i64,
+    pub recurrence: Option<String>,
+    pub estimate_minutes: Option<i64>,
+    pub event_id: Option<i64>,
+    pub position: i64,
+    pub origin: String,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -138,6 +153,7 @@ pub struct Notification {
     pub click: Option<String>,
     pub error: Option<String>,
     pub attempts: i64,
+    pub event_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
