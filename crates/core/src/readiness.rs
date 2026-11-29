@@ -126,7 +126,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             "Sources",
             Status::Missing,
             "aucune source configurée : le hub restera vide",
-            Some("helix source add-ics … ou add-local … (helix source kinds)"),
+            Some("Réglages → Sources → « Ajouter une source », ou helix source add-ics …"),
         ));
     } else {
         checks.push(Check::new(

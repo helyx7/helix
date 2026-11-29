@@ -15,6 +15,19 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     pub sync: SyncConfig,
     pub calendar: CalendarConfig,
+    pub sources: SourcesConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SourcesConfig {
+    /// Folders the web UI may add as "local" sources (the folder itself or
+    /// any sub-folder). Empty = adding folders from the web UI is disabled.
+    /// The CLI (`helix source add-local`) is not restricted.
+    pub local_roots: Vec<PathBuf>,
+    /// Allow ICS feeds on loopback / private / Tailscale addresses and local
+    /// names (`*.lan`, `*.local`…). Off by default: blocks SSRF from the UI.
+    pub allow_private_ics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -375,8 +388,7 @@ mod tests {
         let cfg = NotificationsConfig::default();
         let settings = NotificationSettings::from_config(&cfg);
         assert_eq!(settings.lead_days, vec![7, 3, 1]);
-        let mut other = NotificationsConfig::default();
-        other.lead_days = "2".into();
+        let mut other = NotificationsConfig { lead_days: "2".into(), ..Default::default() };
         settings.apply_to(&mut other);
         assert_eq!(other.lead_days, "7,3,1");
     }

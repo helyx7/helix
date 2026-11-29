@@ -125,6 +125,15 @@ ntfy optionnel, digest quotidien groupé, dédup qui survit aux redémarrages,
 réessais, historique (`GET /api/notifications`), réglages à chaud
 (`/api/notifications/settings`), `helix notify test|digest|history`.
 
+Sources depuis l'app web : Réglages → Sources (ajouter un calendrier ICS ou
+un dossier, synchroniser, activer/désactiver, retirer avec confirmation) et
+état vide sur Aujourd'hui. API `GET/POST /api/sources`, `PATCH/DELETE
+/api/sources/{id}`, `POST /api/sources/{id}/sync`, `POST /api/sync`,
+`GET /api/sources/folders`. Les URL ICS (qui contiennent un jeton) restent
+dans `sources.config` : jamais renvoyées (seulement `hôte/…`), masquées dans
+les erreurs et les logs, plus copiées dans `items.url`. Dossiers ajoutables
+depuis le web seulement sous `[sources] local_roots` (le CLI n'est pas limité).
+
 Pas encore fait : ingestion Microsoft Graph, kind `obsidian` dédié (frontmatter,
 wikilinks, tâches), export Obsidian, APK Android natif, PWA SvelteKit,
 sauvegardes hors site automatiques, préférences de notification par
@@ -157,6 +166,21 @@ catégorie.
 - Le port 8787 peut déjà être pris par un autre projet (un simple
   `python3 -m http.server`). `scripts/install.sh` le détecte et refuse de
   démarrer ; changer `server.port` et `server.base_url` dans `config.toml`.
+- Ajouter un dossier depuis l'app web exige `[sources] local_roots = ["/srv/helix/vault"]`
+  dans `config.toml` (chemins résolus, liens symboliques compris : impossible
+  d'en sortir). Sans cette ligne, seul le CLI peut ajouter un dossier.
+- `source add-ics` refuse maintenant `http://` : seuls `https://` et
+  `webcal://` sont acceptés (le jeton du flux ne doit pas circuler en clair).
+- Anti-SSRF : un flux ICS vers une adresse privée (127.x, 10.x, 192.168.x,
+  Tailscale 100.64/10, IPv6 locales) ou un nom local (`localhost`, `*.lan`,
+  `*.local`, `*.internal`, `*.home.arpa`, nom sans point) est refusé, à l'ajout
+  comme au téléchargement (résolveur DNS filtrant). Redirections : même hôte
+  seulement, 3 au plus, jamais https vers http. Pour un agenda sur le réseau
+  local : `[sources] allow_private_ics = true`.
+- Une seule synchro à la fois, même entre processus : verrou dans `Engine`
+  + verrou fichier `<data_dir>/sync.lock` (libéré par l'OS si le processus
+  meurt). `helix sync` attend la fin de la synchro du service ; l'API répond
+  409 « déjà en cours ». MSRV 1.89 (`File::try_lock`).
 - `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
   jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
   machine partagée.
