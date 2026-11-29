@@ -884,7 +884,9 @@ impl Snooze {
 }
 
 /// Move an active task to `due` (timed), reopen it if kept late, stop
-/// source updates, drop pending reminders and burn the lead reminder that
+/// source updates (managed_by_source = 0: on purpose, otherwise the next
+/// sync would put the source's date back and undo the snooze), drop pending
+/// reminders and burn the lead reminder that
 /// would otherwise fire right away for the new date. The overdue push then
 /// comes when the new time passes (dedupe key includes the due time).
 pub async fn reschedule_to(pool: &SqlitePool, tz: Tz, id: i64, due: DateTime<Utc>) -> Result<(), AppError> {
