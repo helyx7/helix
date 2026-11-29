@@ -28,7 +28,10 @@ if [ "$MODE" = "system" ]; then
   sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
   sudo systemctl daemon-reload
-  sudo systemctl enable --now helix
+  # enable --now does not restart a running service: after an update the old
+  # binary would keep running. restart starts it, or replaces the old process.
+  sudo systemctl enable helix
+  sudo systemctl restart helix
   echo "==> installed as a system service (helix.service)"
   HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor || true
   exit 0
@@ -64,7 +67,9 @@ echo "==> install user service"
 mkdir -p "$HOME/.config/systemd/user"
 sed "s|@HOME@|$HOME|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
 systemctl --user daemon-reload
-systemctl --user enable --now helix
+# enable + restart (not enable --now), so a running old binary is replaced.
+systemctl --user enable helix
+systemctl --user restart helix
 
 sleep 1
 if systemctl --user is-active --quiet helix; then
