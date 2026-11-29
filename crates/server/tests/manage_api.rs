@@ -503,3 +503,31 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
     let n = helix_ingest::reminders::enqueue_event_reminders(&app.state.pool, &app.state.notifier, "https://h.test", Utc::now()).await.unwrap();
     assert_eq!(n, 0, "no misleading reminder for an unsupported rule");
 }
+
+#[tokio::test]
+async fn reopen_restores_source_management_only_when_the_item_exists() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'local', 'S', '{\"path\":\"/x\"}')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, content_hash) VALUES (10, 1, 'e1', 'note', 'Item', 'h')")
+        .execute(pool)
+        .await
+        .unwrap();
+    // Source task, item present; source task without item; manual task.
+    sqlx::query(
+        "INSERT INTO tasks (id, item_id, title, status, origin, managed_by_source) VALUES
+         (1, 10, 'Avec item', 'done', 'source', 0),
+         (2, NULL, 'Item supprimé', 'dismissed', 'source', 0),
+         (3, NULL, 'Manuelle', 'done', 'manual', 0)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for id in [1, 2, 3] {
+        let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"reopen"}))).await;
+        assert_eq!(t["status"], "open");
+    }
+    let managed: Vec<(i64, i64)> = sqlx::query_as("SELECT id, managed_by_source FROM tasks ORDER BY id").fetch_all(pool).await.unwrap();
+    assert_eq!(managed, vec![(1, 1), (2, 0), (3, 0)]);
+}
