@@ -67,7 +67,7 @@ pub fn clean_category(raw: Option<&str>) -> Result<Option<String>, SourceError> 
 
 /// Validate a feed URL. Accepts `https://` and `webcal://` (stored as
 /// `https://`). Plain `http://` is refused: the token would travel in clear.
-pub fn normalize_ics_url(raw: &str) -> Result<String, SourceError> {
+pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, SourceError> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Err(invalid("colle l'adresse du calendrier (https://…)"));
@@ -87,6 +87,7 @@ pub fn normalize_ics_url(raw: &str) -> Result<String, SourceError> {
     if parsed.host_str().is_none_or(|h| h.is_empty()) {
         return Err(invalid("adresse invalide : nom de domaine manquant"));
     }
+    crate::sources::ics::check_public_url(&parsed, allow_private).map_err(SourceError::Invalid)?;
     Ok(parsed.to_string())
 }
 
@@ -147,10 +148,16 @@ async fn insert(pool: &SqlitePool, kind: &str, name: &str, config: String) -> Re
     row.map(|r| r.0).ok_or(SourceError::Duplicate(0))
 }
 
-pub async fn add_ics(pool: &SqlitePool, name: &str, url: &str, category: Option<&str>) -> Result<i64, SourceError> {
+pub async fn add_ics(
+    pool: &SqlitePool,
+    name: &str,
+    url: &str,
+    category: Option<&str>,
+    allow_private: bool,
+) -> Result<i64, SourceError> {
     let name = clean_name(name)?;
     let category = clean_category(category)?;
-    let url = normalize_ics_url(url)?;
+    let url = normalize_ics_url(url, allow_private)?;
     if let Some(id) = existing(pool, "ics", "url", &url).await? {
         return Err(SourceError::Duplicate(id));
     }
@@ -409,15 +416,18 @@ mod tests {
 
     #[test]
     fn ics_url_rules() {
-        assert!(normalize_ics_url("https://moodle.ex.ch/calendar/export.php?token=abc").is_ok());
+        assert!(normalize_ics_url("https://moodle.ex.ch/calendar/export.php?token=abc", false).is_ok());
         assert_eq!(
-            normalize_ics_url("webcal://outlook.office365.com/owa/calendar/x/reachcalendar.ics").unwrap(),
+            normalize_ics_url("webcal://outlook.office365.com/owa/calendar/x/reachcalendar.ics", false).unwrap(),
             "https://outlook.office365.com/owa/calendar/x/reachcalendar.ics"
         );
-        assert!(normalize_ics_url("http://moodle.ex.ch/x.ics").is_err());
-        assert!(normalize_ics_url("file:///etc/passwd").is_err());
-        assert!(normalize_ics_url("pas une url").is_err());
-        assert!(normalize_ics_url("").is_err());
+        assert!(normalize_ics_url("http://moodle.ex.ch/x.ics", false).is_err());
+        assert!(normalize_ics_url("file:///etc/passwd", false).is_err());
+        assert!(normalize_ics_url("pas une url", false).is_err());
+        assert!(normalize_ics_url("", false).is_err());
+        assert!(normalize_ics_url("https://192.168.1.50/cal.ics", false).is_err());
+        assert!(normalize_ics_url("https://nas.local/cal.ics", false).is_err());
+        assert!(normalize_ics_url("https://192.168.1.50/cal.ics", true).is_ok());
     }
 
     #[test]
@@ -464,8 +474,8 @@ mod tests {
     async fn add_dedupes_and_view_never_exposes_url() {
         let pool = pool().await;
         let url = "https://moodle.ex.ch/calendar/export.php?authtoken=SECRET";
-        let id = add_ics(&pool, " Moodle ", url, Some("École")).await.unwrap();
-        assert!(matches!(add_ics(&pool, "Bis", url, None).await, Err(SourceError::Duplicate(d)) if d == id));
+        let id = add_ics(&pool, " Moodle ", url, Some("École"), false).await.unwrap();
+        assert!(matches!(add_ics(&pool, "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id));
 
         sqlx::query("UPDATE sources SET last_error = ? WHERE id = ?")
             .bind(format!("échec ({url})"))

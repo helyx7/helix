@@ -25,6 +25,9 @@ pub struct SourcesConfig {
     /// any sub-folder). Empty = adding folders from the web UI is disabled.
     /// The CLI (`helix source add-local`) is not restricted.
     pub local_roots: Vec<PathBuf>,
+    /// Allow ICS feeds on loopback / private / Tailscale addresses and local
+    /// names (`*.lan`, `*.local`…). Off by default: blocks SSRF from the UI.
+    pub allow_private_ics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

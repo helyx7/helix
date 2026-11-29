@@ -33,11 +33,33 @@ pub struct Engine {
     pub pool: SqlitePool,
     pub notifier: Notifier,
     pub tx: broadcast::Sender<String>,
+    /// One sync at a time in this process: the scheduler, `sync_all` and
+    /// the web routes all take it, so two runs never upsert concurrently.
+    sync_lock: Arc<tokio::sync::Mutex<()>>,
 }
+
+/// Proof that the caller holds the engine's sync lock.
+pub type SyncGuard = tokio::sync::OwnedMutexGuard<()>;
 
 impl Engine {
     pub fn new(cfg: Arc<Config>, pool: SqlitePool, notifier: Notifier, tx: broadcast::Sender<String>) -> Self {
-        Self { cfg, pool, notifier, tx }
+        Self { cfg, pool, notifier, tx, sync_lock: Arc::new(tokio::sync::Mutex::new(())) }
+    }
+
+    /// Take the sync lock without waiting (`None` = a sync is running).
+    pub fn try_lock_sync(&self) -> Option<SyncGuard> {
+        self.sync_lock.clone().try_lock_owned().ok()
+    }
+
+    /// Wait for the sync lock.
+    pub async fn lock_sync(&self) -> SyncGuard {
+        self.sync_lock.clone().lock_owned().await
+    }
+
+    /// Sync one source, waiting for any running sync to finish first.
+    pub async fn sync_source(&self, source: &Source) -> SyncOutcome {
+        let guard = self.lock_sync().await;
+        self.sync_source_locked(&guard, source).await
     }
 
     pub async fn sync_all(&self) -> Vec<(String, SyncOutcome)> {
@@ -51,16 +73,18 @@ impl Engine {
                 return Vec::new();
             }
         };
+        let guard = self.lock_sync().await;
         let mut out = Vec::new();
         for source in sources {
-            let outcome = self.sync_source(&source).await;
+            let outcome = self.sync_source_locked(&guard, &source).await;
             out.push((source.name.clone(), outcome));
         }
         let _ = self.tx.send("refresh".into());
         out
     }
 
-    pub async fn sync_source(&self, source: &Source) -> SyncOutcome {
+    /// Sync one source while already holding the lock (see [`Engine::try_lock_sync`]).
+    pub async fn sync_source_locked(&self, _guard: &SyncGuard, source: &Source) -> SyncOutcome {
         let run_id = sqlx::query(
             "INSERT INTO sync_runs (source_id, started_at, status)
              VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'running')",

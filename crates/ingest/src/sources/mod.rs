@@ -113,7 +113,7 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
         .unwrap_or(chrono_tz::Europe::Zurich);
     match source.kind.as_str() {
         "local" => Ok(Box::new(LocalFolder::from_config(&source.config)?)),
-        "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz)?)),
+        "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz, cfg.sources.allow_private_ics)?)),
         other => bail!("source kind '{other}' is not implemented yet"),
     }
 }

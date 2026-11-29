@@ -171,6 +171,15 @@ catégorie.
   d'en sortir). Sans cette ligne, seul le CLI peut ajouter un dossier.
 - `source add-ics` refuse maintenant `http://` : seuls `https://` et
   `webcal://` sont acceptés (le jeton du flux ne doit pas circuler en clair).
+- Anti-SSRF : un flux ICS vers une adresse privée (127.x, 10.x, 192.168.x,
+  Tailscale 100.64/10, IPv6 locales) ou un nom local (`localhost`, `*.lan`,
+  `*.local`, `*.internal`, `*.home.arpa`, nom sans point) est refusé, à l'ajout
+  comme au téléchargement (résolveur DNS filtrant). Redirections : même hôte
+  seulement, 3 au plus, jamais https vers http. Pour un agenda sur le réseau
+  local : `[sources] allow_private_ics = true`.
+- Une seule synchro à la fois par processus (verrou dans `Engine`, partagé
+  par le planificateur et l'API). `helix sync` lancé à part reste un autre
+  processus.
 - `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
   jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
   machine partagée.
