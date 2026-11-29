@@ -13,6 +13,8 @@
     serverOnline: true,
     categories: null,
     events: [],
+    documents: [],
+    documentKind: "all",
     taskFilter: "active",
     taskQuery: "",
     reviewSeen: new Set(),
@@ -25,7 +27,7 @@
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v14";
+  const PWA_CACHE_VERSION = "helix-shell-v15";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -246,9 +248,9 @@
           <div class="offline-steps">
             <strong>À vérifier sur ton Android</strong>
             <ol>
-              <li>Ouvre <b>Tailscale</b>, connecte-toi au même tailnet que le serveur et vérifie « Connected ».</li>
+              <li>Ouvre <b>Tailscale</b> sur ton téléphone et vérifie « Connected ».</li>
               <li>Vérifie que l’ordinateur ou le Raspberry Pi qui héberge Helix est allumé.</li>
-              <li>Réessaie. Tes tâches et documents réapparaîtront dès que le serveur répond.</li>
+              <li>Réessaie. Ensuite, l’écran Helix reviendra.</li>
             </ol>
           </div>
           <button class="btn btn-primary offline-retry" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
@@ -398,6 +400,7 @@
     }, 60000);
     if (state.stream) state.stream.close();
     state.stream = new EventSource("/api/stream");
+    state.stream.addEventListener("error", () => setServerOnline(false));
     state.stream.addEventListener("refresh", () => {
       refresh({ quiet: true });
       checkOverdueTasks();
@@ -602,7 +605,8 @@
       <time class="event-time" datetime="${esc(event.start_at)}">${time}</time>
       <div class="event-copy">
         <div class="event-title">${esc(event.title)}</div>
-        <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}</div>
+        <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}${event.module ? ` · Module ${esc(event.module)}` : ""}</div>
+        ${event.note_excerpt ? `<div class="event-note"><span class="event-note-label">${esc(event.note_title || "Note liée")}</span><span>${esc(event.note_excerpt)}</span></div>` : ""}
       </div>
       <button class="btn btn-small ${linked ? "btn-quiet" : ""}" type="button" ${linked ? "disabled" : `onclick="HelixUI.createTaskFromEvent(${Number(event.id)})"`}>${linked ? "Tâche liée" : "Créer une tâche"}</button>
     </div>`;
@@ -1226,21 +1230,190 @@
     await load(true);
   }
 
+  const DOCUMENT_KINDS = {
+    pdf: { label: "PDF", className: "is-pdf" },
+    markdown: { label: "Markdown", className: "is-markdown" },
+    image: { label: "Image", className: "is-image" },
+    word: { label: "Word", className: "is-word" },
+    other: { label: "Fichier", className: "is-other" },
+  };
+
+  function documentKind(doc) {
+    const mime = String(doc.mime || "").toLowerCase();
+    const name = String(doc.title || "").toLowerCase();
+    if (mime.includes("pdf") || name.endsWith(".pdf")) return "pdf";
+    if (mime.includes("markdown") || name.endsWith(".md")) return "markdown";
+    if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg)$/.test(name)) return "image";
+    if (mime.includes("word") || name.endsWith(".docx")) return "word";
+    return "other";
+  }
+
+  function formatBytes(size) {
+    const value = Number(size) || 0;
+    if (value < 1024) return `${value} o`;
+    if (value < 1024 * 1024) return `${Math.round(value / 1024)} Ko`;
+    return `${(value / (1024 * 1024)).toFixed(1).replace(".", ",")} Mo`;
+  }
+
+  function documentCard(doc) {
+    const kind = documentKind(doc);
+    const meta = DOCUMENT_KINDS[kind];
+    const description = doc.description
+      || "Pas encore de description liée. Ouvre le fichier pour le parcourir.";
+    const moduleTag = doc.module
+      ? `<span class="tag doc-module">${esc(doc.module_label ? `Module ${doc.module} · ${doc.module_label}` : `Module ${doc.module}`)}</span>`
+      : "";
+    const relatedTag = doc.related?.length
+      ? `<span class="tag">${doc.related.length} référence${doc.related.length > 1 ? "s" : ""}</span>`
+      : "";
+    return `<article class="doc-card">
+      <div class="doc-card-top"><span class="doc-kind ${meta.className}">${meta.label}</span><span class="doc-size">${formatBytes(doc.size)}</span></div>
+      <button class="doc-title-button" type="button" onclick="HelixUI.openDocument(${Number(doc.id)})">${esc(doc.title)}</button>
+      <p class="doc-desc">${esc(description)}</p>
+      <div class="doc-tags">${moduleTag}${relatedTag}</div>
+      <footer class="doc-card-foot"><span class="doc-date">${formatDate(doc.created_at, { dateOnly: true })}</span><a class="btn btn-small" href="/api/documents/${Number(doc.id)}/file" target="_blank" rel="noreferrer">${icons.documents}<span>Ouvrir</span></a></footer>
+    </article>`;
+  }
+
   async function viewDocuments(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des documents");
     const docs = await api("/api/documents");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    page.innerHTML = `${pageHeader("Documents", "Tes fichiers importés, consultables sans perdre leur format d’origine.")}
-      <section class="panel"><label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher des documents</span><input id="documentSearch" type="search" placeholder="Nom de fichier ou type…"></label><div id="documentList" class="activity-list"></div></section>`;
+    state.documents = docs;
+    const counts = { all: docs.length, pdf: 0, markdown: 0, image: 0, word: 0, other: 0 };
+    for (const doc of docs) counts[documentKind(doc)] += 1;
+    if (state.documentKind !== "all" && !counts[state.documentKind]) state.documentKind = "all";
+    const filters = [
+      ["all", "Tous"],
+      ["pdf", "PDF"],
+      ["markdown", "Markdown"],
+      ["image", "Images"],
+      ["word", "Word"],
+      ["other", "Autres"],
+    ].filter(([key]) => key === "all" || counts[key] > 0);
+    const withDescription = docs.filter((doc) => doc.description).length;
+    const modules = new Set(docs.map((doc) => doc.module).filter(Boolean)).size;
+    const totalSize = docs.reduce((sum, doc) => sum + (Number(doc.size) || 0), 0);
+
+    page.innerHTML = `${pageHeader(
+      "Documents",
+      "Tes fichiers, notes et cours — avec une description tirée de ton vault Obsidian et du dossier Epsic.",
+      '<span class="docs-count" id="documentCount"></span>',
+    )}
+      <section class="docs-stats" aria-label="Résumé des documents">
+        <div class="docs-stat"><strong>${docs.length}</strong><span>documents</span></div>
+        <div class="docs-stat"><strong>${withDescription}</strong><span>descriptions liées</span></div>
+        <div class="docs-stat"><strong>${modules}</strong><span>modules</span></div>
+        <div class="docs-stat"><strong>${formatBytes(totalSize)}</strong><span>taille totale</span></div>
+      </section>
+      <div class="docs-toolbar">
+        <label class="search-bar docs-search">${icons.search}<span class="visually-hidden">Rechercher des documents</span><input id="documentSearch" type="search" placeholder="Nom, description, module…"></label>
+        <div class="docs-filters" role="group" aria-label="Filtrer par type">${filters.map(([key, label]) => `<button class="filter-tab" type="button" data-doc-filter="${key}" aria-pressed="${key === state.documentKind}">${label} <span>${counts[key]}</span></button>`).join("")}</div>
+        <label class="docs-sort"><span>Trier</span><select id="documentSort"><option value="recent">Récents</option><option value="name">Nom A–Z</option><option value="size">Taille</option></select></label>
+      </div>
+      <div id="documentList" class="docs-grid" aria-live="polite"></div>`;
+
     const render = () => {
       const query = document.getElementById("documentSearch").value.toLocaleLowerCase("fr").trim();
-      const found = docs.filter((doc) => `${doc.title} ${doc.mime || ""}`.toLocaleLowerCase("fr").includes(query));
-      document.getElementById("documentList").innerHTML = found.map((doc) => `
-        <div class="item-row"><div class="item-copy"><a class="item-title" href="/api/documents/${Number(doc.id)}/file" target="_blank" rel="noreferrer">${esc(doc.title)}</a><div class="item-summary">${esc(doc.mime || "Fichier")} · ${Math.max(1, Math.round(doc.size / 1024))} Ko</div></div></div>`).join("") || '<div class="empty-state"><strong>Aucun document trouvé.</strong><p>Les fichiers provenant des dossiers synchronisés apparaissent ici.</p></div>';
+      const sort = document.getElementById("documentSort").value;
+      let found = docs.filter((doc) => {
+        if (state.documentKind !== "all" && documentKind(doc) !== state.documentKind) return false;
+        if (!query) return true;
+        const haystack = `${doc.title} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""} ${doc.mime || ""}`;
+        return haystack.toLocaleLowerCase("fr").includes(query);
+      });
+      if (sort === "name") found = [...found].sort((a, b) => a.title.localeCompare(b.title, "fr"));
+      else if (sort === "size") found = [...found].sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0));
+      else found = [...found].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+      document.getElementById("documentCount").textContent = `${found.length} document${found.length > 1 ? "s" : ""}`;
+      document.querySelectorAll("[data-doc-filter]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.docFilter === state.documentKind));
+      });
+      document.getElementById("documentList").innerHTML = found.map(documentCard).join("")
+        || `<div class="empty-state docs-empty"><strong>Aucun document ne correspond.</strong><p>Essaie un autre mot ou retire le filtre de type.</p><button class="btn" type="button" onclick="document.getElementById('documentSearch').value='';HelixUI.setDocumentFilter('all')">Tout afficher</button></div>`;
     };
+
     document.getElementById("documentSearch").addEventListener("input", render);
+    document.getElementById("documentSort").addEventListener("change", render);
+    document.querySelectorAll("[data-doc-filter]").forEach((button) => {
+      button.addEventListener("click", () => {
+        state.documentKind = button.dataset.docFilter;
+        render();
+      });
+    });
     render();
+  }
+
+  function setDocumentFilter(kind) {
+    state.documentKind = kind;
+    const search = document.getElementById("documentSearch");
+    if (search) search.value = "";
+    const page = document.getElementById("pageView");
+    if (page && state.documents?.length) {
+      // Re-render without another network round-trip.
+      page.querySelectorAll("[data-doc-filter]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.docFilter === kind));
+      });
+      const event = new Event("input");
+      search?.dispatchEvent(event);
+    }
+  }
+
+  async function openDocument(id) {
+    const doc = (state.documents || []).find((item) => Number(item.id) === Number(id));
+    if (!doc) return toast("Document introuvable. Actualise la page.");
+    const kind = documentKind(doc);
+    const meta = DOCUMENT_KINDS[kind];
+    const fileUrl = `/api/documents/${Number(doc.id)}/file`;
+    let preview = "";
+    if (kind === "image") {
+      preview = `<img class="doc-preview-image" src="${fileUrl}" alt="Aperçu de ${esc(doc.title)}">`;
+    } else if (kind === "pdf") {
+      preview = `<iframe class="doc-preview" src="${fileUrl}#view=FitH" title="Aperçu de ${esc(doc.title)}"></iframe>`;
+    } else if (kind === "markdown") {
+      preview = '<div class="doc-preview-text" id="docPreviewText"><span class="doc-preview-loading">Chargement de l’aperçu…</span></div>';
+    } else {
+      preview = `<div class="doc-preview-fallback">${icons.documents}<p>Ce format ne s’affiche pas dans le navigateur. Ouvre le fichier pour le consulter.</p></div>`;
+    }
+    const related = (doc.related || []).map((item) =>
+      `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`,
+    ).join("");
+    const dialog = document.createElement("dialog");
+    dialog.className = "doc-dialog";
+    dialog.innerHTML = `<div class="dialog-panel">
+      <header class="dialog-head">
+        <div><span class="doc-kind ${meta.className}">${meta.label}</span><h2>${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${doc.module ? ` · Module ${esc(doc.module)}${doc.module_label ? ` — ${esc(doc.module_label)}` : ""}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div>
+        <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="this.closest('dialog').close();this.closest('dialog').remove()">${icons.close}<span>Fermer</span></button>
+      </header>
+      <div class="dialog-body">
+        ${doc.description ? `<p class="doc-dialog-description">${esc(doc.description)}</p>` : ""}
+        ${preview}
+        ${related ? `<h3 class="panel-title">Références</h3><ul class="doc-related">${related}</ul>` : ""}
+        <div class="doc-dialog-actions"><a class="btn btn-primary" href="${fileUrl}" target="_blank" rel="noreferrer">${icons.documents}<span>Ouvrir le fichier</span></a></div>
+      </div>
+    </div>`;
+    document.body.appendChild(dialog);
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) {
+        dialog.close();
+        dialog.remove();
+      }
+    });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    if (kind === "markdown") {
+      try {
+        const response = await fetch(fileUrl, { credentials: "same-origin" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const text = await response.text();
+        const target = document.getElementById("docPreviewText");
+        if (target) target.textContent = text.slice(0, 60000);
+      } catch (failure) {
+        const target = document.getElementById("docPreviewText");
+        if (target) target.textContent = `Aperçu indisponible : ${failure.message}`;
+      }
+    }
   }
 
   async function viewNotes(seq = state.refreshSeq) {
@@ -1324,6 +1497,31 @@
     navigator.clipboard?.writeText(input.value)
       .then(() => toast("Lien du calendrier copié."))
       .catch(() => toast("Sélectionne le lien puis copie-le."));
+  }
+
+  function copyNtfyUrl() {
+    const target = [...document.querySelectorAll("#pageView .settings-source-detail")]
+      .find((node) => node.textContent.includes("ntfy"));
+    if (!target) return;
+    navigator.clipboard?.writeText(target.textContent)
+      .then(() => toast("URL copiée."))
+      .catch(() => toast("Sélectionne le texte puis copie-le."));
+  }
+
+  async function autoSetupNtfy(button) {
+    const old = button.textContent;
+    button.disabled = true;
+    button.textContent = "Enregistrement…";
+    try {
+      const result = await api("/api/config/ntfy", { method: "POST", body: JSON.stringify({}) });
+      toast(`Sujet ntfy enregistré. Abonne-toi à ${result.url}.`);
+      setTimeout(() => viewSettings(), 1500);
+    } catch (failure) {
+      toast(failure.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = old;
+    }
   }
 
   async function syncOne(id, button) {
@@ -1887,7 +2085,9 @@
 
   window.HelixUI = {
     addNote,
+    autoSetupNtfy,
     checkOverdueTasks,
+    copyNtfyUrl,
     copyCalendarUrl,
     createTaskFromEvent,
     createTaskFromItem,
@@ -1895,6 +2095,7 @@
     logout,
     markRead,
     navigate,
+    openDocument,
     openItem,
     openTask,
     openTasks,
@@ -1904,6 +2105,7 @@
     removeSource,
     retryConnection,
     saveReschedule,
+    setDocumentFilter,
     setTaskFilter,
     syncAll,
     syncOne,

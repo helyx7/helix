@@ -310,15 +310,18 @@ impl Engine {
         if let Some(uid) = &item.event_uid {
             if let Some(start_at) = &start {
                 sqlx::query(
-                    "INSERT INTO events (item_id, uid, title, start_at, end_at, all_day, location, category, labels)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                     ON CONFLICT(uid) DO UPDATE SET title = excluded.title, start_at = excluded.start_at,
+                    "INSERT INTO events
+                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
+                     description = excluded.description, start_at = excluded.start_at,
                      end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
                      category = excluded.category, labels = excluded.labels",
                 )
                 .bind(id)
                 .bind(uid)
                 .bind(&item.title)
+                .bind(&item.body_md)
                 .bind(start_at)
                 .bind(&end)
                 .bind(item.all_day as i64)
