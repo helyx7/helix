@@ -1184,7 +1184,14 @@ async fn create_source(
             // Another sync is running: the source is saved, it will be
             // picked up by the next one. Any other failure is a real error.
             Err(e) if e.status == StatusCode::CONFLICT => json!({ "status": "queued" }),
-            Err(e) => return Err(e),
+            // The source is saved: report the failed first sync, don't 500.
+            Err(e) => {
+                tracing::error!("first sync of source #{id} failed: {}", e.message);
+                json!({
+                    "status": "error", "new": 0, "updated": 0, "skipped": 0, "failed": 0,
+                    "error": "erreur interne pendant la première synchronisation",
+                })
+            }
         };
     }
     let view = manage::view(&state.pool, id).await?;

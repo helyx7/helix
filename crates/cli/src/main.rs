@@ -359,7 +359,8 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
             None => println!("rien aujourd'hui : pas d'échéance, de retard ni d'événement"),
         },
         NotifyCmd::History { limit } => {
-            let rows: Vec<(i64, String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+            type HistoryRow = (i64, String, String, String, Option<String>, Option<String>);
+            let rows: Vec<HistoryRow> = sqlx::query_as(
                 "SELECT id, kind, status, title, COALESCE(sent_at, created_at), error
                  FROM notifications ORDER BY id DESC LIMIT ?",
             )

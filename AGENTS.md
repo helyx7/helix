@@ -177,9 +177,10 @@ catégorie.
   comme au téléchargement (résolveur DNS filtrant). Redirections : même hôte
   seulement, 3 au plus, jamais https vers http. Pour un agenda sur le réseau
   local : `[sources] allow_private_ics = true`.
-- Une seule synchro à la fois par processus (verrou dans `Engine`, partagé
-  par le planificateur et l'API). `helix sync` lancé à part reste un autre
-  processus.
+- Une seule synchro à la fois, même entre processus : verrou dans `Engine`
+  + verrou fichier `<data_dir>/sync.lock` (libéré par l'OS si le processus
+  meurt). `helix sync` attend la fin de la synchro du service ; l'API répond
+  409 « déjà en cours ». MSRV 1.89 (`File::try_lock`).
 - `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
   jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
   machine partagée.
