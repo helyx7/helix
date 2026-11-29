@@ -127,8 +127,13 @@ sudo ufw allow 80,443/tcp        # seulement si Caddy expose du HTTPS public
 sudo ufw enable
 ```
 
-Helix écoute sur `127.0.0.1:8787` : il n'est **jamais** exposé directement.
-Seuls Caddy et WireGuard parlent à l'extérieur.
+*Plan d'origine (Pi) :* Helix écoute sur `127.0.0.1:8787` : il n'est
+**jamais** exposé directement. Seuls Caddy et WireGuard parlent à l'extérieur.
+
+> Ce n'est **pas** la configuration actuelle. Dans le CT Proxmox, Helix écoute
+> sur `bind = "0.0.0.0"` pour que `tailscale serve` sur l'hôte le joigne : le
+> port 8787 est donc ouvert en HTTP sur le LAN (voir « Configuration actuelle »),
+> jamais depuis Internet.
 
 ## 2. Tailscale
 
