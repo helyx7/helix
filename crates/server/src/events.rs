@@ -30,6 +30,9 @@ pub struct EventView {
     pub color: Option<String>,
     pub rrule: Option<String>,
     pub recurring: bool,
+    /// False when a synced RRULE is outside the supported subset: only the
+    /// first instance is listed and no reminder is sent.
+    pub rrule_supported: bool,
     pub occurrence_start: String,
     pub occurrence_end: Option<String>,
     pub reminder_minutes: Option<i64>,
@@ -50,6 +53,7 @@ fn fmt(d: DateTime<Utc>) -> String {
 }
 
 fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, recurring: bool) -> EventView {
+    let rrule_supported = e.rrule.as_deref().is_none_or(|r| RRule::parse(r, chrono_tz::UTC).is_ok());
     EventView {
         id: e.id,
         uid: e.uid.clone(),
@@ -65,6 +69,7 @@ fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, rec
         color: e.color.clone(),
         rrule: e.rrule.clone(),
         recurring,
+        rrule_supported,
         occurrence_start: fmt(occ_start),
         occurrence_end: occ_end.map(fmt),
         reminder_minutes: e.reminder_minutes,
@@ -95,8 +100,12 @@ pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: us
             .into_iter()
             .map(|s| view(e, s, end.map(|_| s + duration), true))
             .collect(),
-        // Unsupported synced rule: show the first instance only.
-        Some(Err(_)) | None => {
+        // Unsupported synced rule: show the first instance only, flagged.
+        Some(Err(err)) => {
+            helix_core::recurrence::warn_unsupported_once(e.id, &err);
+            if in_range(start) { vec![view(e, start, end, true)] } else { Vec::new() }
+        }
+        None => {
             if in_range(start) {
                 vec![view(e, start, end, e.rrule.is_some())]
             } else {
