@@ -570,11 +570,104 @@ pub async fn send_digest_now(
     Ok(Some(send_now(pool, notifier, "digest", &notice).await?))
 }
 
+/// Queue "event soon" pushes for events with `reminder_minutes` (manual or
+/// synced), one per occurrence. Dedupe key: `event:<id>:<start>:<minutes>`.
+/// Rows are scheduled at `start - minutes`; the dispatcher sends them then.
+pub async fn enqueue_event_reminders(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    let tz = notifier.timezone();
+    let rows: Vec<EventReminderRow> = sqlx::query_as(
+        "SELECT id, title, start_at, location, rrule, all_day, reminder_minutes FROM events
+         WHERE reminder_minutes IS NOT NULL AND hidden = 0",
+    )
+    .fetch_all(pool)
+    .await?;
+    let horizon = now + Duration::hours(26);
+    let mut created = 0usize;
+    for EventReminderRow { id, title, start_at, location, rrule, all_day, reminder_minutes: minutes } in rows {
+        let Ok(start) = DateTime::parse_from_rfc3339(&start_at).map(|d| d.with_timezone(&Utc)) else {
+            continue;
+        };
+        let lead = Duration::minutes(minutes);
+        let from = now - Duration::minutes(15) + lead;
+        let to = horizon + lead;
+        let starts: Vec<DateTime<Utc>> = match rrule.as_deref().map(|r| helix_core::recurrence::RRule::parse(r, tz)) {
+            Some(Ok(rule)) => rule
+                .occurrences(start, Duration::zero(), tz, from, to, 50)
+                .into_iter()
+                .collect(),
+            _ => vec![start],
+        };
+        for occ in starts {
+            let remind_at = occ - lead;
+            if remind_at < now - Duration::minutes(15) || remind_at > horizon {
+                continue;
+            }
+            let local = occ.with_timezone(&tz);
+            let when = if all_day != 0 {
+                format!("le {}", local.format("%d.%m"))
+            } else if minutes == 0 {
+                format!("maintenant ({})", local.format("%H:%M"))
+            } else if minutes < 60 {
+                format!("dans {minutes} min, à {}", local.format("%H:%M"))
+            } else {
+                format!("le {} à {}", local.format("%d.%m"), local.format("%H:%M"))
+            };
+            let body = match location.as_deref().filter(|l| !l.trim().is_empty()) {
+                Some(l) => format!("Commence {when} · {l}"),
+                None => format!("Commence {when}"),
+            };
+            let result = sqlx::query(
+                "INSERT OR IGNORE INTO notifications
+                 (event_id, kind, title, body, channel, priority, tags, click, dedupe_key, scheduled_at, status)
+                 VALUES (?, 'event', ?, ?, 'ntfy', 4, 'calendar', ?, ?, ?, 'pending')",
+            )
+            .bind(id)
+            .bind(format!("Bientôt : {title}"))
+            .bind(body)
+            .bind(format!("{}/?event={id}", base_url.trim_end_matches('/')))
+            .bind(format!("event:{id}:{}:{minutes}", occ.to_rfc3339()))
+            .bind(remind_at.to_rfc3339())
+            .execute(pool)
+            .await?;
+            created += result.rows_affected() as usize;
+        }
+    }
+    Ok(created)
+}
+
+#[derive(sqlx::FromRow)]
+struct EventReminderRow {
+    id: i64,
+    title: String,
+    start_at: String,
+    location: Option<String>,
+    rrule: Option<String>,
+    all_day: i64,
+    reminder_minutes: i64,
+}
+
+/// Drop pending reminders of an event (edited, hidden or deleted).
+pub async fn cancel_event_reminders(pool: &SqlitePool, event_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+        .bind(format!("event:{event_id}:%"))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// One worker tick: generate reminders and the digest, send what is due,
 /// prune old action tokens.
 pub async fn run_cycle(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -> Result<(usize, usize)> {
     if let Err(e) = enqueue_due_reminders(pool, notifier, base_url).await {
         tracing::warn!("enqueue reminders failed: {e}");
+    }
+    if let Err(e) = enqueue_event_reminders(pool, notifier, base_url, Utc::now()).await {
+        tracing::warn!("enqueue event reminders failed: {e}");
     }
     if let Err(e) = enqueue_daily_digest(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue digest failed: {e}");

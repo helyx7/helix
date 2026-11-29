@@ -304,6 +304,8 @@ pub struct SourceView {
     pub events: i64,
     pub documents: i64,
     pub created_at: String,
+    /// Next automatic sync (filled by the API; `None` when disabled).
+    pub next_sync_at: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -345,6 +347,7 @@ fn to_view(r: SourceRow) -> SourceView {
         events: r.events,
         documents: r.documents,
         created_at: r.created_at,
+        next_sync_at: None,
     }
 }
 

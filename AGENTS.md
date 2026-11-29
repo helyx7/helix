@@ -63,7 +63,10 @@ cargo run -p helix-cli -- serve --port 8799
 | `crates/ingest` | moteur de synchro (dédup, blobs, catégories, runs) |
 | `crates/ingest/src/sources/` | **un fichier par type de source** + registre |
 | `crates/notify` | envoi ntfy (JSON, boutons, jeton) + bureau + heures calmes |
-| `crates/ingest/src/reminders.rs` | rappels, digest, dispatcher, dédup, réessais |
+| `crates/ingest/src/reminders.rs` | rappels, digest, rappels d'événements, dispatcher, dédup, réessais |
+| `crates/ingest/src/scheduler.rs` | boucle de synchro automatique (lit le réglage `sync` toutes les 30 s) |
+| `crates/core/src/recurrence.rs` | répétition des tâches (JSON) et sous-ensemble RRULE des événements |
+| `crates/server/src/tasks.rs`, `events.rs` | API tâches et événements |
 | `crates/server` | API axum, auth de session, SSE, export ICS, shell PWA |
 | `crates/server/assets` | CSS, JavaScript, manifeste, service worker et icônes PWA |
 | `crates/cli` | binaire `helix` (serve, user, source, sync, doctor) |
@@ -134,6 +137,19 @@ dans `sources.config` : jamais renvoyées (seulement `hôte/…`), masquées dan
 les erreurs et les logs, plus copiées dans `items.url`. Dossiers ajoutables
 depuis le web seulement sous `[sources] local_roots` (le CLI n'est pas limité).
 
+Synchro automatique réglable (`GET/PUT /api/sync/settings` : toutes les N
+minutes, 15 min à 7 jours, ou chaque jour à HH:MM ; 60 min par défaut),
+`next_sync_at` dans `/api/sources` et `/api/dashboard`. Tâches complètes
+(description Markdown, échéance date ou date+heure, priorité 0–3, catégorie,
+étiquettes, liste de contrôle ordonnée, répétition quotidienne/hebdo/mensuelle
+avec création de l'occurrence suivante, durée estimée, lien vers un
+événement, filtres/tri/recherche, suppression des tâches manuelles
+seulement). Événements manuels (CRUD, journée entière, RRULE simple
+FREQ/INTERVAL/BYDAY/COUNT/UNTIL, couleur, rappel N min avant → notification
+`event`), événements synchronisés en lecture seule avec masquage, note,
+rappel et couleur locaux ; séries développées dans `GET /api/events` ;
+événements manuels inclus dans le flux ICS exporté (masqués exclus).
+
 Pas encore fait : ingestion Microsoft Graph, kind `obsidian` dédié (frontmatter,
 wikilinks, tâches), export Obsidian, APK Android natif, PWA SvelteKit,
 sauvegardes hors site automatiques, préférences de notification par
@@ -181,6 +197,12 @@ catégorie.
   + verrou fichier `<data_dir>/sync.lock` (libéré par l'OS si le processus
   meurt). `helix sync` attend la fin de la synchro du service ; l'API répond
   409 « déjà en cours ». MSRV 1.89 (`File::try_lock`).
+- Tâches : `origin = 'source'` (créées par une source) ne se suppriment pas,
+  on les « retire » (dismiss), sinon le moteur les recréerait. Les champs
+  locaux d'un événement synchronisé (`hidden`, `note`, `reminder_minutes`,
+  `color`) ne sont jamais écrasés par la synchro.
+- Événements journée entière : l'API reçoit une date de fin **incluse**,
+  la base stocke une fin **exclusive** (minuit suivant), comme iCalendar.
 - `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
   jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
   machine partagée.
