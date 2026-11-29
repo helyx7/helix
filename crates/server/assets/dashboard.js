@@ -25,13 +25,15 @@
     agendaWeek: null,
     agendaMode: null,
     agendaShowHidden: false,
+    focusEvent: null,
+    tagList: [],
     apiCaps: {},
     refreshPending: false,
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v16";
+  const PWA_CACHE_VERSION = "helix-shell-v17";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -75,7 +77,8 @@
     try {
       return await api(path);
     } catch (failure) {
-      if (failure.status === 404) return null;
+      // Missing route on an older server: 404 (no resource), 405 (method not routed yet), 501.
+      if ([404, 405, 501].includes(failure.status)) return null;
       throw failure;
     }
   }
@@ -335,6 +338,7 @@
             ${navButton("notes", "Notes", "notes")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
+          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher, aller à…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
             <div class="account-line">
@@ -352,7 +356,10 @@
             <span class="brand-mark">${icons.helix}</span>
             <span class="brand-name">Helix</span>
           </div>
-          <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
+          <span class="topbar-actions">
+            <button class="btn btn-icon btn-quiet" type="button" onclick="HelixUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
+            <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
+          </span>
         </header>
         <main class="app-main">
           <div class="offline-banner" id="offlineBanner" role="status" hidden>
@@ -384,6 +391,7 @@
     });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
+      bindShortcuts();
       document.addEventListener("focusout", flushPendingRefresh);
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
       // Never lose a decision that is still inside its "Annuler" window.
@@ -608,14 +616,19 @@
     const prefix = context === "dialog" ? "dialog" : review ? "review" : "list";
     const active = task.status === "open" || task.status === "late";
     const due = task.due_at
-      ? `<time datetime="${esc(task.due_at)}">${formatDate(task.due_at)}</time>`
+      ? `<time datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
         <button class="btn btn-small ${context === "dialog" ? "btn-primary" : ""}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
         ${review ? `<button class="btn btn-small" type="button" onclick="HelixUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
         <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
-        <button class="btn btn-small btn-quiet task-dismiss" type="button" onclick="HelixUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helix, sans supprimer l’élément source">Retirer de Helix</button>
+        <details class="row-more"><summary aria-label="Plus d’actions pour « ${esc(task.title)} »">${icons.more}<span>Plus</span></summary>
+          <div class="move-menu-list">
+            <button type="button" onclick="HelixUI.openTaskDetail(${id})">Modifier…</button>
+            <button type="button" class="task-dismiss" onclick="HelixUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helix, sans supprimer l’élément source">Retirer de Helix</button>
+          </div>
+        </details>
       </div>
       <div class="reschedule-form" id="reschedule-${prefix}-${id}" hidden>
         <label>Nouvelle échéance
@@ -625,7 +638,7 @@
       </div>` : "";
     return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
       ${review
-        ? '<span class="task-mark is-decide" aria-hidden="true"></span>'
+        ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
           ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
           : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
@@ -740,12 +753,12 @@
 
       <div class="today-grid">
         <div class="today-primary">
-          <section class="panel" aria-labelledby="reviewHeading">
+          <section class="panel ${needsDecision.length ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des tâches dont la date est passée.</p></div>
               <span class="panel-count ${needsDecision.length ? "is-danger" : ""}">${needsDecision.length}</span>
             </header>
-            <div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("") || `<div class="empty-state"><strong>Rien à rattraper.</strong><p>Les tâches en retard et les échéances à venir apparaîtront ici.</p></div>`}</div>
+            <div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("") || `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}</div>
           </section>
 
           <section class="panel" aria-labelledby="todayHeading">
@@ -762,7 +775,7 @@
               <div><h2 class="panel-title" id="weekHeading">Les prochains jours</h2><p class="panel-description">Échéances des 7 prochains jours.</p></div>
               <span class="panel-count">${dueWeek.length}</span>
             </header>
-            <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${formatDate(task.due_at, { weekday: "short", day: "numeric", month: "short" })}</time><div class="week-copy"><strong>${esc(task.title)}</strong><span>${esc(task.category || "Sans catégorie")}</span></div>${taskRowAction(task)}</div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine.</strong><p>Tu peux planifier une tâche sans date et la compléter plus tard.</p></div>'}</div>
+            <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueLabel(task, { weekday: "short", day: "numeric", month: "short" })}</time><div class="week-copy"><strong>${esc(task.title)}</strong><span>${esc(task.category || "Sans catégorie")}</span></div>${taskRowAction(task)}</div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine.</strong><p>Tu peux planifier une tâche sans date et la compléter plus tard.</p></div>'}</div>
           </section>
         </div>
 
@@ -773,7 +786,7 @@
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
               <span class="status-pill ${sourceErrors.length ? "is-error" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : "À jour"}</span>
             </header>
-            ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
+            ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
             ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
           </section>
 
@@ -844,13 +857,13 @@
       checklist: any((task) => Array.isArray(task.checklist) || typeof task.checklist_total === "number"),
       description: any((task) => "description" in task),
       recurrence: any((task) => "recurrence" in task),
-      remove: Boolean(state.apiCaps?.taskDelete),
+      remove: any((task) => "deletable" in task),
     };
   }
 
   const PRIORITY_LABEL = { 3: "Très importante", 2: "Importante", 1: "Basse", 0: "Normale" };
   const BOARD_COLUMNS = [
-    ["overdue", "En retard", "Date passée : à décider ou gardée en retard."],
+    ["overdue", "À décider", "Date passée : termine, reporte ou garde en retard."],
     ["today", "Aujourd’hui", "À terminer aujourd’hui."],
     ["week", "Cette semaine", "Les 7 prochains jours."],
     ["later", "Plus tard", "Plus loin, ou sans date."],
@@ -869,6 +882,25 @@
     const date = startOfLocalDay(new Date());
     date.setDate(date.getDate() + offsetDays);
     return date;
+  }
+
+  // All-day tasks (due_all_day) show only their date; timed ones show the time too.
+  function dueLabel(task, options = {}) {
+    if (!task.due_at) return "";
+    return task.due_all_day
+      ? formatDate(task.due_at, { ...options, dateOnly: true })
+      : formatDate(task.due_at, options);
+  }
+
+  function isoDate(date) {
+    return localDateTimeValue(date).slice(0, 10);
+  }
+
+  // Body for a due change: a date alone is an all-day due date.
+  function duePatch(date, time) {
+    if (!date) return { due_at: null };
+    if (!time) return { due_date: date };
+    return { due_at: combineDue(date, time) };
   }
 
   function taskBucket(task) {
@@ -900,6 +932,14 @@
     return `<span class="checklist-count ${count.done === count.total ? "is-complete" : ""}" title="Liste de contrôle">${icons.tasks}<span>${count.done}/${count.total}</span><span class="visually-hidden"> éléments cochés</span></span>`;
   }
 
+  // Cards: priority as 1–3 marks plus a hidden label (shape, not colour alone).
+  function priorityMark(task) {
+    const priority = Number(task.priority) || 0;
+    if (priority < 2 && priority !== 1) return "";
+    const marks = { 3: "!!!", 2: "!!", 1: "↓" }[priority];
+    return `<span class="prio-mark p${priority}" title="${PRIORITY_LABEL[priority]}" aria-label="Priorité ${PRIORITY_LABEL[priority].toLowerCase()}">${marks}</span>`;
+  }
+
   function priorityTag(task) {
     const priority = Number(task.priority) || 0;
     if (priority === 3) return '<span class="tag is-error">Très importante</span>';
@@ -923,7 +963,7 @@
     const bucket = taskBucket(task);
     const done = task.status === "done";
     const due = task.due_at
-      ? `<time class="task-card-due ${bucket === "overdue" ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${formatDate(task.due_at, { weekday: "short" })}</time>`
+      ? `<time class="task-card-due ${bucket === "overdue" ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
       : '<span class="task-card-due is-none">Sans date</span>';
     const moveTargets = BOARD_COLUMNS.filter(([key]) => key !== bucket && key !== "overdue");
     return `<article class="task-card ${done ? "is-done" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
@@ -933,9 +973,9 @@
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
-      <div class="task-card-meta">${due}${priorityTag(task)}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
+      <div class="task-card-meta">${priorityMark(task)}${due}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
       ${done ? "" : `<details class="move-menu">
-        <summary>Déplacer<span class="visually-hidden"> « ${esc(task.title)} »</span></summary>
+        <summary title="Déplacer">${icons.more}<span class="visually-hidden">Déplacer « ${esc(task.title)} »</span></summary>
         <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelixUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
       </details>`}
     </article>`;
@@ -947,14 +987,18 @@
     const filters = state.taskFilters;
     const option = (value, label, current) => `<option value="${esc(value)}" ${current === value ? "selected" : ""}>${esc(label)}</option>`;
     const active = filters.priority !== "" || filters.category || filters.tag || state.taskQuery;
+    const count = [filters.priority !== "", filters.category, filters.tag].filter(Boolean).length;
+    const wide = window.matchMedia("(min-width: 801px)").matches;
     return `<div class="task-toolbar">
       <label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher dans les tâches</span><input id="taskSearch" type="search" placeholder="Rechercher une tâche, une catégorie, une étiquette…" value="${esc(state.taskQuery)}"></label>
+      <details class="filters-disclosure" ${wide || count ? "open" : ""}><summary>Filtres${count ? ` (${count})` : ""}</summary>
       <div class="task-toolbar-filters">
         <label class="form-field compact-field">Priorité<select data-task-filter="priority">${option("", "Toutes", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
         <label class="form-field compact-field">Catégorie<select data-task-filter="category">${option("", "Toutes", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
         ${caps.tags ? `<label class="form-field compact-field">Étiquette<select data-task-filter="tag">${option("", "Toutes", filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
         ${active ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.clearTaskFilters()">Effacer les filtres</button>' : ""}
       </div>
+      </details>
     </div>`;
   }
 
@@ -991,7 +1035,7 @@
             ["active", "À faire"],
             ["today", "Aujourd’hui"],
             ["review", "À décider"],
-            ["late", "En retard"],
+            ["late", "Gardées en retard"],
             ["done", "Terminées"],
             ["dismissed", "Retirées"],
           ].map(([key, label]) => `<button class="filter-tab" type="button" aria-pressed="${state.taskFilter === key}" onclick="HelixUI.setTaskFilter('${key}')">${label}<span> ${tasks.filter((task) => taskMatchesFilter(task, key) && taskPassesFilters(task)).length}</span></button>`).join("")}
@@ -1105,15 +1149,16 @@
     if (column === "done") return taskAction(id, "complete", null, "list");
     if (taskBucket(task) === column) return;
     const due = dueForColumn(task, column);
-    const previous = task.due_at || null;
+    const previous = task.due_at ? (task.due_all_day ? { due_date: isoDate(task.due_at) } : { due_at: task.due_at }) : { due_at: null };
+    const body = task.due_all_day ? { due_date: isoDate(due) } : { due_at: due.toISOString() };
     try {
-      await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ due_at: due.toISOString() }) });
+      await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
       await refresh({ quiet: true });
-      toast(`« ${task.title} » : ${formatDate(due, { weekday: "long" })}.`, {
+      toast(`« ${task.title} » : ${formatDate(due, task.due_all_day ? { weekday: "long", dateOnly: true } : { weekday: "long" })}.`, {
         label: "Annuler",
         run: async () => {
           try {
-            await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ due_at: previous }) });
+            await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(previous) });
             await refresh({ quiet: true });
             toast("Déplacement annulé.");
           } catch (failure) {
@@ -1398,7 +1443,7 @@
           <button class="btn btn-icon btn-quiet" type="button" data-check-remove="${Number(item.id)}" aria-label="Supprimer « ${esc(item.text)} »">${icons.close}<span>Supprimer</span></button>
         </span>
       </li>`).join("")}</ul>
-      <form class="checklist-add" id="checklistAdd"><label class="visually-hidden" for="checklistNew">Nouvel élément</label><input id="checklistNew" maxlength="200" placeholder="Ajouter un élément…" autocomplete="off"><button class="btn btn-small" type="submit">${icons.add}<span>Ajouter</span></button></form>
+      <div class="checklist-add" id="checklistAdd"><label class="visually-hidden" for="checklistNew">Nouvel élément</label><input id="checklistNew" maxlength="200" placeholder="Ajouter un élément…" autocomplete="off" enterkeyhint="done"><button class="btn btn-small" type="button" data-check-add>${icons.add}<span>Ajouter</span></button></div>
     </section>`;
   }
 
@@ -1413,6 +1458,7 @@
     }
     if (!task) return toast("Tâche introuvable. Actualise la liste.");
     if (!state.categories) state.categories = await api("/api/categories").catch(() => []);
+    state.tagList = await optionalApi("/api/tasks/tags").catch(() => state.tagList || []) || [];
     const caps = state.taskCaps || taskCaps([task]);
     const editable = task.status === "open" || task.status === "late";
     document.getElementById("taskSheet")?.remove();
@@ -1435,7 +1481,7 @@
           <h3>Échéance</h3>
           <div class="form-grid">
             <label class="form-field">Date<input name="due_date" type="date" value="${dateInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
-            <label class="form-field">Heure (facultative)<input name="due_time" type="time" value="${timeInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
+            <label class="form-field">Heure (facultative)<input name="due_time" type="time" value="${task.due_all_day ? "" : timeInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
           </div>
           ${editable ? dueShortcuts("sheet") : ""}
         </section>
@@ -1447,19 +1493,22 @@
           <label class="form-field">Catégorie<input name="category" list="sheetCategories" maxlength="40" value="${esc(task.category || "")}" placeholder="Sans catégorie" autocomplete="off" ${editable ? "" : "disabled"}></label>
           <datalist id="sheetCategories">${(state.categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
         </section>
-        ${caps.tags ? `<section class="sheet-section"><label class="form-field">Étiquettes<input name="tags" maxlength="200" value="${esc(taskTags(task).join(", "))}" placeholder="stage, oral" autocomplete="off"></label><p class="field-hint">Sépare les étiquettes par des virgules.</p></section>` : ""}
+        ${caps.tags ? `<section class="sheet-section"><label class="form-field">Étiquettes<input name="tags" maxlength="200" value="${esc(taskTags(task).join(", "))}" placeholder="stage, oral" autocomplete="off" ${editable ? "" : "disabled"}></label>
+          ${editable && (state.tagList || []).length ? `<div class="tag-suggestions" aria-label="Étiquettes fréquentes">${state.tagList.slice(0, 8).map((entry) => `<button type="button" data-add-tag="${esc(entry.tag)}">#${esc(entry.tag)}</button>`).join("")}</div>` : ""}
+          <p class="field-hint">Sépare les étiquettes par des virgules.</p></section>` : ""}
         ${caps.description ? `<section class="sheet-section"><label class="form-field">Notes<textarea name="description" rows="4" maxlength="4000" placeholder="Détails, liens, étapes…">${esc(task.description || "")}</textarea></label></section>` : ""}
         ${caps.checklist ? checklistEditor(task) : ""}
-        ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence">
-          ${[["", "Aucune"], ["daily", "Chaque jour"], ["weekdays", "Chaque jour de semaine"], ["weekly", "Chaque semaine"], ["monthly", "Chaque mois"]].map(([value, label]) => `<option value="${value}" ${String(task.recurrence || "") === value ? "selected" : ""}>${label}</option>`).join("")}
-        </select></label></section>` : ""}
+        ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence" ${editable ? "" : "disabled"}>
+          ${recurrenceOptions(task.recurrence)}
+        </select></label><p class="field-hint">Quand tu termines une tâche répétée, la suivante est créée avec la prochaine date.</p></section>` : ""}
         <p class="form-error" id="taskSheetError" role="alert"></p>
         <p class="save-status" id="taskSheetStatus" role="status" aria-live="polite">Chaque modification s’enregistre automatiquement.</p>
       </div>
       <footer class="sheet-foot">
         ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>Terminée</span></button>` : ""}
+        ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
         ${editable ? '<button class="btn btn-quiet task-dismiss" type="button" data-sheet-action="dismiss">Retirer de Helix</button>' : ""}
-        ${caps.remove && !task.managed_by_source ? '<button class="btn btn-quiet source-remove" type="button" data-sheet-action="delete">Supprimer</button>' : ""}
+        ${task.deletable ? '<button class="btn btn-quiet source-remove" type="button" data-sheet-action="delete">Supprimer</button>' : ""}
       </footer>
     </form>`;
     document.body.appendChild(sheet);
@@ -1488,7 +1537,7 @@
       });
       return saving;
     };
-    const saveDue = () => patch({ due_at: combineDue(form.elements.due_date.value, form.elements.due_time.value) });
+    const saveDue = () => patch(duePatch(form.elements.due_date.value, form.elements.due_time.value));
     const title = form.elements.title;
     const autoHeight = () => { title.style.height = "auto"; title.style.height = `${title.scrollHeight}px`; };
     title.addEventListener("input", autoHeight);
@@ -1510,10 +1559,17 @@
       } else if (field.name === "description") {
         patch({ description: field.value.trim() || null });
       } else if (field.name === "recurrence") {
-        patch({ recurrence: field.value || null });
+        patch({ recurrence: recurrenceFromChoice(field.value, task) });
       }
     });
     form.addEventListener("submit", (event) => event.preventDefault());
+    sheet.querySelectorAll("[data-add-tag]").forEach((button) => button.addEventListener("click", () => {
+      const field = form.elements.tags;
+      const tags = field.value.split(",").map((tag) => tag.trim()).filter(Boolean);
+      if (!tags.some((tag) => fold(tag) === fold(button.dataset.addTag))) tags.push(button.dataset.addTag);
+      field.value = tags.join(", ");
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }));
     sheet.querySelectorAll(".due-shortcuts button").forEach((button) => button.addEventListener("click", () => {
       form.elements.due_date.value = button.dataset.date;
       if (!button.dataset.date) form.elements.due_time.value = "";
@@ -1523,9 +1579,8 @@
     const checklistCall = async (path, options, label) => {
       error.textContent = "";
       try {
-        await api(`/api/tasks/${task.id}/checklist${path}`, options);
-        const fresh = await optionalApi(`/api/tasks/${task.id}`);
-        if (fresh && fresh.id) Object.assign(task, fresh.task || fresh);
+        const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
+        if (updated && updated.id) Object.assign(task, updated);
         const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
         if (section) section.outerHTML = checklistEditor(task);
         bindChecklist();
@@ -1552,16 +1607,25 @@
         [ids[from], ids[to]] = [ids[to], ids[from]];
         checklistCall("/order", { method: "PUT", body: JSON.stringify({ ids }) }, "Ordre enregistré.");
       }));
-      sheet.querySelector("#checklistAdd")?.addEventListener("submit", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
+      // A div, not a nested <form>: the sheet is already a form and HTML drops nested forms.
+      const addItem = () => {
         const input = sheet.querySelector("#checklistNew");
         const text = input.value.trim();
         if (!text) return;
         checklistCall("", { method: "POST", body: JSON.stringify({ text }) }, "Élément ajouté.").then(() => sheet.querySelector("#checklistNew")?.focus());
+      };
+      sheet.querySelector("[data-check-add]")?.addEventListener("click", addItem);
+      sheet.querySelector("#checklistNew")?.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); addItem(); }
       });
     };
     bindChecklist();
+    sheet.querySelector("[data-sheet-reschedule]")?.addEventListener("click", () => {
+      const date = form.elements.due_date;
+      date.scrollIntoView({ block: "center" });
+      date.focus();
+      date.showPicker?.();
+    });
     sheet.querySelectorAll("[data-sheet-action]").forEach((button) => button.addEventListener("click", async () => {
       const action = button.dataset.sheetAction;
       if (action === "delete") {
@@ -1591,6 +1655,37 @@
     autoHeight();
     title.focus();
     title.setSelectionRange(title.value.length, title.value.length);
+  }
+
+  // Recurrence as the API sends it: {freq, interval, weekdays (Mon=1), until}.
+  function recurrenceChoice(rec) {
+    if (!rec) return "";
+    const days = (rec.weekdays || []).join(",");
+    if (Number(rec.interval || 1) === 1 && !rec.until) {
+      if (rec.freq === "daily") return "daily";
+      if (rec.freq === "monthly") return "monthly";
+      if (rec.freq === "weekly" && days === "1,2,3,4,5") return "weekdays";
+      if (rec.freq === "weekly" && (rec.weekdays || []).length <= 1) return "weekly";
+    }
+    return "custom";
+  }
+
+  function recurrenceOptions(rec) {
+    const current = recurrenceChoice(rec);
+    const options = [["", "Aucune"], ["daily", "Chaque jour"], ["weekdays", "Chaque jour de semaine"], ["weekly", "Chaque semaine"], ["monthly", "Chaque mois"]];
+    if (current === "custom") options.push(["custom", `Personnalisée (tous les ${Number(rec.interval) || 1} ${{ daily: "jours", weekly: "semaines", monthly: "mois" }[rec.freq] || ""})`]);
+    return options.map(([value, label]) => `<option value="${value}" ${current === value ? "selected" : ""}>${esc(label)}</option>`).join("");
+  }
+
+  function recurrenceFromChoice(choice, task) {
+    if (!choice) return null;
+    if (choice === "custom") return task.recurrence;
+    if (choice === "weekdays") return { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
+    if (choice === "weekly") {
+      const day = task.due_at ? new Date(task.due_at).getDay() : new Date().getDay();
+      return { freq: "weekly", interval: 1, weekdays: [day === 0 ? 7 : day] };
+    }
+    return { freq: choice, interval: 1 };
   }
 
   // ---------- Quick add: natural French input ----------
@@ -1657,7 +1752,7 @@
   function quickPreview(parsed, categoryFromTag) {
     const chips = [];
     chips.push(`<span class="preview-chip is-title"><strong>${parsed.title ? esc(parsed.title) : "<em>Titre à écrire</em>"}</strong></span>`);
-    if (parsed.due) chips.push(`<span class="preview-chip">${icons.clock}${esc(formatDate(parsed.due, parsed.hasTime ? { weekday: "long" } : { weekday: "long", dateOnly: true }))}${parsed.hasTime ? "" : " · fin de journée"}</span>`);
+    if (parsed.due) chips.push(`<span class="preview-chip">${icons.clock}${esc(formatDate(parsed.due, parsed.hasTime ? { weekday: "long" } : { weekday: "long", dateOnly: true }))}${parsed.hasTime ? "" : " · toute la journée"}</span>`);
     if (parsed.priority !== null) chips.push(`<span class="preview-chip">${esc(PRIORITY_LABEL[parsed.priority])}</span>`);
     if (categoryFromTag) chips.push(`<span class="preview-chip">Catégorie : ${esc(categoryFromTag)}</span>`);
     parsed.tags.filter((tag) => tag !== categoryFromTag).forEach((tag) => chips.push(`<span class="preview-chip">#${esc(tag)}</span>`));
@@ -1673,7 +1768,9 @@
       state.categories = [];
     }
     const categories = state.categories || [];
-    const tagsSupported = Boolean(state.taskCaps?.tags);
+    const tagList = await optionalApi("/api/tasks/tags").catch(() => null);
+    if (Array.isArray(tagList)) state.tagList = tagList;
+    const tagsSupported = Array.isArray(tagList) || Boolean(state.taskCaps?.tags);
     const seedText = seed.title || "";
     dialog.innerHTML = `<form class="task-form quick-add" id="taskForm" novalidate>
       <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Écris librement : la date, la priorité et les étiquettes sont reconnues.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
@@ -1740,7 +1837,7 @@
       const priority = Number(form.querySelector('[name="priority"]:checked')?.value || 0);
       const body = {
         title,
-        due_at: combineDue(form.elements.due_date.value, form.elements.due_time.value),
+        ...duePatch(form.elements.due_date.value, form.elements.due_time.value),
         category: form.elements.category.value.trim() || null,
         priority,
         ...(tagsSupported && parsed.tags.length ? { tags: parsed.tags } : {}),
@@ -1753,7 +1850,8 @@
         await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
         dialog.close();
         await refresh({ quiet: true });
-        toast(`Tâche ajoutée${body.due_at ? ` : ${formatDate(body.due_at, { weekday: "long" })}` : ""}.`);
+        const created = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
+        toast(`Tâche ajoutée${created ? ` : ${created}` : ""}.`);
       } catch (failure) {
         errorBox.textContent = failure.message;
         submit.disabled = false;
@@ -1795,6 +1893,35 @@
   // ---------- Agenda: week grid (desktop) and day list (phone) ----------
   // Category colours are data, not decoration: a small fixed palette, hashed by name.
   const CATEGORY_HUES = [350, 22, 42, 285, 205, 150];
+  function hexHue(hex) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
+    if (!match) return null;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(match[1].slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    if (max === min) return 0;
+    const d = max - min;
+    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return Math.round(h * 60 + 360) % 360;
+  }
+
+  function eventHue(event) {
+    return hexHue(event.color) ?? categoryHue(event.category);
+  }
+
+  const occStart = (event) => event.occurrence_start || event.start_at;
+  const occEnd = (event) => event.occurrence_end || event.end_at;
+
+  // Does the event touch this local day? All-day ends are exclusive (next midnight).
+  function eventOnDay(event, day) {
+    const dayStart = startOfLocalDay(day).getTime();
+    const dayEnd = addDays(startOfLocalDay(day), 1).getTime();
+    const start = new Date(occStart(event)).getTime();
+    if (!event.all_day) return start >= dayStart && start < dayEnd;
+    const end = occEnd(event) ? new Date(occEnd(event)).getTime() : start + 86400000;
+    return start < dayEnd && end > dayStart;
+  }
+
   function categoryHue(name) {
     const text = String(name || "Calendrier");
     let hash = 0;
@@ -1819,13 +1946,16 @@
   }
 
   function eventCard(event, linkedItems) {
-    const hue = categoryHue(event.category);
-    const time = event.all_day ? "Journée" : `${timeLabel(event.start_at)}${event.end_at ? `–${timeLabel(event.end_at)}` : ""}`;
+    const hue = eventHue(event);
+    const lastDay = event.all_day && occEnd(event) ? addDays(new Date(occEnd(event)), -1) : null;
+    const time = event.all_day
+      ? (lastDay && !sameDay(lastDay, occStart(event)) ? `Jusqu’au ${new Intl.DateTimeFormat("fr-CH", { weekday: "short", day: "numeric", month: "short" }).format(lastDay)}` : "Journée")
+      : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`;
     const linked = event.item_id && linkedItems.has(event.item_id);
-    const manual = event.manual === true;
+    const manual = event.editable === true || event.manual === true;
     return `<article class="event-card ${event.hidden ? "is-hidden" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
       <button class="event-card-main" type="button" onclick="HelixUI.openEventDialog(${Number(event.id)})">
-        <span class="event-card-time"><time datetime="${esc(event.start_at)}">${time}</time></span>
+        <span class="event-card-time"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
         <span class="event-card-title">${esc(event.title)}</span>
         <span class="event-card-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${esc(event.location)}` : ""}</span>
         ${event.note ? `<span class="event-card-note">${esc(event.note)}</span>` : ""}
@@ -1836,37 +1966,42 @@
 
   function agendaTaskChip(task) {
     return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
-      ${icons.check}<span>${esc(task.title)}</span>${task.due_at ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
+      ${icons.check}<span>${esc(task.title)}</span>${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
     </button>`;
   }
 
   async function viewCalendar(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de l’agenda");
+    if (state.focusEvent) {
+      const target = await optionalApi(`/api/events/${state.focusEvent}`);
+      if (target && target.id) state.agendaWeek = mondayOf(new Date(occStart(target))).toISOString();
+    }
     const weekStart = state.agendaWeek ? new Date(state.agendaWeek) : mondayOf(new Date());
     const weekEnd = addDays(weekStart, 7);
     const range = `from=${encodeURIComponent(weekStart.toISOString())}&to=${encodeURIComponent(weekEnd.toISOString())}`;
     const [events, tasks] = await Promise.all([
-      api(`/api/events?${range}&include_hidden=1`),
+      api(`/api/events?${range}&include_hidden=true`),
       api("/api/tasks?view=all"),
     ]);
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.events = events;
     state.allTasks = tasks;
-    const caps = { write: Boolean(state.apiCaps?.eventWrite) || events.some((event) => "manual" in event) };
+    const caps = { write: true };
     state.eventCaps = caps;
     const linkedItems = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const showHidden = state.agendaShowHidden;
     const inWeek = (value) => { const time = new Date(value).getTime(); return time >= weekStart.getTime() && time < weekEnd.getTime(); };
-    const weekEvents = events.filter((event) => inWeek(event.start_at) && (showHidden || !event.hidden))
-      .sort((a, b) => (b.all_day - a.all_day) || String(a.start_at).localeCompare(String(b.start_at)));
-    const hiddenCount = events.filter((event) => inWeek(event.start_at) && event.hidden).length;
+    const weekEvents = events.filter((event) => showHidden || !event.hidden)
+      .sort((a, b) => (Number(b.all_day) - Number(a.all_day)) || String(occStart(a)).localeCompare(String(occStart(b))));
+    const hiddenCount = events.filter((event) => event.hidden && inWeek(occStart(event))).length;
     const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late") && task.due_at && inWeek(task.due_at));
     const mode = state.agendaMode || readPref("agenda-mode", window.matchMedia("(min-width: 1100px)").matches ? "week" : "list");
     state.agendaMode = mode;
     const days = [...Array(7)].map((_, index) => addDays(weekStart, index));
     const today = startOfLocalDay(new Date()).getTime();
     const dayHtml = (day) => {
-      const dayEvents = weekEvents.filter((event) => sameDay(event.start_at, day));
+      const dayEvents = weekEvents.filter((event) => eventOnDay(event, day));
       const dayTasks = weekTasks.filter((task) => sameDay(task.due_at, day));
       const isToday = day.getTime() === today;
       const label = new Intl.DateTimeFormat("fr-CH", { weekday: mode === "week" ? "short" : "long", day: "numeric", month: mode === "week" ? undefined : "long" }).format(day);
@@ -1900,6 +2035,13 @@
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       <div class="agenda agenda-${mode}">${body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
+    if (state.focusEvent) {
+      const id = state.focusEvent;
+      state.focusEvent = null;
+      const card = document.querySelector(`#pageView [data-event-id="${id}"]`);
+      if (card) highlightRow(card);
+      openEventDialog(id);
+    }
   }
 
   function shiftAgenda(direction) {
@@ -1919,53 +2061,78 @@
     refresh({ quiet: true });
   }
 
-  // One dialog for every event: full edit for manual events; synced events are
-  // read-only with "Masquer" and a personal note.
-  function openEventDialog(id) {
-    const event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
+  // One dialog for every event. Manual events (editable) are fully editable;
+  // synced ones keep the source as reference: hide, note, reminder and colour only.
+  const EVENT_COLORS = ["#ff5268", "#ff875e", "#e0b44a", "#9d6bd6", "#4f9bd9", "#4fbf8c"];
+  const REMINDERS = [["", "Aucun rappel"], ["0", "À l’heure"], ["10", "10 min avant"], ["30", "30 min avant"], ["60", "1 h avant"], ["1440", "La veille"]];
+  const EVENT_REPEAT = [["", "Ne se répète pas"], ["FREQ=DAILY", "Chaque jour"], ["FREQ=WEEKLY", "Chaque semaine"], ["FREQ=MONTHLY", "Chaque mois"]];
+
+  async function openEventDialog(id) {
+    let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
+    if (id) {
+      const series = await optionalApi(`/api/events/${Number(id)}`);
+      if (series && series.id) event = { ...series, occurrence_start: event?.occurrence_start || series.occurrence_start };
+    }
     if (id && !event) return toast("Événement introuvable. Actualise l’agenda.");
     const creating = !event;
-    const manual = creating || event.manual === true;
-    const writable = Boolean(state.eventCaps?.write);
+    const editable = creating || event.editable === true;
     const linked = event && event.item_id && (state.allTasks || []).some((task) => task.item_id === event.item_id);
     document.getElementById("eventDialog")?.remove();
     const dialog = document.createElement("dialog");
     dialog.id = "eventDialog";
     dialog.setAttribute("aria-labelledby", "eventDialogTitle");
-    const start = event ? event.start_at : combineDue(localDateTimeValue(startOfDay(0)).slice(0, 10), "10:00");
-    const end = event?.end_at || (event ? null : combineDue(localDateTimeValue(startOfDay(0)).slice(0, 10), "11:00"));
-    const field = (name, label, html) => `<label class="form-field">${label}${html}</label>`;
-    const ro = manual && writable ? "" : "readonly";
+    const base = state.agendaWeek && creating ? new Date(state.agendaWeek) : startOfDay(0);
+    const start = event ? event.start_at : combineDue(isoDate(base), "10:00");
+    const end = event?.end_at || (event ? null : combineDue(isoDate(base), "11:00"));
+    const lastAllDay = event?.all_day && end ? isoDate(addDays(new Date(end), -1)) : "";
+    const ro = editable ? "" : "disabled";
+    const field = (label, html, wide = false) => `<label class="form-field${wide ? " is-wide" : ""}">${label}${html}</label>`;
+    const color = event?.color || "";
     dialog.innerHTML = `<form class="task-form event-form" novalidate>
       <header class="task-form-head"><div><h2 id="eventDialogTitle">${creating ? "Nouvel événement" : esc(event.title)}</h2>
-        <p>${creating ? "Un événement ajouté à la main, modifiable à tout moment." : manual ? "Ajouté à la main." : `Synchronisé depuis ${esc(event.category || "un calendrier")} : la source reste la référence.`}</p></div>
+        <p>${creating ? "Ajouté à la main, modifiable à tout moment." : editable ? "Ajouté à la main." : `Synchronisé (${esc(event.category || "calendrier")}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir un rappel et une couleur.`}</p></div>
         <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
-      ${manual && writable ? field("title", "Titre", `<input name="title" maxlength="200" required value="${esc(event?.title || "")}" placeholder="Ex. Révision avec Léa">`) : ""}
-      <div class="form-grid">
-        ${field("date", "Date", `<input name="date" type="date" value="${dateInputValue(start)}" ${ro}>`)}
-        <label class="form-field switch-field"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""} ${ro ? "disabled" : ""}><span class="visually-hidden">Journée entière</span></span></label>
-        ${field("start", "Début", `<input name="start" type="time" value="${timeInputValue(start)}" ${ro}>`)}
-        ${field("end", "Fin", `<input name="end" type="time" value="${end ? timeInputValue(end) : ""}" ${ro}>`)}
+      ${editable ? field("Titre", `<input name="title" maxlength="200" required value="${esc(event?.title || "")}" placeholder="Ex. Révision avec Léa">`) : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
+      ${editable ? `<div class="form-grid">
+        ${field("Date", `<input name="date" type="date" value="${dateInputValue(start)}">`)}
+        <label class="form-field switch-field"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">Journée entière</span></span></label>
+        ${field("Début", `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
+        ${field("Fin", `<input name="end" type="time" value="${end && !event?.all_day ? timeInputValue(end) : ""}">`)}
       </div>
+      <label class="form-field all-day-end" ${event?.all_day ? "" : "hidden"}>Dernier jour<input name="last_day" type="date" value="${lastAllDay}"></label>
       <div class="form-grid">
-        ${field("location", "Lieu", `<input name="location" maxlength="120" value="${esc(event?.location || "")}" ${ro}>`)}
-        ${field("category", "Catégorie", `<input name="category" maxlength="40" list="eventCategories" value="${esc(event?.category || "")}" ${ro}>`)}
+        ${field("Lieu", `<input name="location" maxlength="120" value="${esc(event?.location || "")}">`)}
+        ${field("Catégorie", `<input name="category" maxlength="40" list="eventCategories" value="${esc(event?.category || "")}">`)}
       </div>
       <datalist id="eventCategories">${(state.categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
-      ${writable ? field("note", "Note personnelle", `<textarea name="note" rows="3" maxlength="1000" placeholder="Salle, matériel, à préparer…">${esc(event?.note || "")}</textarea>`) : ""}
+      ${field("Répétition", `<select name="rrule">${EVENT_REPEAT.map(([value, label]) => `<option value="${value}" ${String(event?.rrule || "").split(";").slice(0, 1).join("") === value ? "selected" : ""}>${label}</option>`).join("")}${event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? `<option value="${esc(event.rrule)}" selected>Personnalisée</option>` : ""}</select>`)}
+      ${field("Description", `<textarea name="description" rows="2" maxlength="2000">${esc(event?.description || "")}</textarea>`)}` : ""}
+      <div class="form-grid">
+        ${field("Rappel", `<select name="reminder_minutes">${REMINDERS.map(([value, label]) => `<option value="${value}" ${String(event?.reminder_minutes ?? "") === value ? "selected" : ""}>${label}</option>`).join("")}</select>`)}
+        <fieldset class="form-field color-field"><legend>Couleur</legend><div class="color-swatches">
+          <label title="Automatique (catégorie)"><input type="radio" name="color" value="" ${color ? "" : "checked"}><span class="swatch is-auto">A</span></label>
+          ${EVENT_COLORS.map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color.toLowerCase() === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
+        </div></fieldset>
+      </div>
+      ${field("Note personnelle", `<textarea name="note" rows="2" maxlength="1000" placeholder="Salle, matériel, à préparer…">${esc(event?.note || "")}</textarea>`)}
       <p class="form-error" role="alert"></p>
       <div class="form-actions event-actions">
         ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>Créer une tâche</span></button>` : ""}
-        ${event && !manual && writable ? `<button class="btn btn-quiet" type="button" data-event-hide>${event.hidden ? "Ne plus masquer" : "Masquer"}</button>` : ""}
-        ${event && manual && writable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Supprimer</button>' : ""}
-        ${writable ? `<button class="btn btn-primary" type="submit">${icons.check}<span>${creating ? "Ajouter" : "Enregistrer"}</span></button>` : '<button class="btn" type="button" data-close>Fermer</button>'}
+        ${event && !editable ? `<button class="btn btn-quiet" type="button" data-event-hide>${event.hidden ? "Ne plus masquer" : "Masquer"}</button>` : ""}
+        ${event && editable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Supprimer</button>' : ""}
+        <button class="btn btn-primary" type="submit">${icons.check}<span>${creating ? "Ajouter" : "Enregistrer"}</span></button>
       </div>
     </form>`;
     document.body.appendChild(dialog);
     const form = dialog.querySelector("form");
     const errorBox = form.querySelector(".form-error");
     const allDay = form.elements.all_day;
-    const syncAllDay = () => { form.elements.start.disabled = allDay.checked || Boolean(ro); form.elements.end.disabled = allDay.checked || Boolean(ro); };
+    const syncAllDay = () => {
+      if (!allDay) return;
+      form.elements.start.disabled = allDay.checked;
+      form.elements.end.disabled = allDay.checked;
+      form.querySelector(".all-day-end").hidden = !allDay.checked;
+    };
     allDay?.addEventListener("change", syncAllDay);
     syncAllDay();
     form.addEventListener("input", () => { form.dataset.dirty = "1"; });
@@ -1988,34 +2155,64 @@
     form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
       send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? "Événement de nouveau visible." : "Événement masqué. Tu peux le réafficher depuis l’agenda."));
     form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
-      if (!(await confirmDialog({ title: `Supprimer « ${event.title} » ?`, message: "Cet événement ajouté à la main sera effacé.", confirmLabel: "Supprimer l’événement" }))) return;
+      if (!(await confirmDialog({ title: `Supprimer « ${event.title} » ?`, message: event.rrule ? "Toutes les répétitions de cet événement seront effacées." : "Cet événement ajouté à la main sera effacé.", confirmLabel: "Supprimer l’événement" }))) return;
       send(`/api/events/${event.id}`, { method: "DELETE" }, "Événement supprimé.");
     });
     form.addEventListener("submit", (submitEvent) => {
       submitEvent.preventDefault();
       const values = new FormData(form);
-      if (!manual) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ note: String(values.get("note") || "").trim() || null }) }, "Note enregistrée.");
+      const shared = {
+        note: String(values.get("note") || "").trim() || null,
+        reminder_minutes: values.get("reminder_minutes") === "" ? null : Number(values.get("reminder_minutes")),
+        color: String(values.get("color") || "") || null,
+      };
+      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(shared) }, "Événement enregistré.");
       const title = String(values.get("title") || "").trim();
       const date = String(values.get("date") || "");
       if (!title) { errorBox.textContent = "Donne un titre à l’événement."; return; }
       if (!date) { errorBox.textContent = "Choisis une date."; return; }
       const isAllDay = allDay.checked;
-      const startAt = combineDue(date, isAllDay ? "00:00" : values.get("start") || "09:00");
-      const endAt = isAllDay ? null : (values.get("end") ? combineDue(date, values.get("end")) : null);
-      if (endAt && new Date(endAt) <= new Date(startAt)) { errorBox.textContent = "La fin doit être après le début."; return; }
+      let startAt;
+      let endAt = null;
+      if (isAllDay) {
+        startAt = date;
+        const last = String(values.get("last_day") || "");
+        if (last && last < date) { errorBox.textContent = "Le dernier jour doit être après le premier."; return; }
+        endAt = last && last !== date ? last : null;
+      } else {
+        startAt = combineDue(date, values.get("start") || "09:00");
+        endAt = values.get("end") ? combineDue(date, values.get("end")) : null;
+        if (endAt && new Date(endAt) <= new Date(startAt)) { errorBox.textContent = "La fin doit être après le début."; return; }
+      }
       const body = {
+        ...shared,
         title,
         start_at: startAt,
         end_at: endAt,
         all_day: isAllDay,
         location: String(values.get("location") || "").trim() || null,
         category: String(values.get("category") || "").trim() || null,
-        note: String(values.get("note") || "").trim() || null,
+        description: String(values.get("description") || "").trim() || null,
+        rrule: String(values.get("rrule") || "") || null,
       };
-      send(creating ? "/api/events" : `/api/events/${event.id}`, { method: creating ? "POST" : "PATCH", body: JSON.stringify(body) }, creating ? "Événement ajouté." : "Événement enregistré.");
+      if (creating) {
+        const { note, ...createBody } = body;
+        errorBox.textContent = "";
+        api("/api/events", { method: "POST", body: JSON.stringify(createBody) })
+          .then((created) => (note && created?.id ? api(`/api/events/${created.id}`, { method: "PATCH", body: JSON.stringify({ note }) }) : null))
+          .then(() => {
+            delete form.dataset.dirty;
+            dialog.close();
+            toast("Événement ajouté.");
+            refresh({ quiet: true });
+          })
+          .catch((failure) => { errorBox.textContent = failure.message; });
+        return;
+      }
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, "Événement enregistré.");
     });
     dialog.showModal();
-    (form.elements.title || form.elements.note || form.querySelector("button"))?.focus();
+    (form.elements.title || form.elements.note)?.focus();
   }
 
   async function openItem(id) {
@@ -2173,13 +2370,14 @@
   async function viewSettings(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des réglages");
-    const [config, sources, settings, readiness, notices, notifyStatus] = await Promise.all([
+    const [config, sources, settings, readiness, notices, notifyStatus, syncSettings] = await Promise.all([
       api("/api/config"),
       api("/api/sources"),
       api("/api/settings"),
       api("/api/readiness"),
       optionalApi("/api/notifications?limit=30"),
       loadNotifyStatus(),
+      optionalApi("/api/sync/settings"),
     ]);
     const readinessLabel = { ok: "Prêt", warn: "À vérifier", missing: "Manquant" };
     const readinessRow = (check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" ? "" : "is-warn"}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${readinessLabel[check.status] || "État"} : </span>${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`;
@@ -2190,7 +2388,7 @@
       <div class="settings-grid">
         ${notificationsPanel(notices || [], notifyStatus, { limit: 3, settings: true })}
         <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"></label><p class="field-hint" id="calendarHint">Lien privé : il donne accès à ton agenda, ne le partage pas.</p><div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div><p class="settings-source-detail settings-note">Fuseau : ${esc(config.timezone)} · Synchronisation toutes les ${Number(config.sync_interval_hours)} h</p></section>
-        ${renderSourcesPanel(sources)}
+        ${renderSourcesPanel(sources, syncSettings)}
         <section class="settings-panel"><h2>${icons.check}État du hub</h2><p>${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
           <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
           ${passing.length ? `<details class="disclosure"><summary>Voir ${plural(passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="activity-list">${passing.map(readinessRow).join("")}</div></details>` : ""}
@@ -2198,12 +2396,63 @@
         </section>
       </div>`;
     bindNotifyForm();
+    bindSyncSchedule();
   }
 
   // Réglages slot 3 of 4 (after Notifications and Calendrier, before État du hub).
   // The feature/sources-ui branch replaces this function's body; keep the
   // signature and the outer <section class="settings-panel" id="sourcesPanel">.
-  function renderSourcesPanel(sources) {
+  const SYNC_INTERVALS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [360, "6 h"], [720, "12 h"], [1440, "24 h"]];
+
+  function syncSchedule(sync) {
+    if (!sync || !sync.settings) return "";
+    const { mode, interval_minutes: minutes, daily_time: daily } = sync.settings;
+    const status = sync.status || {};
+    const intervals = SYNC_INTERVALS.some(([value]) => value === Number(minutes)) ? SYNC_INTERVALS : [...SYNC_INTERVALS, [Number(minutes), `${minutes} min`]];
+    return `<form class="sync-schedule" id="syncSchedule" novalidate>
+      <h3 class="notify-form-title">Synchronisation automatique</h3>
+      <div class="segmented" role="radiogroup" aria-label="Rythme">
+        <label><input type="radio" name="mode" value="interval" ${mode !== "daily" ? "checked" : ""}><span>Régulière</span></label>
+        <label><input type="radio" name="mode" value="daily" ${mode === "daily" ? "checked" : ""}><span>Une fois par jour</span></label>
+      </div>
+      <div class="form-grid">
+        <label class="form-field" ${mode === "daily" ? "hidden" : ""}>Toutes les<select name="interval_minutes">${intervals.map(([value, label]) => `<option value="${value}" ${Number(minutes) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+        <label class="form-field" ${mode === "daily" ? "" : "hidden"}>À<input name="daily_time" type="time" value="${esc(daily || "06:00")}"></label>
+      </div>
+      <p class="sync-times">${status.running ? '<span class="tag is-pending">Synchronisation en cours</span>' : ""}<span>Dernière : <strong>${status.last_full_sync_at ? esc(formatDate(status.last_full_sync_at, { weekday: "short" })) : "jamais"}</strong></span><span>Prochaine : <strong>${status.next_sync_at ? esc(formatDate(status.next_sync_at, { weekday: "short" })) : "—"}</strong></span></p>
+      <p class="form-error" id="syncScheduleError" role="alert"></p>
+      <p class="save-status" id="syncScheduleStatus" role="status" aria-live="polite"></p>
+    </form>`;
+  }
+
+  function bindSyncSchedule() {
+    const form = document.getElementById("syncSchedule");
+    if (!form) return;
+    form.addEventListener("submit", (event) => event.preventDefault());
+    form.addEventListener("change", async (event) => {
+      const field = event.target;
+      const body = field.name === "interval_minutes" ? { interval_minutes: Number(field.value) } : { [field.name]: field.value };
+      if (field.name === "mode") {
+        form.querySelector('[name="interval_minutes"]').closest("label").hidden = field.value === "daily";
+        form.querySelector('[name="daily_time"]').closest("label").hidden = field.value !== "daily";
+        if (field.value === "daily") body.daily_time = form.elements.daily_time.value || "06:00";
+      }
+      const status = document.getElementById("syncScheduleStatus");
+      const error = document.getElementById("syncScheduleError");
+      error.textContent = "";
+      status.textContent = "Enregistrement…";
+      try {
+        const result = await api("/api/sync/settings", { method: "PUT", body: JSON.stringify(body) });
+        const next = result?.status?.next_sync_at;
+        document.getElementById("syncScheduleStatus").textContent = next ? `Enregistré. Prochaine synchro : ${formatDate(next, { weekday: "short" })}.` : "Enregistré.";
+      } catch (failure) {
+        document.getElementById("syncScheduleStatus").textContent = "";
+        document.getElementById("syncScheduleError").textContent = failure.message;
+      }
+    });
+  }
+
+  function renderSourcesPanel(sources, sync = null) {
     state.sources = sources;
     const errors = sources.filter((source) => source.enabled && source.last_status === "error").length;
     return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2>
@@ -2214,6 +2463,7 @@
         <button class="btn" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
         ${sources.length ? `<button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
       </div>
+      ${syncSchedule(sync)}
     </section>`;
   }
 
@@ -2570,10 +2820,14 @@
   // Deep links from ntfy: /?task=<id> highlights a task on Today, /?view=<name> opens a view.
   function readDeepLink() {
     const params = new URLSearchParams(location.search);
-    if (!params.has("task") && !params.has("view")) return;
+    if (!params.has("task") && !params.has("view") && !params.has("event")) return;
     const view = params.get("view");
     const task = Number(params.get("task"));
-    if (Number.isInteger(task) && task > 0) {
+    const event = Number(params.get("event"));
+    if (Number.isInteger(event) && event > 0) {
+      state.view = "calendar";
+      state.focusEvent = event;
+    } else if (Number.isInteger(task) && task > 0) {
       state.view = "today";
       state.focusTask = task;
     } else if (VIEWS.includes(view)) {
@@ -2625,7 +2879,7 @@
     const counts = source.kind === "ics"
       ? `${Number(source.events || 0)} événement${source.events === 1 ? "" : "s"}`
       : `${Number(source.items || 0)} fichier${source.items === 1 ? "" : "s"}`;
-    const synced = source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé";
+    const synced = `${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"}${source.enabled && source.next_sync_at ? ` · prochaine ${formatDate(source.next_sync_at)}` : ""}`;
     const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : "";
     return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
       <span class="source-dot ${dot}" aria-hidden="true"></span>
@@ -2813,6 +3067,91 @@
     }
   }
 
+  // ---------- Command palette (Ctrl+K, "/") and shortcuts ----------
+  const PALETTE_VIEWS = [
+    ["today", "Aujourd’hui", "today"], ["tasks", "Tâches", "tasks"], ["calendar", "Agenda", "calendar"],
+    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["settings", "Réglages", "settings"],
+  ];
+
+  function typingTarget(target) {
+    return target && (target.isContentEditable || target.matches?.("input, textarea, select"));
+  }
+
+  async function openPalette() {
+    if (document.getElementById("palette")) return;
+    const dialog = document.createElement("dialog");
+    dialog.id = "palette";
+    dialog.className = "palette";
+    dialog.setAttribute("aria-label", "Commandes et recherche");
+    dialog.innerHTML = `<div class="palette-panel">
+      <label class="palette-search">${icons.search}<span class="visually-hidden">Rechercher</span>
+        <input type="search" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" placeholder="Aller à, chercher une tâche, ou écrire une nouvelle tâche…" autocomplete="off"></label>
+      <ul class="palette-list" id="paletteList" role="listbox"></ul>
+      <p class="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> ouvrir · <kbd>Échap</kbd> fermer · <kbd>n</kbd> nouvelle tâche</p>
+    </div>`;
+    document.body.appendChild(dialog);
+    const input = dialog.querySelector("input");
+    const list = dialog.querySelector("#paletteList");
+    let tasks = state.allTasks;
+    if (!tasks) tasks = await api("/api/tasks?status=active").catch(() => []);
+    let items = [];
+    let index = 0;
+    const run = (item) => {
+      dialog.close();
+      item.run();
+    };
+    const render = () => {
+      const query = fold(input.value.trim());
+      const views = PALETTE_VIEWS.filter(([, label]) => !query || fold(label).includes(query))
+        .map(([view, label, icon]) => ({ label, hint: "Aller à", icon, run: () => navigate(view) }));
+      const actions = [
+        { label: input.value.trim() ? `Nouvelle tâche : « ${input.value.trim()} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: input.value.trim() }) },
+        { label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
+        { label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
+      ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
+      const found = query
+        ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query)).slice(0, 6)
+          .map((task) => ({ label: task.title, hint: task.due_at ? dueLabel(task, { weekday: "short" }) : "Tâche", icon: "tasks", run: () => openTaskDetail(task.id) }))
+        : [];
+      items = query ? [...found, ...views, ...actions] : [...views, ...actions];
+      index = Math.min(index, Math.max(items.length - 1, 0));
+      list.innerHTML = items.map((item, i) => `<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`).join("")
+        || '<li class="palette-empty" role="option" aria-disabled="true">Aucun résultat.</li>';
+      input.setAttribute("aria-activedescendant", items.length ? `palette-${index}` : "");
+      list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    };
+    input.addEventListener("input", () => { index = 0; render(); });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") { event.preventDefault(); index = (index + 1) % Math.max(items.length, 1); render(); }
+      else if (event.key === "ArrowUp") { event.preventDefault(); index = (index - 1 + items.length) % Math.max(items.length, 1); render(); }
+      else if (event.key === "Enter" && items[index]) { event.preventDefault(); run(items[index]); }
+    });
+    list.addEventListener("click", (event) => {
+      const option = event.target.closest("[data-index]");
+      if (option) run(items[Number(option.dataset.index)]);
+    });
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    render();
+    dialog.showModal();
+    input.focus();
+  }
+
+  function bindShortcuts() {
+    document.addEventListener("keydown", (event) => {
+      if (!state.user) return;
+      const typing = typingTarget(event.target);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openPalette();
+        return;
+      }
+      if (typing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
+      if (event.key === "/") { event.preventDefault(); openPalette(); }
+      else if (event.key === "n") { event.preventDefault(); openTaskComposer(); }
+    });
+  }
+
   window.HelixUI = {
     addNote,
     checkOverdueTasks,
@@ -2834,6 +3173,7 @@
     setAgendaMode,
     toggleHiddenEvents,
     openEventDialog,
+    openPalette,
     openSourceDialog,
     openTaskComposer,
     refresh,
