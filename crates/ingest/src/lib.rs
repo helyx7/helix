@@ -520,44 +520,4 @@ mod lock_tests {
         assert!(b.try_lock_sync().is_some(), "released on drop");
         let _ = std::fs::remove_dir_all(dir);
     }
-
-    #[tokio::test]
-    async fn snoozed_task_sends_its_reminder_at_the_chosen_time() {
-        use sqlx::sqlite::SqlitePoolOptions;
-
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
-        let mut cfg = Config::default();
-        cfg.notifications.desktop = false;
-        let (ntfy_url, server) = fake_ntfy();
-        cfg.notifications.ntfy_url = ntfy_url;
-        cfg.notifications.ntfy_topic = "helix-test".into();
-        cfg.notifications.quiet_start.clear();
-        cfg.notifications.quiet_end.clear();
-
-        sqlx::query(
-            "INSERT INTO tasks (title, due_at, remind_at, status)
-             VALUES ('Dossier à reprendre', ?, ?, 'late')",
-        )
-        .bind((Utc::now() - Duration::days(1)).to_rfc3339())
-        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 1);
-        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 0);
-
-        let notifier = Notifier::new(cfg.notifications.clone());
-        let (sent, failed) =
-            dispatch_notifications(&pool, &notifier, &cfg.server.base_url).await.unwrap();
-        assert_eq!((sent, failed), (1, 0));
-        let request = server.join().unwrap().to_ascii_lowercase();
-        assert!(request.contains("priority: 4"));
-        assert!(request.contains("rappel : dossier à reprendre"));
-    }
 }

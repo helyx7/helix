@@ -936,6 +936,7 @@ mod tests {
         let v = &seen[0].1;
         assert!(v["priority"].as_i64().unwrap() >= 4);
         assert_eq!(v["click"], format!("{BASE}/?task={task_id}"));
-        assert!(v["message"].as_str().unwrap().contains("Dossier à reprendre"));
+        assert!(v["title"].as_str().unwrap().contains("Dossier à reprendre"));
+        assert!(v["message"].as_str().unwrap().contains("Tu as demandé ce rappel"));
     }
 }
