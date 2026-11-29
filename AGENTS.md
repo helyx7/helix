@@ -203,6 +203,13 @@ catégorie.
   on les « retire » (dismiss), sinon le moteur les recréerait. Les champs
   locaux d'un événement synchronisé (`hidden`, `note`, `reminder_minutes`,
   `color`) ne sont jamais écrasés par la synchro.
+- Reporter une tâche (`snooze`, boutons ntfy « +1 h » / « Demain 8h »,
+  `reschedule`) la **détache de sa source** (`managed_by_source = 0`) : sinon
+  la synchro suivante remettrait la date de la source. Titre et date ne
+  suivent plus la source ensuite ; « Rouvrir » une tâche terminée la
+  rattache si l'élément source existe encore.
+- Clé de dédup « en retard » : `task:<id>:<AAAA-MM-JJTHH:MM:SS+00:00>:overdue`
+  (`overdue_key()`), reprise à l'identique en SQL par la migration 0008.
 - Événements journée entière : l'API reçoit une date de fin **incluse**,
   la base stocke une fin **exclusive** (minuit suivant), comme iCalendar.
 - `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
