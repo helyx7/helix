@@ -25,7 +25,7 @@
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v13";
+  const PWA_CACHE_VERSION = "helix-shell-v14";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -725,7 +725,7 @@
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
               <span class="status-pill ${sourceErrors.length ? "is-error" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : "À jour"}</span>
             </header>
-            <div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>
+            ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
             ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
           </section>
 
@@ -1304,12 +1304,17 @@
   // The feature/sources-ui branch replaces this function's body; keep the
   // signature and the outer <section class="settings-panel" id="sourcesPanel">.
   function renderSourcesPanel(sources) {
-    const errorCount = sources.filter((source) => source.last_status === "error").length;
-    return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2><p>Dernier état de chaque connexion et synchronisation manuelle.</p>
-          <div class="activity-list">${sources.map((source) => `<div class="settings-source"><span class="source-dot ${source.last_status === "error" ? "is-error" : ""}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${source.last_status === "error" ? "Erreur" : "OK"} : </span>${esc(source.name)}</span><span class="settings-source-detail">${esc(source.kind)} · ${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"} · ${source.enabled ? "actif" : "désactivé"}</span>${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}</span><button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button></div>`).join("") || '<div class="empty-state"><strong>Aucune source.</strong><p>Ajoute Moodle, Outlook ou un dossier depuis le terminal.</p></div>'}</div>
-          <div class="stats-line"><span><strong>${sources.length}</strong> ${sources.length > 1 ? "sources" : "source"}</span><span><strong>${errorCount}</strong> ${errorCount > 1 ? "erreurs" : "erreur"}</span></div>
-          <div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button></div>
-        </section>`;
+    state.sources = sources;
+    const errors = sources.filter((source) => source.enabled && source.last_status === "error").length;
+    return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2>
+      <p>Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
+      <div class="stats-line"><span><strong>${sources.length}</strong> source(s)</span><span><strong>${errors}</strong> erreur(s)</span></div>
+      <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
+      <div class="settings-actions">
+        <button class="btn" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
+        ${sources.length ? `<button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
+      </div>
+    </section>`;
   }
 
   function copyCalendarUrl() {
@@ -1324,11 +1329,11 @@
   async function syncOne(id, button) {
     const old = button.textContent;
     button.disabled = true;
-    button.textContent = "Lancement…";
+    button.textContent = "Synchro…";
     try {
-      await api(`/api/sources/${id}/sync`, { method: "POST" });
-      toast("Synchronisation lancée. Helix actualisera les données dès qu’elle termine.");
-      setTimeout(() => refresh({ quiet: true }), 1400);
+      const result = await api(`/api/sources/${id}/sync`, { method: "POST" });
+      toast(sourceSyncText(result.source?.name || "Source", result.sync));
+      await refresh();
     } catch (failure) {
       toast(failure.message);
     } finally {
@@ -1340,26 +1345,26 @@
   async function syncAll(button) {
     const old = button.innerHTML;
     button.disabled = true;
-    button.textContent = "Lancement…";
+    button.textContent = "Synchronisation…";
     try {
-      const sources = await api("/api/sources");
-      const enabled = sources.filter((source) => source.enabled);
-      if (!enabled.length) {
+      const result = await api("/api/sync", { method: "POST" });
+      if (!result.sources) {
         toast("Aucune source active à synchroniser.");
-        return;
+      } else if (result.status === "running") {
+        toast("Synchronisation en cours. Helix actualisera les données à la fin.");
+      } else {
+        const t = result.totals || {};
+        toast(`${result.sources} source${result.sources === 1 ? "" : "s"} : ${t.new || 0} nouveau${t.new === 1 ? "" : "x"}, ${t.updated || 0} mis à jour${t.errors ? `, ${t.errors} en erreur` : ""}.`);
       }
-      await Promise.all(enabled.map((source) =>
-        api(`/api/sources/${source.id}/sync`, { method: "POST" }),
-      ));
-      toast(`Synchronisation lancée pour ${enabled.length} source${enabled.length === 1 ? "" : "s"}.`);
-      setTimeout(() => refresh({ quiet: true }), 1500);
+      await refresh();
     } catch (failure) {
-      toast(`La synchronisation n’a pas pu démarrer : ${failure.message}`);
+      toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
       button.disabled = false;
       button.innerHTML = old;
     }
   }
+
 
   // Status of the reminder channels. Prefers the dedicated endpoint, falls back to /api/config.
   async function loadNotifyStatus() {
@@ -1672,6 +1677,214 @@
     }
   }
 
+  // ---------- Sources (Réglages + Today empty state) ----------
+  // Self-contained block: the API never returns ICS URLs, only `location`
+  // (host hint for feeds, folder path for local sources).
+
+  function sourceSyncText(name, sync) {
+    if (!sync) return `${name} : synchronisation lancée.`;
+    if (sync.status === "running") return `${name} : synchronisation en cours, Helix actualisera à la fin.`;
+    if (sync.status === "queued") return `${name} : enregistrée, elle sera lue à la prochaine synchronisation.`;
+    if (sync.status === "error") return `${name} : échec — ${sync.error || "erreur inconnue"}`;
+    const parts = [];
+    if (sync.new) parts.push(`${sync.new} nouveau${sync.new === 1 ? "" : "x"}`);
+    if (sync.updated) parts.push(`${sync.updated} mis à jour`);
+    if (!parts.length) parts.push("rien de nouveau");
+    return `${name} : ${parts.join(", ")}.`;
+  }
+
+  function sourceRow(source) {
+    const counts = source.kind === "ics"
+      ? `${Number(source.events || 0)} événement${source.events === 1 ? "" : "s"}`
+      : `${Number(source.items || 0)} fichier${source.items === 1 ? "" : "s"}`;
+    const synced = source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé";
+    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : "";
+    return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
+      <span class="source-dot ${dot}"></span>
+      <span class="settings-source-copy">
+        <span class="settings-source-name">${dot === "is-error" ? '<span class="visually-hidden">Erreur : </span>' : ""}${esc(source.name)}</span>
+        <span class="settings-source-detail">${esc(source.kind_label || source.kind)} · ${esc(source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
+        <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
+        ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
+      </span>
+      <span class="source-admin-actions">
+        <label class="source-switch" title="Inclure dans la synchro automatique"><input type="checkbox" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
+        <button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.removeSource(${Number(source.id)})">Retirer</button>
+      </span>
+    </div>`;
+  }
+
+  function sourcesEmptyState() {
+    return `<div class="empty-state sources-empty"><strong>Aucune source : ajoute ton agenda Moodle ou Outlook.</strong>
+      <p>Helix lira tes échéances et événements, puis te les rappellera.</p>
+      <button class="btn btn-small empty-action" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button></div>`;
+  }
+
+  async function openSourceDialog() {
+    document.getElementById("sourceDialog")?.remove();
+    const dialog = document.createElement("dialog");
+    dialog.id = "sourceDialog";
+    dialog.className = "source-dialog";
+    dialog.setAttribute("aria-labelledby", "sourceDialogTitle");
+    let folders = { configured: false, folders: [] };
+    let categories = [];
+    try {
+      [folders, categories] = await Promise.all([
+        optionalApi("/api/sources/folders").then((value) => value || folders),
+        state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
+      ]);
+      state.categories = categories;
+    } catch (failure) {
+      toast(failure.message);
+    }
+    const folderOptions = (folders.folders || []).map((folder) =>
+      `<option value="${esc(folder.path)}">${esc(folder.label)}</option>`).join("");
+    dialog.innerHTML = `<form class="task-form source-form" id="sourceForm" novalidate>
+      <header class="task-form-head"><div><h2 id="sourceDialogTitle">Ajouter une source</h2><p>Helix la synchronise tout de suite, puis automatiquement.</p></div>
+        <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
+      <fieldset class="source-kind" aria-label="Type de source">
+        <label><input type="radio" name="kind" value="ics" checked><span><strong>Calendrier ICS</strong><small>Moodle, Outlook, Google…</small></span></label>
+        <label><input type="radio" name="kind" value="local"><span><strong>Dossier</strong><small>Notes, PDF du serveur</small></span></label>
+      </fieldset>
+      <div class="form-grid">
+        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle EPSIC" autocomplete="off"></label>
+        <label class="form-field">Catégorie (facultative)<input name="category" maxlength="40" list="sourceCategories" placeholder="Ex. École" autocomplete="off"></label>
+      </div>
+      <datalist id="sourceCategories">${(categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
+      <div class="source-kind-ics">
+        <label class="form-field">Adresse du calendrier
+          <span class="secret-input"><input name="url" type="password" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://… ou webcal://…">
+          <button class="btn btn-small btn-quiet" type="button" data-reveal aria-pressed="false">Afficher</button></span>
+        </label>
+        <details class="source-help"><summary>Où trouver ce lien ?</summary>
+          <p><strong>Moodle</strong> : Calendrier → « Exporter le calendrier » → choisis les événements et la période → « Obtenir l'URL du calendrier », puis copie le lien.</p>
+          <p><strong>Outlook</strong> : Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier » → copie le lien <em>ICS</em>.</p>
+          <p>Ce lien est secret (il contient une clé d'accès) : Helix le garde sur le serveur et n'affiche ensuite que le nom du site.</p>
+        </details>
+      </div>
+      <div class="source-kind-local" hidden>
+        ${folders.configured && folderOptions
+          ? `<label class="form-field">Dossier<select name="path">${folderOptions}</select></label>`
+          : `<p class="settings-source-detail">Aucun dossier autorisé sur le serveur. Ajoute <code>[sources] local_roots = ["/chemin"]</code> dans <code>config.toml</code>, puis redémarre Helix.</p>`}
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter et synchroniser</span></button></div>
+    </form>`;
+    document.body.appendChild(dialog);
+    const form = dialog.querySelector("form");
+    const errorBox = form.querySelector(".form-error");
+    const showError = (message) => {
+      errorBox.textContent = message;
+      errorBox.hidden = !message;
+    };
+    const syncKind = () => {
+      const kind = form.querySelector('[name="kind"]:checked').value;
+      form.querySelector(".source-kind-ics").hidden = kind !== "ics";
+      form.querySelector(".source-kind-local").hidden = kind !== "local";
+      showError("");
+    };
+    form.querySelectorAll('[name="kind"]').forEach((input) => input.addEventListener("change", syncKind));
+    // Background refresh() must not re-render under an unsent form.
+    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
+    form.querySelector("[data-reveal]").addEventListener("click", (event) => {
+      const input = form.querySelector('[name="url"]');
+      const reveal = input.type === "password";
+      input.type = reveal ? "text" : "password";
+      event.currentTarget.textContent = reveal ? "Masquer" : "Afficher";
+      event.currentTarget.setAttribute("aria-pressed", String(reveal));
+    });
+    dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = new FormData(form);
+      const kind = values.get("kind");
+      const body = {
+        kind,
+        name: String(values.get("name") || "").trim(),
+        category: String(values.get("category") || "").trim() || null,
+      };
+      if (!body.name) return showError("Donne un nom à la source.");
+      if (kind === "ics") {
+        body.url = String(values.get("url") || "").trim();
+        if (!/^(https|webcal):\/\//i.test(body.url)) return showError("L'adresse doit commencer par https:// ou webcal://.");
+      } else {
+        body.path = String(values.get("path") || "");
+        if (!body.path) return showError("Aucun dossier disponible : configure local_roots sur le serveur.");
+      }
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = "Ajout et première synchro…";
+      showError("");
+      try {
+        const result = await api("/api/sources", { method: "POST", body: JSON.stringify(body) });
+        delete form.dataset.dirty;
+        dialog.close();
+        toast(sourceSyncText(result.source?.name || body.name, result.sync));
+        await refresh();
+      } catch (failure) {
+        showError(failure.message);
+        submit.disabled = false;
+        submit.innerHTML = `${icons.check}<span>Ajouter et synchroniser</span>`;
+      }
+    });
+    dialog.showModal();
+    form.querySelector('[name="name"]').focus();
+  }
+
+  function confirmDialog({ title, message, confirmLabel }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "confirm-dialog";
+      dialog.setAttribute("aria-labelledby", "confirmTitle");
+      dialog.innerHTML = `<form method="dialog" class="task-form">
+        <header class="task-form-head"><div><h2 id="confirmTitle">${esc(title)}</h2><p>${esc(message)}</p></div></header>
+        <div class="form-actions"><button class="btn" value="cancel" autofocus>Annuler</button><button class="btn btn-danger" value="ok">${esc(confirmLabel)}</button></div>
+      </form>`;
+      document.body.appendChild(dialog);
+      dialog.addEventListener("close", () => {
+        resolve(dialog.returnValue === "ok");
+        dialog.remove();
+      }, { once: true });
+      dialog.showModal();
+    });
+  }
+
+  async function removeSource(id) {
+    const source = (state.sources || []).find((entry) => entry.id === id);
+    const name = source?.name || `#${id}`;
+    const count = Number(source?.items || 0);
+    const ok = await confirmDialog({
+      title: `Retirer « ${name} » ?`,
+      message: `Ses ${count} élément${count === 1 ? "" : "s"} importé${count === 1 ? "" : "s"} (événements, fichiers et tâches liées) seront supprimés de Helix. La source d'origine n'est pas touchée.`,
+      confirmLabel: "Retirer la source",
+    });
+    if (!ok) return;
+    try {
+      const result = await api(`/api/sources/${id}`, { method: "DELETE" });
+      toast(`${result.name || name} retirée.`);
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function toggleSource(id, input) {
+    input.disabled = true;
+    try {
+      const source = await api(`/api/sources/${id}`, { method: "PATCH", body: JSON.stringify({ enabled: input.checked }) });
+      toast(source.enabled ? `${source.name} réactivée.` : `${source.name} ne sera plus synchronisée.`);
+      await refresh();
+    } catch (failure) {
+      input.checked = !input.checked;
+      toast(failure.message);
+    } finally {
+      input.disabled = false;
+    }
+  }
+
   window.HelixUI = {
     addNote,
     checkOverdueTasks,
@@ -1685,8 +1898,10 @@
     openItem,
     openTask,
     openTasks,
+    openSourceDialog,
     openTaskComposer,
     refresh,
+    removeSource,
     retryConnection,
     saveReschedule,
     setTaskFilter,
@@ -1695,6 +1910,7 @@
     taskAction,
     testNotify,
     toggleNotify,
+    toggleSource,
     toggleReschedule,
   };
 
