@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+pub mod manage;
 pub mod reminders;
 pub mod sources;
 
@@ -32,14 +33,89 @@ pub struct Engine {
     pub pool: SqlitePool,
     pub notifier: Notifier,
     pub tx: broadcast::Sender<String>,
+    /// One sync at a time in this process: the scheduler, `sync_all` and
+    /// the web routes all take it, so two runs never upsert concurrently.
+    sync_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Proof that the caller holds the sync lock: the in-process mutex plus an
+/// OS file lock on `<data_dir>/sync.lock`, so a separate `helix sync` and
+/// the service never overlap. The OS releases the file lock if the process
+/// dies, so there is no stale lock to clean up.
+pub struct SyncGuard {
+    _mutex: tokio::sync::OwnedMutexGuard<()>,
+    _file: std::fs::File,
+}
+
+fn open_lock_file(data_dir: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data_dir.join("sync.lock"))
 }
 
 impl Engine {
     pub fn new(cfg: Arc<Config>, pool: SqlitePool, notifier: Notifier, tx: broadcast::Sender<String>) -> Self {
-        Self { cfg, pool, notifier, tx }
+        Self { cfg, pool, notifier, tx, sync_lock: Arc::new(tokio::sync::Mutex::new(())) }
+    }
+
+    /// Take the sync lock without waiting (`None` = a sync is running here
+    /// or in another process, or the lock file cannot be opened).
+    pub fn try_lock_sync(&self) -> Option<SyncGuard> {
+        let mutex = self.sync_lock.clone().try_lock_owned().ok()?;
+        let file = match open_lock_file(&self.cfg.paths.data_dir) {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::error!("cannot open sync lock file: {e}");
+                return None;
+            }
+        };
+        match file.try_lock() {
+            Ok(()) => Some(SyncGuard { _mutex: mutex, _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) => None,
+            Err(std::fs::TryLockError::Error(e)) => {
+                tracing::error!("cannot lock sync lock file: {e}");
+                None
+            }
+        }
+    }
+
+    /// Wait for the sync lock (in this process, then across processes).
+    pub async fn lock_sync(&self) -> anyhow::Result<SyncGuard> {
+        let mutex = self.sync_lock.clone().lock_owned().await;
+        let data_dir = self.cfg.paths.data_dir.clone();
+        let file = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+            let file = open_lock_file(&data_dir)?;
+            file.lock()?;
+            Ok(file)
+        })
+        .await??;
+        Ok(SyncGuard { _mutex: mutex, _file: file })
+    }
+
+    /// Sync one source, waiting for any running sync to finish first.
+    pub async fn sync_source(&self, source: &Source) -> SyncOutcome {
+        let guard = match self.lock_sync().await {
+            Ok(g) => g,
+            Err(e) => {
+                tracing::error!("sync lock failed: {e}");
+                return SyncOutcome { error: Some("verrou de synchronisation indisponible".into()), ..Default::default() };
+            }
+        };
+        self.sync_source_locked(&guard, source).await
     }
 
     pub async fn sync_all(&self) -> Vec<(String, SyncOutcome)> {
+        // Lock first: the source list must be read by the run that owns it.
+        let guard = match self.lock_sync().await {
+            Ok(g) => g,
+            Err(e) => {
+                tracing::error!("sync lock failed: {e}");
+                return Vec::new();
+            }
+        };
         let sources = match sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE enabled = 1")
             .fetch_all(&self.pool)
             .await
@@ -52,14 +128,15 @@ impl Engine {
         };
         let mut out = Vec::new();
         for source in sources {
-            let outcome = self.sync_source(&source).await;
+            let outcome = self.sync_source_locked(&guard, &source).await;
             out.push((source.name.clone(), outcome));
         }
         let _ = self.tx.send("refresh".into());
         out
     }
 
-    pub async fn sync_source(&self, source: &Source) -> SyncOutcome {
+    /// Sync one source while already holding the lock (see [`Engine::try_lock_sync`]).
+    pub async fn sync_source_locked(&self, _guard: &SyncGuard, source: &Source) -> SyncOutcome {
         let run_id = sqlx::query(
             "INSERT INTO sync_runs (source_id, started_at, status)
              VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'running')",
@@ -130,6 +207,9 @@ impl Engine {
     }
 
     async fn fail(&self, run_id: i64, source: &Source, error: String) -> SyncOutcome {
+        // Error texts may quote a feed URL (and its token): mask before
+        // logging or storing.
+        let error = manage::mask_urls(&error);
         tracing::error!("sync {} failed: {error}", source.name);
         if run_id != 0 {
             let _ = sqlx::query(
@@ -411,3 +491,30 @@ pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
 
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sync_lock_is_shared_across_engines_on_the_same_data_dir() {
+        let dir = std::env::temp_dir().join(format!("helix-lock-{}", std::process::id()));
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = dir.clone();
+        cfg.notifications.desktop = false;
+        let cfg = Arc::new(cfg);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().connect("sqlite::memory:").await.unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        // Two engines = two processes sharing one data dir (separate mutexes).
+        let a = Engine::new(cfg.clone(), pool.clone(), notifier.clone(), tx.clone());
+        let b = Engine::new(cfg, pool, notifier, tx);
+
+        let held = a.try_lock_sync().expect("first lock");
+        assert!(a.try_lock_sync().is_none(), "same engine, already held");
+        assert!(b.try_lock_sync().is_none(), "other engine must see the file lock");
+        drop(held);
+        assert!(b.try_lock_sync().is_some(), "released on drop");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

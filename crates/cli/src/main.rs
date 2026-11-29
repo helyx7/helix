@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use helix_core::config::Config;
 use helix_core::db;
 use helix_core::models::Source;
+use helix_ingest::manage::{self, SourceError};
 use helix_ingest::Engine;
 use helix_notify::Notifier;
 use std::sync::Arc;
@@ -230,52 +231,24 @@ async fn user(cmd: UserCmd) -> Result<()> {
 
 /// Same URL/path is the same source, even if the category was typed
 /// differently. Prevents duplicates across repeated `source add` calls.
-async fn source_field_exists(
-    pool: &sqlx::SqlitePool,
-    kind: &str,
-    field: &str,
-    value: &str,
-) -> Result<Option<i64>> {
-    let sql = format!(
-        "SELECT id FROM sources WHERE kind = ? AND json_extract(config, '$.{field}') = ? LIMIT 1"
-    );
-    let row: Option<(i64,)> = sqlx::query_as(&sql)
-        .bind(kind)
-        .bind(value)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.map(|r| r.0))
-}
-
 async fn source(cmd: SourceCmd) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
     match cmd {
         SourceCmd::AddLocal { name, path, category } => {
-            let config = serde_json::json!({ "path": path, "category": category }).to_string();
-            if let Some(id) = source_field_exists(&pool, "local", "path", &path).await? {
-                println!("source locale déjà présente (#{id}) : {name}");
-                return Ok(());
+            // The CLI is the admin path: no local_roots restriction.
+            match manage::add_local(&pool, &name, &path, category.as_deref(), None).await {
+                Ok(_) => println!("source locale ajoutée : {name}"),
+                Err(SourceError::Duplicate(id)) => println!("source locale déjà présente (#{id}) : {name}"),
+                Err(e) => bail!("{e}"),
             }
-            sqlx::query("INSERT OR IGNORE INTO sources (kind, name, config) VALUES ('local', ?, ?)")
-                .bind(&name)
-                .bind(config)
-                .execute(&pool)
-                .await?;
-            println!("source locale ajoutée : {name}");
         }
         SourceCmd::AddIcs { name, url, category } => {
-            let config = serde_json::json!({ "url": url, "category": category }).to_string();
-            if let Some(id) = source_field_exists(&pool, "ics", "url", &url).await? {
-                println!("source ICS déjà présente (#{id}) : {name}");
-                return Ok(());
+            match manage::add_ics(&pool, &name, &url, category.as_deref(), cfg.sources.allow_private_ics).await {
+                Ok(_) => println!("source ICS ajoutée : {name} ({})", manage::url_hint(&url)),
+                Err(SourceError::Duplicate(id)) => println!("source ICS déjà présente (#{id}) : {name}"),
+                Err(e) => bail!("{e}"),
             }
-            sqlx::query("INSERT OR IGNORE INTO sources (kind, name, config) VALUES ('ics', ?, ?)")
-                .bind(&name)
-                .bind(config)
-                .execute(&pool)
-                .await?;
-            println!("source ICS ajoutée : {name}");
         }
         SourceCmd::List => {
             let rows: Vec<Source> = sqlx::query_as("SELECT * FROM sources ORDER BY id")
@@ -296,20 +269,13 @@ async fn source(cmd: SourceCmd) -> Result<()> {
                 );
             }
         }
-        SourceCmd::Remove { id } => {
-            let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&pool)
-                .await?;
-            let Some((name,)) = row else {
-                bail!("source {id} introuvable (helix source list)");
-            };
-            sqlx::query("DELETE FROM sources WHERE id = ?")
-                .bind(id)
-                .execute(&pool)
-                .await?;
-            println!("source supprimée : {name} (#{id}) et ses éléments importés");
-        }
+        SourceCmd::Remove { id } => match manage::remove(&pool, id).await {
+            Ok((name, items)) => {
+                println!("source supprimée : {name} (#{id}) et ses {items} élément(s) importé(s)")
+            }
+            Err(SourceError::NotFound) => bail!("source {id} introuvable (helix source list)"),
+            Err(e) => bail!("{e}"),
+        },
         SourceCmd::Kinds => {
             for (kind, description) in helix_ingest::KINDS {
                 println!("{kind:<10} {description}");
@@ -393,7 +359,8 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
             None => println!("rien aujourd'hui : pas d'échéance, de retard ni d'événement"),
         },
         NotifyCmd::History { limit } => {
-            let rows: Vec<(i64, String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+            type HistoryRow = (i64, String, String, String, Option<String>, Option<String>);
+            let rows: Vec<HistoryRow> = sqlx::query_as(
                 "SELECT id, kind, status, title, COALESCE(sent_at, created_at), error
                  FROM notifications ORDER BY id DESC LIMIT ?",
             )

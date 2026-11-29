@@ -19,6 +19,7 @@ use helix_core::models::{
     Annotation, Category, CountRow, Dashboard, DayRow, Document, Event, Item, Note, Notification,
     Source, SyncRun, Task, Totals, User,
 };
+use helix_ingest::manage::{self, SourceError, SourceView};
 use helix_ingest::Engine;
 use helix_notify::Notifier;
 use serde::{Deserialize, Serialize};
@@ -184,8 +185,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/documents/{id}/file", get(document_file))
         .route("/api/notes", get(list_notes).post(create_note))
         .route("/api/notes/{id}", patch(update_note).delete(delete_note))
-        .route("/api/sources", get(list_sources))
+        .route("/api/sources", get(list_sources).post(create_source))
+        .route("/api/sources/folders", get(source_folders))
+        .route("/api/sources/{id}", patch(update_source).delete(delete_source))
         .route("/api/sources/{id}/sync", post(sync_source))
+        .route("/api/sync", post(sync_all_sources))
         .route("/api/categories", get(list_categories))
         .route("/api/notifications", get(list_notifications))
         .route("/api/notifications/test", post(test_notification))
@@ -1043,11 +1047,199 @@ async fn delete_note(State(state): State<AppState>, Path(id): Path<i64>) -> Resu
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn list_sources(State(state): State<AppState>) -> Result<Json<Vec<Source>>, AppError> {
-    let rows: Vec<Source> = sqlx::query_as("SELECT * FROM sources ORDER BY id")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
+impl From<SourceError> for AppError {
+    fn from(e: SourceError) -> Self {
+        match e {
+            SourceError::Invalid(m) => AppError::bad(m),
+            SourceError::Duplicate(id) => AppError {
+                status: StatusCode::CONFLICT,
+                message: if id > 0 {
+                    format!("cette source existe déjà (#{id})")
+                } else {
+                    "cette source existe déjà".into()
+                },
+            },
+            SourceError::NotFound => AppError::not_found(),
+            SourceError::Internal(e) => AppError::internal(e),
+        }
+    }
+}
+
+/// Longest time a web request waits for a sync before answering "running".
+const SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+fn outcome_json(o: &helix_ingest::SyncOutcome) -> Value {
+    json!({
+        "status": if o.error.is_some() { "error" } else { "ok" },
+        "new": o.new,
+        "updated": o.updated,
+        "skipped": o.skipped,
+        "failed": o.failed,
+        "error": o.error.as_deref().map(helix_ingest::manage::mask_urls),
+    })
+}
+
+fn sync_busy() -> AppError {
+    AppError { status: StatusCode::CONFLICT, message: "une synchronisation est déjà en cours".into() }
+}
+
+/// Sync the given sources in a background task (so it finishes even if the
+/// client goes away) and wait up to [`SYNC_WAIT`] for the summary.
+async fn run_sync(state: &AppState, sources: Vec<Source>) -> Result<Option<Vec<(i64, String, Value)>>, AppError> {
+    // Shared with the scheduler's sync_all: a web sync never overlaps it.
+    let guard = state.engine.try_lock_sync().ok_or_else(sync_busy)?;
+    let engine = state.engine.clone();
+    let tx = state.tx.clone();
+    let task = tokio::spawn(async move {
+        let mut out = Vec::new();
+        for source in sources {
+            let outcome = engine.sync_source_locked(&guard, &source).await;
+            out.push((source.id, source.name.clone(), outcome_json(&outcome)));
+        }
+        let _ = tx.send("refresh".into());
+        out
+    });
+    match tokio::time::timeout(SYNC_WAIT, task).await {
+        Ok(Ok(out)) => Ok(Some(out)),
+        Ok(Err(e)) => Err(AppError::internal(e)),
+        Err(_) => Ok(None),
+    }
+}
+
+fn running_json() -> Value {
+    json!({ "status": "running", "new": 0, "updated": 0, "skipped": 0, "failed": 0, "error": null })
+}
+
+async fn list_sources(State(state): State<AppState>) -> Result<Json<Vec<SourceView>>, AppError> {
+    Ok(Json(manage::list_views(&state.pool).await?))
+}
+
+async fn source_folders(State(state): State<AppState>) -> Json<Value> {
+    let roots = &state.cfg.sources.local_roots;
+    Json(json!({
+        "configured": !roots.is_empty(),
+        "folders": manage::folder_choices(roots),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateSourceReq {
+    kind: String,
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    /// Run a first sync right away (default true).
+    #[serde(default)]
+    sync: Option<bool>,
+}
+
+async fn create_source(
+    State(state): State<AppState>,
+    body: Result<Json<CreateSourceReq>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let id = match req.kind.as_str() {
+        "ics" => {
+            let url = req.url.as_deref().unwrap_or_default();
+            manage::add_ics(
+                &state.pool,
+                &req.name,
+                url,
+                req.category.as_deref(),
+                state.cfg.sources.allow_private_ics,
+            )
+            .await?
+        }
+        "local" => {
+            let path = req.path.as_deref().unwrap_or_default();
+            manage::add_local(
+                &state.pool,
+                &req.name,
+                path,
+                req.category.as_deref(),
+                Some(&state.cfg.sources.local_roots),
+            )
+            .await?
+        }
+        _ => return Err(AppError::bad("type de source inconnu (ics ou local)")),
+    };
+    // Never log the URL: only id and kind.
+    tracing::info!("source #{id} ({}) added from the web UI", req.kind);
+    let _ = state.tx.send("refresh".into());
+
+    let mut sync = Value::Null;
+    if req.sync.unwrap_or(true) {
+        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = ?")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+        sync = match run_sync(&state, vec![source]).await {
+            Ok(Some(mut out)) => out.pop().map(|r| r.2).unwrap_or(Value::Null),
+            Ok(None) => running_json(),
+            // Another sync is running: the source is saved, it will be
+            // picked up by the next one. Any other failure is a real error.
+            Err(e) if e.status == StatusCode::CONFLICT => json!({ "status": "queued" }),
+            // The source is saved: report the failed first sync, don't 500.
+            Err(e) => {
+                tracing::error!("first sync of source #{id} failed: {}", e.message);
+                json!({
+                    "status": "error", "new": 0, "updated": 0, "skipped": 0, "failed": 0,
+                    "error": "erreur interne pendant la première synchronisation",
+                })
+            }
+        };
+    }
+    let view = manage::view(&state.pool, id).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "source": view, "sync": sync }))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateSourceReq {
+    #[serde(default)]
+    name: Option<String>,
+    /// `null` clears the category; absent leaves it unchanged.
+    #[serde(default, with = "double_option")]
+    category: Option<Option<String>>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+mod double_option {
+    use serde::{Deserialize, Deserializer};
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+        Ok(Some(Option::deserialize(d)?))
+    }
+}
+
+async fn update_source(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Result<Json<UpdateSourceReq>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<SourceView>, AppError> {
+    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    manage::update(
+        &state.pool,
+        id,
+        req.name.as_deref(),
+        req.category.as_ref().map(|c| c.as_deref()),
+        req.enabled,
+    )
+    .await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(manage::view(&state.pool, id).await?))
+}
+
+async fn delete_source(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
+    let (name, items) = manage::remove(&state.pool, id).await?;
+    tracing::info!("source #{id} removed from the web UI ({items} items)");
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true, "id": id, "name": name, "items_removed": items })))
 }
 
 async fn sync_source(
@@ -1059,11 +1251,35 @@ async fn sync_source(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
-    let engine = state.engine.clone();
-    tokio::spawn(async move {
-        let _ = engine.sync_source(&source).await;
-    });
-    Ok(Json(json!({ "status": "started" })))
+    let sync = match run_sync(&state, vec![source]).await? {
+        Some(mut out) => out.pop().map(|r| r.2).unwrap_or(Value::Null),
+        None => running_json(),
+    };
+    Ok(Json(json!({ "source": manage::view(&state.pool, id).await?, "sync": sync })))
+}
+
+async fn sync_all_sources(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let sources: Vec<Source> = sqlx::query_as("SELECT * FROM sources WHERE enabled = 1 ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
+    let count = sources.len();
+    let Some(out) = run_sync(&state, sources).await? else {
+        return Ok(Json(json!({ "status": "running", "sources": count, "results": [] })));
+    };
+    let mut totals = json!({ "new": 0, "updated": 0, "skipped": 0, "failed": 0, "errors": 0 });
+    for (_, _, r) in &out {
+        for k in ["new", "updated", "skipped", "failed"] {
+            totals[k] = json!(totals[k].as_i64().unwrap_or(0) + r[k].as_i64().unwrap_or(0));
+        }
+        if r["status"] == "error" {
+            totals["errors"] = json!(totals["errors"].as_i64().unwrap_or(0) + 1);
+        }
+    }
+    let results: Vec<Value> = out
+        .into_iter()
+        .map(|(id, name, sync)| json!({ "source_id": id, "name": name, "sync": sync }))
+        .collect();
+    Ok(Json(json!({ "status": "done", "sources": count, "results": results, "totals": totals })))
 }
 
 async fn list_categories(State(state): State<AppState>) -> Result<Json<Vec<Category>>, AppError> {

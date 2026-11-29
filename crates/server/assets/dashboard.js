@@ -17,9 +17,15 @@
     taskQuery: "",
     reviewSeen: new Set(),
     focusTask: null,
+    quietRefresh: false,
+    pendingAction: null,
+    refreshSeq: 0,
+    refreshPending: false,
   };
+  const UNDO_DELAY = 5000;
+  const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v12";
+  const PWA_CACHE_VERSION = "helix-shell-v14";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -109,13 +115,51 @@
     return payload;
   }
 
-  function toast(message) {
+  function toast(message, action = null) {
     const node = document.getElementById("helixToast");
     if (!node) return;
-    node.textContent = message;
+    node.textContent = "";
+    const text = document.createElement("span");
+    text.textContent = message;
+    node.append(text);
+    node.classList.toggle("has-action", Boolean(action));
+    if (action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "toast-action";
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        node.classList.remove("is-visible");
+        action.run();
+      }, { once: true });
+      node.append(button);
+    }
     node.classList.add("is-visible");
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => node.classList.remove("is-visible"), 3400);
+    state.toastTimer = setTimeout(() => node.classList.remove("is-visible"), action ? UNDO_DELAY : 3400);
+  }
+
+  // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
+  function plural(count, singular, pluralForm = `${singular}s`) {
+    const n = Number(count) || 0;
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
+  }
+
+  // Skeleton only when a view opens; background refreshes re-render in place.
+  function showSkeleton(page, label) {
+    if (state.quietRefresh) return;
+    page.innerHTML = `<div class="skeleton" aria-label="${label}"></div>`;
+  }
+
+  // True while the user is in the middle of something a re-render would destroy.
+  function userIsEditing() {
+    const view = document.getElementById("pageView");
+    if (!view) return false;
+    const active = document.activeElement;
+    // A field hidden with its form keeps focus for a moment: only a visible field counts.
+    if (active && view.contains(active) && active.matches("input, textarea, select") && active.getClientRects().length) return true;
+    if (view.querySelector(".reschedule-form:not([hidden]), form[data-dirty]")) return true;
+    return Boolean(document.querySelector("dialog[open]:not(#overdueDialog)"));
   }
 
   function showLogin(message = "") {
@@ -327,17 +371,25 @@
     });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
+      document.addEventListener("focusout", flushPendingRefresh);
+      document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
+      // Never lose a decision that is still inside its "Annuler" window.
+      window.addEventListener("pagehide", () => commitPendingAction({ keepalive: true }));
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") commitPendingAction({ keepalive: true });
+      });
       window.addEventListener("offline", () => setServerOnline(false));
       window.addEventListener("online", () => retryConnection());
       state.networkListeners = true;
     }
 
     navigate(state.view || "today");
+    checkUnsentAction();
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         if (state.serverOnline) {
-          refresh();
+          refresh({ quiet: true });
           checkOverdueTasks();
         } else {
           retryConnection();
@@ -347,7 +399,7 @@
     if (state.stream) state.stream.close();
     state.stream = new EventSource("/api/stream");
     state.stream.addEventListener("refresh", () => {
-      refresh();
+      refresh({ quiet: true });
       checkOverdueTasks();
     });
     checkOverdueTasks();
@@ -355,15 +407,32 @@
 
   function navigate(view) {
     if (view === "more") return openMoreMenu();
+    commitPendingAction();
     state.view = view;
     root.querySelectorAll("[data-view]").forEach((button) => {
       const active = button.dataset.view === view;
       button.setAttribute("aria-current", active ? "page" : "false");
     });
+    // The phone tab bar has no tab for these views: mark "Plus" as the current place.
+    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "settings"].includes(view) ? "page" : "false");
+    const main = root.querySelector(".app-main");
+    if (main) main.scrollTop = 0;
     refresh();
   }
 
-  async function refresh() {
+  // quiet: background refresh (timer, SSE, after an action). No skeleton, scroll kept,
+  // and skipped entirely while the user is typing or has a form open.
+  async function refresh({ quiet = false } = {}) {
+    if (quiet && !LIVE_VIEWS.includes(state.view)) return;
+    if (quiet && userIsEditing()) {
+      state.refreshPending = true; // run once the user is done (see flushPendingRefresh)
+      return;
+    }
+    state.refreshPending = false;
+    const seq = ++state.refreshSeq;
+    const main = root.querySelector(".app-main");
+    const scrollTop = main ? main.scrollTop : 0;
+    state.quietRefresh = quiet;
     const loaders = {
       today: viewToday,
       tasks: viewTasks,
@@ -374,10 +443,28 @@
       settings: viewSettings,
     };
     try {
-      await (loaders[state.view] || viewToday)();
+      await (loaders[state.view] || viewToday)(seq);
+      if (seq !== state.refreshSeq) return;
+      hidePendingRows();
+      if (quiet && main) main.scrollTop = scrollTop;
     } catch (failure) {
-      renderError(failure);
+      if (seq !== state.refreshSeq) return;
+      // A failed background update keeps what is on screen; only a view the user opened shows the error page.
+      if (quiet) {
+        if (!failure.offline && !failure.unauthorized) toast(`Mise à jour impossible : ${failure.message}`);
+      } else {
+        renderError(failure);
+      }
+    } finally {
+      if (seq === state.refreshSeq) state.quietRefresh = false;
     }
+  }
+
+  // Runs a background refresh that was skipped while the user was editing.
+  function flushPendingRefresh() {
+    setTimeout(() => {
+      if (state.refreshPending && !userIsEditing()) refresh({ quiet: true });
+    }, 0);
   }
 
   function pageHeader(title, description, actions = "") {
@@ -421,6 +508,12 @@
       delete formatOptions.minute;
     }
     return new Intl.DateTimeFormat("fr-CH", formatOptions).format(date);
+  }
+
+  // "dimanche 29 novembre" -> "Dimanche 29 novembre" (French keeps month names lowercase).
+  function capitalize(text) {
+    const value = String(text || "");
+    return value.charAt(0).toLocaleUpperCase("fr") + value.slice(1);
   }
 
   function formatDay(value) {
@@ -467,18 +560,20 @@
 
   function taskRow(task, context = "list") {
     const id = Number(task.id);
-    const prefix = context === "review" ? "review" : "list";
+    // "dialog" rows live in the overdue dialog while the same task is also on Today:
+    // each context needs its own element ids.
+    const review = context === "review" || context === "dialog";
+    const prefix = context === "dialog" ? "dialog" : review ? "review" : "list";
     const active = task.status === "open" || task.status === "late";
-    const review = context === "review";
     const due = task.due_at
       ? `<time datetime="${esc(task.due_at)}">${formatDate(task.due_at)}</time>`
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
-        <button class="btn btn-small ${review ? "btn-primary" : ""}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
+        <button class="btn btn-small ${context === "dialog" ? "btn-primary" : ""}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
         ${review ? `<button class="btn btn-small" type="button" onclick="HelixUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
         <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
-        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helix, sans supprimer l’élément source">Retirer de Helix</button>
+        <button class="btn btn-small btn-quiet task-dismiss" type="button" onclick="HelixUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helix, sans supprimer l’élément source">Retirer de Helix</button>
       </div>
       <div class="reschedule-form" id="reschedule-${prefix}-${id}" hidden>
         <label>Nouvelle échéance
@@ -527,9 +622,9 @@
     </article>`;
   }
 
-  async function viewToday() {
+  async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement de la vue du jour"></div>';
+    showSkeleton(page, "Chargement de la vue du jour");
     const [dashboard, tasks, events, sources, notices, notifyStatus] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active"),
@@ -569,23 +664,24 @@
       ...todayEvents.map((event) => ({ type: "event", date: new Date(event.start_at), event })),
     ].sort((a, b) => a.date - b.date);
 
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `
       <header class="today-intro">
         <div class="today-intro-copy">
           <h1>Bonjour, ${esc(state.user?.username || "toi")}.</h1>
-          <p><span class="today-date">${formatDay(now)}</span> · Voici ce qui mérite ton attention.</p>
+          <p><span class="today-date">${capitalize(formatDay(now))}</span> · Voici ce qui mérite ton attention.</p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-primary" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
+          <button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
           <button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
         </div>
       </header>
       <nav class="overview-strip" aria-label="Résumé du jour">
-        <button class="overview-cell ${needsDecision.length ? "is-danger" : ""}" type="button" onclick="HelixUI.navigate('tasks')">
+        <button class="overview-cell ${needsDecision.length ? "is-danger" : ""}" type="button" onclick="HelixUI.openTasks('review')">
           <span class="overview-label"><strong>À décider</strong><span>Échéances dépassées</span></span>
           <span class="overview-value">${needsDecision.length}</span>
         </button>
-        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.navigate('tasks')">
+        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.openTasks('active')">
           <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
           <span class="overview-value">${dueToday.length}</span>
         </button>
@@ -627,13 +723,13 @@
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
-              <span class="source-dot ${sourceErrors.length ? "is-error" : ""}" aria-label="${sourceErrors.length ? "Erreur de synchronisation" : "Sources disponibles"}"></span>
+              <span class="status-pill ${sourceErrors.length ? "is-error" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : "À jour"}</span>
             </header>
-            <div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>
+            ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
             ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
           </section>
 
-          ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true })}
+          ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}
 
           <section class="panel" aria-labelledby="lateHeading">
             <header class="panel-header">
@@ -649,9 +745,9 @@
           </section>
 
           <section class="panel" aria-labelledby="recentHeading">
-            <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${dashboard.totals.items} éléments dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
+            <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
             <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || '<p class="activity-empty">Aucun élément pour le moment.</p>'}</div>
-            <div class="stats-line"><span><strong>${dashboard.totals.documents}</strong> documents</span><span><strong>${dashboard.totals.unread}</strong> non lus</span></div>
+            <div class="stats-line"><span><strong>${Number(dashboard.totals.documents) || 0}</strong> ${Number(dashboard.totals.documents) > 1 ? "documents" : "document"}</span><span><strong>${Number(dashboard.totals.unread) || 0}</strong> ${Number(dashboard.totals.unread) > 1 ? "non lus" : "non lu"}</span></div>
           </section>
         </aside>
       </div>`;
@@ -659,22 +755,26 @@
   }
 
   function taskRowAction(task) {
-    if (task.status === "late") {
-      return `<button class="btn btn-small btn-quiet" type="button" aria-label="Ouvrir les tâches" onclick="HelixUI.navigate('tasks')">Voir</button>`;
-    }
-    return `<button class="btn btn-small btn-quiet" type="button" aria-label="Ouvrir les tâches" onclick="HelixUI.navigate('tasks')">Voir</button>`;
+    return `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir « ${esc(task.title)} » dans Tâches" onclick="HelixUI.openTasks('active')">Voir</button>`;
   }
 
-  async function viewTasks() {
+  function openTasks(filter) {
+    state.taskFilter = filter;
+    state.taskQuery = "";
+    navigate("tasks");
+  }
+
+  async function viewTasks(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement des tâches"></div>';
+    showSkeleton(page, "Chargement des tâches");
     const [tasks, categories] = await Promise.all([
       api("/api/tasks?view=all"),
       state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
     ]);
     state.categories = categories;
     state.allTasks = tasks;
-    const actions = `<button class="btn btn-primary" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
+    const actions = `<button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Tâches", "Une liste claire, avec une décision explicite quand une échéance est dépassée.", actions)}
       <section class="panel">
         <div class="task-filters" role="group" aria-label="Filtrer les tâches">
@@ -752,7 +852,7 @@
         <div><h2 id="overdueTitle">${tasks.length === 1 ? "Une date est passée." : `${tasks.length} dates sont passées.`}</h2><p>Pour chaque tâche, choisis une suite. Rien n’est supprimé de la source.</p></div>
         <button class="btn btn-icon btn-quiet" type="button" aria-label="Remettre à plus tard" onclick="HelixUI.deferOverdueReview()">${icons.close}<span>Plus tard</span></button>
       </header>
-      <div class="dialog-body list">${tasks.map((task) => taskRow(task, "review")).join("")}</div>
+      <div class="dialog-body list">${tasks.map((task) => taskRow(task, "dialog")).join("")}</div>
       <footer class="dialog-footer"><span class="page-subtitle">Tu pourras revenir aux tâches à tout moment.</span><button class="btn btn-quiet" type="button" onclick="HelixUI.deferOverdueReview()">Décider plus tard</button></footer>
     </div>`;
   }
@@ -774,7 +874,95 @@
     renderOverdueDialog(tasks);
   }
 
+  const TASK_MESSAGES = {
+    complete: "Tâche terminée.",
+    keep_overdue: "Tâche gardée dans « En retard ».",
+    reschedule: "Nouvelle échéance enregistrée.",
+    dismiss: "Tâche retirée de Helix. La source n’a pas été modifiée.",
+  };
+  const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
+
+  function hidePendingRows() {
+    const pending = state.pendingAction;
+    document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
+      row.hidden = Boolean(pending && Number(row.dataset.taskId) === pending.id);
+    });
+  }
+
+  // Sends a delayed action now (navigation, a second action, the app going to background).
+  function commitPendingAction({ keepalive = false } = {}) {
+    const pending = state.pendingAction;
+    if (!pending) return null;
+    clearTimeout(pending.timer);
+    state.pendingAction = null;
+    const body = JSON.stringify({ action: pending.action });
+    if (keepalive) {
+      // The page may die before the reply: remember the action, clear it on success,
+      // and check it against the server on the next start (checkUnsentAction).
+      storeUnsentAction(pending);
+      fetch(`/api/tasks/${pending.id}/action`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body })
+        .then((response) => { if (response.ok) storeUnsentAction(null); })
+        .catch(() => {});
+      return null;
+    }
+    return api(`/api/tasks/${pending.id}/action`, { method: "POST", body })
+      .then(() => refresh({ quiet: true }))
+      .catch((failure) => {
+        hidePendingRows();
+        toast(`L’action n’a pas pu être enregistrée : ${failure.message}`);
+      });
+  }
+
+  const UNSENT_KEY = "helix-unsent-action";
+  const ACTION_RESULT = { complete: "done", keep_overdue: "late", dismiss: "dismissed" };
+
+  function storeUnsentAction(pending) {
+    try {
+      if (pending) localStorage.setItem(UNSENT_KEY, JSON.stringify({ id: pending.id, action: pending.action }));
+      else localStorage.removeItem(UNSENT_KEY);
+    } catch { /* storage unavailable: nothing to remember */ }
+  }
+
+  // After boot: if a decision sent while the app was closing never reached the server, say so.
+  async function checkUnsentAction() {
+    let unsent = null;
+    try { unsent = JSON.parse(localStorage.getItem(UNSENT_KEY) || "null"); } catch { return; }
+    if (!unsent) return;
+    try {
+      const tasks = await api("/api/tasks?view=all");
+      const task = tasks.find((item) => Number(item.id) === Number(unsent.id));
+      storeUnsentAction(null);
+      if (task && task.status !== ACTION_RESULT[unsent.action]) {
+        toast(`Une action sur « ${task.title} » n’a pas été enregistrée à la fermeture. Refais-la si besoin.`);
+      }
+    } catch { /* offline: keep the flag for the next start */ }
+  }
+
+  // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
+  function deferTaskAction(id, action) {
+    commitPendingAction();
+    state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
+    hidePendingRows();
+    toast(TASK_MESSAGES[action], {
+      label: "Annuler",
+      run: () => {
+        if (state.pendingAction?.id !== id) {
+          toast("Trop tard : l’action est déjà envoyée.");
+          return;
+        }
+        clearTimeout(state.pendingAction.timer);
+        state.pendingAction = null;
+        hidePendingRows();
+        toast("Action annulée. Rien n’a changé.");
+      },
+    });
+  }
+
   async function taskAction(id, action, button, context = "list") {
+    if (context !== "dialog" && UNDOABLE.includes(action)) {
+      deferTaskAction(Number(id), action);
+      return;
+    }
     const previous = button?.innerHTML;
     if (button) {
       button.disabled = true;
@@ -791,19 +979,13 @@
         method: "POST",
         body: JSON.stringify({ action, ...(dueAt ? { due_at: dueAt } : {}) }),
       });
-      if (context === "review" && document.getElementById("overdueDialog")?.open) {
-        await refresh();
+      if (context === "dialog" && document.getElementById("overdueDialog")?.open) {
+        await refresh({ quiet: true });
         await updateOverdueDialog();
       } else {
-        await refresh();
+        await refresh({ quiet: true });
       }
-      const messages = {
-        complete: "Tâche terminée.",
-        keep_overdue: "Tâche gardée dans « En retard ».",
-        reschedule: "Nouvelle échéance enregistrée.",
-        dismiss: "Tâche retirée de Helix. La source n’a pas été modifiée.",
-      };
-      toast(messages[action] || "Tâche mise à jour.");
+      toast(TASK_MESSAGES[action] || "Tâche mise à jour.");
     } catch (failure) {
       toast(failure.message);
       if (button) {
@@ -818,6 +1000,7 @@
     if (!form) return;
     form.hidden = !form.hidden;
     if (!form.hidden) document.getElementById(`reschedule-date-${prefix}-${id}`)?.focus();
+    else flushPendingRefresh();
   }
 
   async function saveReschedule(id, prefix, button) {
@@ -870,7 +1053,7 @@
         try {
           await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
           dialog.close();
-          await refresh();
+          await refresh({ quiet: true });
           toast("Tâche ajoutée.");
         } catch (failure) {
           toast(failure.message);
@@ -913,9 +1096,9 @@
     }
   }
 
-  async function viewCalendar() {
+  async function viewCalendar(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement du calendrier"></div>';
+    showSkeleton(page, "Chargement du calendrier");
     const [events, tasks] = await Promise.all([
       api("/api/events"),
       api("/api/tasks?view=all"),
@@ -931,6 +1114,7 @@
     const content = [...groups.entries()].map(([day, items]) =>
       `<section><h2 class="calendar-day">${esc(day)}</h2><div class="calendar-list">${items.map((event) => eventRow(event, linkedItems)).join("")}</div></section>`,
     ).join("");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Calendrier", "Cours, rendez-vous et échéances. Transforme un événement en tâche quand une action est nécessaire.")}<div class="calendar-groups">${content || '<section class="panel"><div class="empty-state"><strong>Aucun événement à afficher.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur prochaine synchronisation.</p></div></section>'}</div>`;
   }
 
@@ -991,15 +1175,16 @@
     }
   }
 
-  async function viewInbox() {
+  async function viewInbox(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement de la boîte de réception"></div>';
+    showSkeleton(page, "Chargement de la boîte de réception");
     const categories = state.categories || await api("/api/categories");
     state.categories = categories;
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Boîte de réception", "Tout ce qui arrive de tes sources, recherchable et classable.")}
       <section class="panel">
         <div class="search-bar">${icons.search}<label class="visually-hidden" for="inboxSearch">Rechercher</label><input id="inboxSearch" type="search" placeholder="Titre, contenu ou expéditeur…"></div>
-        <div class="form-grid" style="margin-bottom:14px">
+        <div class="form-grid form-grid-spaced">
           <label class="form-field">Catégorie<select id="inboxCategory"><option value="">Toutes les catégories</option>${categories.map((category) => `<option value="${esc(category.name)}">${esc(category.name)}</option>`).join("")}</select></label>
           <label class="form-field">État<select id="inboxStatus"><option value="">Tous</option><option value="new">Non lu</option><option value="read">Lu</option><option value="done">Terminé</option></select></label>
         </div>
@@ -1041,10 +1226,11 @@
     await load(true);
   }
 
-  async function viewDocuments() {
+  async function viewDocuments(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement des documents"></div>';
+    showSkeleton(page, "Chargement des documents");
     const docs = await api("/api/documents");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Documents", "Tes fichiers importés, consultables sans perdre leur format d’origine.")}
       <section class="panel"><label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher des documents</span><input id="documentSearch" type="search" placeholder="Nom de fichier ou type…"></label><div id="documentList" class="activity-list"></div></section>`;
     const render = () => {
@@ -1057,14 +1243,15 @@
     render();
   }
 
-  async function viewNotes() {
+  async function viewNotes(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement des notes"></div>';
+    showSkeleton(page, "Chargement des notes");
     const notes = await api("/api/notes");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Notes", "Capture tes idées et garde-les près des cours et documents.")}
       <div class="settings-grid">
         <section class="settings-panel"><h2>Écrire une note</h2><p>Tu peux utiliser le Markdown simple.</p>
-          <form id="noteForm"><label class="form-field">Titre<input id="noteTitle" maxlength="160" placeholder="Titre de la note"></label><label class="form-field" style="margin-top:12px">Contenu<textarea id="noteBody" rows="5" placeholder="Écrire une idée, un rappel ou un résumé…"></textarea></label><button class="btn btn-primary" style="margin-top:12px" type="submit">Enregistrer la note</button></form>
+          <form id="noteForm"><label class="form-field">Titre<input id="noteTitle" maxlength="160" placeholder="Titre de la note"></label><label class="form-field form-field-spaced">Contenu<textarea id="noteBody" rows="5" placeholder="Écrire une idée, un rappel ou un résumé…"></textarea></label><div class="settings-actions"><button class="btn btn-primary" type="submit">Enregistrer la note</button></div></form>
         </section>
         <section class="settings-panel"><h2>Notes récentes</h2><div id="noteList" class="activity-list">${notes.map((note) => `<article class="item-row"><div class="item-copy"><div class="item-title">${esc(note.title)}</div><div class="item-summary">${esc(note.body_md).slice(0, 260)}</div><div class="item-meta"><span class="tag">${formatDate(note.updated_at, { hour: undefined, minute: undefined })}</span></div></div></article>`).join("") || '<div class="empty-state"><strong>Pas encore de notes.</strong><p>Crée une note pour garder une décision ou une idée importante.</p></div>'}</div></section>
       </div>`;
@@ -1083,9 +1270,9 @@
     });
   }
 
-  async function viewSettings() {
+  async function viewSettings(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    page.innerHTML = '<div class="skeleton" aria-label="Chargement des réglages"></div>';
+    showSkeleton(page, "Chargement des réglages");
     const [config, sources, settings, readiness, notices, notifyStatus] = await Promise.all([
       api("/api/config"),
       api("/api/sources"),
@@ -1094,19 +1281,40 @@
       optionalApi("/api/notifications?limit=30"),
       loadNotifyStatus(),
     ]);
-    page.innerHTML = `${pageHeader("Réglages", "Connexions, calendrier et fonctionnement du hub.")}
+    const readinessLabel = { ok: "Prêt", warn: "À vérifier", missing: "Manquant" };
+    const readinessRow = (check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" ? "" : "is-warn"}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${readinessLabel[check.status] || "État"} : </span>${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`;
+    const problems = readiness.checks.filter((check) => check.status !== "ok");
+    const passing = readiness.checks.filter((check) => check.status === "ok");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    page.innerHTML = `${pageHeader("Réglages", "Rappels, calendrier, sources et état du hub.")}
       <div class="settings-grid">
-        <section class="settings-panel"><h2>${icons.check}État du hub</h2><p>${readiness.ok} prêt(s) · ${readiness.warnings} à vérifier · ${readiness.missing} manquant(s)</p>
-          <div class="activity-list">${readiness.checks.map((check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" || check.status === "ready" ? "" : "is-warn"}"></span><span class="settings-source-copy"><span class="settings-source-name">${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`).join("")}</div>
+        ${notificationsPanel(notices || [], notifyStatus, { limit: 3, settings: true })}
+        <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"></label><p class="field-hint" id="calendarHint">Lien privé : il donne accès à ton agenda, ne le partage pas.</p><div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div><p class="settings-source-detail settings-note">Fuseau : ${esc(config.timezone)} · Synchronisation toutes les ${Number(config.sync_interval_hours)} h</p></section>
+        ${renderSourcesPanel(sources)}
+        <section class="settings-panel"><h2>${icons.check}État du hub</h2><p>${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
+          <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
+          ${passing.length ? `<details class="disclosure"><summary>Voir ${plural(passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="activity-list">${passing.map(readinessRow).join("")}</div></details>` : ""}
+          <details class="disclosure"><summary>Diagnostic technique</summary><p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary">${esc(JSON.stringify(settings, null, 2))}</pre></details>
         </section>
-        ${notificationsPanel(notices || [], notifyStatus, { limit: 10, settings: true })}
-        <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}"></label><button class="btn" style="margin-top:9px" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button><div class="settings-source-detail" style="margin-top:10px">Fuseau : ${esc(config.timezone)} · Synchronisation toutes les ${Number(config.sync_interval_hours)} h</div></section>
-        <section class="settings-panel"><h2>${icons.inbox}Sources de données</h2><p>Dernier état de chaque connexion et synchronisation manuelle.</p>
-          <div class="activity-list">${sources.map((source) => `<div class="settings-source"><span class="source-dot ${source.last_status === "error" ? "is-error" : ""}"></span><span class="settings-source-copy"><span class="settings-source-name">${esc(source.name)}</span><span class="settings-source-detail">${esc(source.kind)} · ${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"} · ${source.enabled ? "actif" : "désactivé"}</span>${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}</span><button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button></div>`).join("") || '<div class="empty-state"><strong>Aucune source.</strong><p>Ajoute Moodle, Outlook ou un dossier depuis le terminal.</p></div>'}</div>
-        </section>
-        <section class="settings-panel"><h2>${icons.sync}État de la synchronisation</h2><p>Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><div class="stats-line"><span><strong>${sources.length}</strong> source(s)</span><span><strong>${sources.filter((source) => source.last_status === "error").length}</strong> erreur(s)</span></div><button class="btn btn-primary" style="margin-top:14px" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button><details style="margin-top:18px"><summary class="source-status">Détails techniques des réglages</summary><pre class="item-summary">${esc(JSON.stringify(settings, null, 2))}</pre></details></section>
       </div>`;
     bindNotifyForm();
+  }
+
+  // Réglages slot 3 of 4 (after Notifications and Calendrier, before État du hub).
+  // The feature/sources-ui branch replaces this function's body; keep the
+  // signature and the outer <section class="settings-panel" id="sourcesPanel">.
+  function renderSourcesPanel(sources) {
+    state.sources = sources;
+    const errors = sources.filter((source) => source.enabled && source.last_status === "error").length;
+    return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2>
+      <p>Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
+      <div class="stats-line"><span><strong>${sources.length}</strong> source(s)</span><span><strong>${errors}</strong> erreur(s)</span></div>
+      <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
+      <div class="settings-actions">
+        <button class="btn" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
+        ${sources.length ? `<button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
+      </div>
+    </section>`;
   }
 
   function copyCalendarUrl() {
@@ -1121,11 +1329,11 @@
   async function syncOne(id, button) {
     const old = button.textContent;
     button.disabled = true;
-    button.textContent = "Lancement…";
+    button.textContent = "Synchro…";
     try {
-      await api(`/api/sources/${id}/sync`, { method: "POST" });
-      toast("Synchronisation lancée. Helix actualisera les données dès qu’elle termine.");
-      setTimeout(() => refresh(), 1400);
+      const result = await api(`/api/sources/${id}/sync`, { method: "POST" });
+      toast(sourceSyncText(result.source?.name || "Source", result.sync));
+      await refresh();
     } catch (failure) {
       toast(failure.message);
     } finally {
@@ -1137,26 +1345,26 @@
   async function syncAll(button) {
     const old = button.innerHTML;
     button.disabled = true;
-    button.textContent = "Lancement…";
+    button.textContent = "Synchronisation…";
     try {
-      const sources = await api("/api/sources");
-      const enabled = sources.filter((source) => source.enabled);
-      if (!enabled.length) {
+      const result = await api("/api/sync", { method: "POST" });
+      if (!result.sources) {
         toast("Aucune source active à synchroniser.");
-        return;
+      } else if (result.status === "running") {
+        toast("Synchronisation en cours. Helix actualisera les données à la fin.");
+      } else {
+        const t = result.totals || {};
+        toast(`${result.sources} source${result.sources === 1 ? "" : "s"} : ${t.new || 0} nouveau${t.new === 1 ? "" : "x"}, ${t.updated || 0} mis à jour${t.errors ? `, ${t.errors} en erreur` : ""}.`);
       }
-      await Promise.all(enabled.map((source) =>
-        api(`/api/sources/${source.id}/sync`, { method: "POST" }),
-      ));
-      toast(`Synchronisation lancée pour ${enabled.length} source${enabled.length === 1 ? "" : "s"}.`);
-      setTimeout(() => refresh(), 1500);
+      await refresh();
     } catch (failure) {
-      toast(`La synchronisation n’a pas pu démarrer : ${failure.message}`);
+      toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
       button.disabled = false;
       button.innerHTML = old;
     }
   }
+
 
   // Status of the reminder channels. Prefers the dedicated endpoint, falls back to /api/config.
   async function loadNotifyStatus() {
@@ -1189,7 +1397,7 @@
     cancelled: ["Annulée", "", "bellOff"],
   };
 
-  function noticeRow(notice) {
+  function noticeRow(notice, { compact = false } = {}) {
     const [label, tone, icon] = NOTICE_STATUS[notice.status] || [notice.status || "Inconnue", "", "bell"];
     const when = notice.sent_at || notice.scheduled_at || notice.created_at;
     const stateClass = notice.status === "skipped" || notice.status === "cancelled" ? "is-muted"
@@ -1198,16 +1406,19 @@
     const kind = { reminder: "Rappel", overdue: "Échéance dépassée", digest: "Résumé du jour", test: "Test" }[notice.kind] || "";
     const urgency = Number(notice.priority) >= 5 ? '<span class="tag is-error">Urgent</span>'
       : Number(notice.priority) === 4 ? '<span class="tag is-pending">Bientôt</span>' : "";
-    const open = notice.task_id ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openTask(${Number(notice.task_id)})">Voir la tâche</button>` : "";
+    const open = notice.task_id ? `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir la tâche : ${esc(notice.title)}" onclick="HelixUI.openTask(${Number(notice.task_id)})">Voir la tâche</button>` : "";
     return `<div class="notice-row ${stateClass}">
       ${icons[icon]}
       <div class="notice-copy">
         <div class="notice-title">${esc(notice.title)}</div>
         ${notice.body ? `<div class="notice-body">${esc(String(notice.body).slice(0, 160))}</div>` : ""}
         ${notice.error && tone === "is-error" ? `<div class="settings-error">${esc(String(notice.error).slice(0, 200))}</div>` : ""}
-        <div class="item-meta"><span class="tag ${tone}">${esc(label)}</span>${urgency}${kind ? `<span class="tag">${esc(kind)}</span>` : ""}${channel ? `<span class="tag">${esc(channel)}</span>` : ""}${open}</div>
+        <div class="item-meta"><span class="tag ${tone}">${esc(label)}</span>${urgency}${!compact && kind ? `<span class="tag">${esc(kind)}</span>` : ""}${!compact && channel ? `<span class="tag">${esc(channel)}</span>` : ""}</div>
       </div>
-      ${when ? `<time class="notice-when" datetime="${esc(when)}">${formatDate(when)}</time>` : ""}
+      <div class="notice-side">
+        ${when ? `<time class="notice-when" datetime="${esc(when)}">${formatDate(when)}</time>` : ""}
+        ${open}
+      </div>
     </div>`;
   }
 
@@ -1224,25 +1435,28 @@
       ? "Lance <code>helix connect</code> sur le serveur pour relier ton téléphone."
       : [quiet ? quiet + inQuiet : "", status.lead_days ? `Rappels ${esc(String(status.lead_days).replaceAll(",", "/"))} j avant` : ""].filter(Boolean).join(" · ") || "Les rappels partent vers ton téléphone.";
     const toggle = settings && configured && typeof status.ntfy_enabled === "boolean"
-      ? `<label class="switch"><input type="checkbox" role="switch" ${enabled ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'ntfy_enabled')"><span>ntfy</span></label>`
+      ? `<label class="switch"><input type="checkbox" role="switch" ${enabled ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'ntfy_enabled')"><span>Rappels ntfy</span></label>`
       : "";
     const desktop = settings && typeof status.desktop === "boolean"
-      ? `<label class="switch"><input type="checkbox" role="switch" ${status.desktop ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'desktop')"><span>Bureau</span></label>`
+      ? `<label class="switch"><input type="checkbox" role="switch" ${status.desktop ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'desktop')"><span>Notifications du bureau</span></label>`
       : "";
     return `<div class="notify-status">
       <span class="source-dot ${!configured ? "is-off" : enabled ? (status.in_quiet_hours ? "is-warn" : "") : "is-warn"}" aria-hidden="true"></span>
       <span class="notify-status-copy"><strong>${title}</strong><span>${detail}</span></span>
-      ${toggle}${desktop}
+      ${toggle || desktop ? `<span class="notify-status-switches">${toggle}${desktop}</span>` : ""}
     </div>`;
   }
 
-  function notificationsPanel(notices, status, { limit = 5, compact = false, settings = false } = {}) {
+  function notificationsPanel(notices, status, { limit = 5, compact = false, settings = false, exclude = new Set() } = {}) {
     // Skipped reminders (superseded by "Reporter d'un jour") are noise on Today; Réglages shows them muted.
-    const recent = (settings ? notices : notices.filter((notice) => notice.status !== "skipped")).slice(0, limit);
+    // On Today, reminders about tasks already listed in "À décider" would repeat them.
+    const shown = settings ? notices : notices.filter((notice) => notice.status !== "skipped" && !exclude.has(Number(notice.task_id)));
+    const recent = shown.slice(0, limit);
+    const older = settings ? shown.slice(limit) : [];
     const pending = typeof status?.pending === "number"
       ? status.pending
       : notices.filter((notice) => notice.status === "pending" || notice.status === "scheduled").length;
-    const list = recent.map(noticeRow).join("")
+    const list = recent.map((notice) => noticeRow(notice, { compact })).join("")
       || `<div class="empty-state"><strong>Aucun rappel pour l’instant.</strong><p>Helix t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.</p></div>`;
     const tag = settings ? "section class=\"settings-panel\"" : "section class=\"panel\"";
     const head = settings
@@ -1251,9 +1465,13 @@
     return `<${tag} aria-labelledby="notifyHeading">
       ${head}
       ${notifyStatusBlock(status, settings)}
-      <div class="list">${list}</div>
-      ${settings && status?.editable ? notifyForm(status) : ""}
-      ${settings ? `<div class="notice-actions"><button class="btn" type="button" onclick="HelixUI.testNotify(this)">${icons.bell}<span>Envoyer une notification test</span></button></div>` : ""}
+      ${settings
+        ? `${status?.editable ? notifyForm(status) : ""}
+          <div class="notice-actions"><button class="btn" type="button" onclick="HelixUI.testNotify(this)">${icons.bell}<span>Envoyer une notification test</span></button></div>
+          <h3 class="notify-form-title notify-history-title">Derniers rappels</h3>
+          <div class="list">${list}</div>
+          ${older.length ? `<details class="disclosure"><summary>Voir ${plural(older.length, "rappel précédent", "rappels précédents")}</summary><div class="list">${older.map((notice) => noticeRow(notice)).join("")}</div></details>` : ""}`
+        : `<div class="list">${list}</div>`}
     </section>`;
   }
 
@@ -1285,6 +1503,7 @@
         </label>
       </div>
       <p class="field-hint" id="quietHint">Laisse les deux heures vides pour désactiver les heures calmes.</p>
+      <p class="field-hint">Les interrupteurs s’appliquent tout de suite ; les heures et les jours, avec le bouton.</p>
       <div class="form-error" id="notifyFormError" role="alert"></div>
       <div class="form-actions"><button class="btn btn-primary" type="submit">${icons.check}<span>Enregistrer les rappels</span></button></div>
     </form>`;
@@ -1293,6 +1512,8 @@
   function bindNotifyForm() {
     const form = document.getElementById("notifyForm");
     if (!form) return;
+    // Unsaved edits pause background refreshes (see userIsEditing).
+    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const error = document.getElementById("notifyFormError");
@@ -1325,7 +1546,8 @@
       try {
         await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify(body) });
         toast("Réglages des rappels enregistrés.");
-        await refresh();
+        delete form.dataset.dirty;
+        await refresh({ quiet: true });
       } catch (failure) {
         error.textContent = failure.message;
         submit.disabled = false;
@@ -1344,9 +1566,9 @@
     input.disabled = true;
     try {
       await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify({ [key]: wanted }) });
-      const label = key === "desktop" ? "Notifications bureau" : "Rappels ntfy";
+      const label = { desktop: "Notifications du bureau", digest_enabled: "Résumé quotidien", ntfy_actions: "Boutons dans la notification" }[key] || "Rappels ntfy";
       toast(`${label} ${wanted ? "activés" : "en pause"}.`);
-      await refresh();
+      await refresh({ quiet: true });
     } catch (failure) {
       input.checked = !wanted;
       input.disabled = false;
@@ -1363,7 +1585,7 @@
     try {
       await api("/api/notifications/test", { method: "POST" });
       toast("Notification test envoyée.");
-      if (state.view === "settings") setTimeout(() => refresh(), 800);
+      if (state.view === "settings") setTimeout(() => refresh({ quiet: true }), 800);
     } catch (failure) {
       toast(failure.message);
     } finally {
@@ -1455,6 +1677,214 @@
     }
   }
 
+  // ---------- Sources (Réglages + Today empty state) ----------
+  // Self-contained block: the API never returns ICS URLs, only `location`
+  // (host hint for feeds, folder path for local sources).
+
+  function sourceSyncText(name, sync) {
+    if (!sync) return `${name} : synchronisation lancée.`;
+    if (sync.status === "running") return `${name} : synchronisation en cours, Helix actualisera à la fin.`;
+    if (sync.status === "queued") return `${name} : enregistrée, elle sera lue à la prochaine synchronisation.`;
+    if (sync.status === "error") return `${name} : échec — ${sync.error || "erreur inconnue"}`;
+    const parts = [];
+    if (sync.new) parts.push(`${sync.new} nouveau${sync.new === 1 ? "" : "x"}`);
+    if (sync.updated) parts.push(`${sync.updated} mis à jour`);
+    if (!parts.length) parts.push("rien de nouveau");
+    return `${name} : ${parts.join(", ")}.`;
+  }
+
+  function sourceRow(source) {
+    const counts = source.kind === "ics"
+      ? `${Number(source.events || 0)} événement${source.events === 1 ? "" : "s"}`
+      : `${Number(source.items || 0)} fichier${source.items === 1 ? "" : "s"}`;
+    const synced = source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé";
+    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : "";
+    return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
+      <span class="source-dot ${dot}"></span>
+      <span class="settings-source-copy">
+        <span class="settings-source-name">${dot === "is-error" ? '<span class="visually-hidden">Erreur : </span>' : ""}${esc(source.name)}</span>
+        <span class="settings-source-detail">${esc(source.kind_label || source.kind)} · ${esc(source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
+        <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
+        ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
+      </span>
+      <span class="source-admin-actions">
+        <label class="source-switch" title="Inclure dans la synchro automatique"><input type="checkbox" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
+        <button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.removeSource(${Number(source.id)})">Retirer</button>
+      </span>
+    </div>`;
+  }
+
+  function sourcesEmptyState() {
+    return `<div class="empty-state sources-empty"><strong>Aucune source : ajoute ton agenda Moodle ou Outlook.</strong>
+      <p>Helix lira tes échéances et événements, puis te les rappellera.</p>
+      <button class="btn btn-small empty-action" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button></div>`;
+  }
+
+  async function openSourceDialog() {
+    document.getElementById("sourceDialog")?.remove();
+    const dialog = document.createElement("dialog");
+    dialog.id = "sourceDialog";
+    dialog.className = "source-dialog";
+    dialog.setAttribute("aria-labelledby", "sourceDialogTitle");
+    let folders = { configured: false, folders: [] };
+    let categories = [];
+    try {
+      [folders, categories] = await Promise.all([
+        optionalApi("/api/sources/folders").then((value) => value || folders),
+        state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
+      ]);
+      state.categories = categories;
+    } catch (failure) {
+      toast(failure.message);
+    }
+    const folderOptions = (folders.folders || []).map((folder) =>
+      `<option value="${esc(folder.path)}">${esc(folder.label)}</option>`).join("");
+    dialog.innerHTML = `<form class="task-form source-form" id="sourceForm" novalidate>
+      <header class="task-form-head"><div><h2 id="sourceDialogTitle">Ajouter une source</h2><p>Helix la synchronise tout de suite, puis automatiquement.</p></div>
+        <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
+      <fieldset class="source-kind" aria-label="Type de source">
+        <label><input type="radio" name="kind" value="ics" checked><span><strong>Calendrier ICS</strong><small>Moodle, Outlook, Google…</small></span></label>
+        <label><input type="radio" name="kind" value="local"><span><strong>Dossier</strong><small>Notes, PDF du serveur</small></span></label>
+      </fieldset>
+      <div class="form-grid">
+        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle EPSIC" autocomplete="off"></label>
+        <label class="form-field">Catégorie (facultative)<input name="category" maxlength="40" list="sourceCategories" placeholder="Ex. École" autocomplete="off"></label>
+      </div>
+      <datalist id="sourceCategories">${(categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
+      <div class="source-kind-ics">
+        <label class="form-field">Adresse du calendrier
+          <span class="secret-input"><input name="url" type="password" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://… ou webcal://…">
+          <button class="btn btn-small btn-quiet" type="button" data-reveal aria-pressed="false">Afficher</button></span>
+        </label>
+        <details class="source-help"><summary>Où trouver ce lien ?</summary>
+          <p><strong>Moodle</strong> : Calendrier → « Exporter le calendrier » → choisis les événements et la période → « Obtenir l'URL du calendrier », puis copie le lien.</p>
+          <p><strong>Outlook</strong> : Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier » → copie le lien <em>ICS</em>.</p>
+          <p>Ce lien est secret (il contient une clé d'accès) : Helix le garde sur le serveur et n'affiche ensuite que le nom du site.</p>
+        </details>
+      </div>
+      <div class="source-kind-local" hidden>
+        ${folders.configured && folderOptions
+          ? `<label class="form-field">Dossier<select name="path">${folderOptions}</select></label>`
+          : `<p class="settings-source-detail">Aucun dossier autorisé sur le serveur. Ajoute <code>[sources] local_roots = ["/chemin"]</code> dans <code>config.toml</code>, puis redémarre Helix.</p>`}
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter et synchroniser</span></button></div>
+    </form>`;
+    document.body.appendChild(dialog);
+    const form = dialog.querySelector("form");
+    const errorBox = form.querySelector(".form-error");
+    const showError = (message) => {
+      errorBox.textContent = message;
+      errorBox.hidden = !message;
+    };
+    const syncKind = () => {
+      const kind = form.querySelector('[name="kind"]:checked').value;
+      form.querySelector(".source-kind-ics").hidden = kind !== "ics";
+      form.querySelector(".source-kind-local").hidden = kind !== "local";
+      showError("");
+    };
+    form.querySelectorAll('[name="kind"]').forEach((input) => input.addEventListener("change", syncKind));
+    // Background refresh() must not re-render under an unsent form.
+    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
+    form.querySelector("[data-reveal]").addEventListener("click", (event) => {
+      const input = form.querySelector('[name="url"]');
+      const reveal = input.type === "password";
+      input.type = reveal ? "text" : "password";
+      event.currentTarget.textContent = reveal ? "Masquer" : "Afficher";
+      event.currentTarget.setAttribute("aria-pressed", String(reveal));
+    });
+    dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = new FormData(form);
+      const kind = values.get("kind");
+      const body = {
+        kind,
+        name: String(values.get("name") || "").trim(),
+        category: String(values.get("category") || "").trim() || null,
+      };
+      if (!body.name) return showError("Donne un nom à la source.");
+      if (kind === "ics") {
+        body.url = String(values.get("url") || "").trim();
+        if (!/^(https|webcal):\/\//i.test(body.url)) return showError("L'adresse doit commencer par https:// ou webcal://.");
+      } else {
+        body.path = String(values.get("path") || "");
+        if (!body.path) return showError("Aucun dossier disponible : configure local_roots sur le serveur.");
+      }
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = "Ajout et première synchro…";
+      showError("");
+      try {
+        const result = await api("/api/sources", { method: "POST", body: JSON.stringify(body) });
+        delete form.dataset.dirty;
+        dialog.close();
+        toast(sourceSyncText(result.source?.name || body.name, result.sync));
+        await refresh();
+      } catch (failure) {
+        showError(failure.message);
+        submit.disabled = false;
+        submit.innerHTML = `${icons.check}<span>Ajouter et synchroniser</span>`;
+      }
+    });
+    dialog.showModal();
+    form.querySelector('[name="name"]').focus();
+  }
+
+  function confirmDialog({ title, message, confirmLabel }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "confirm-dialog";
+      dialog.setAttribute("aria-labelledby", "confirmTitle");
+      dialog.innerHTML = `<form method="dialog" class="task-form">
+        <header class="task-form-head"><div><h2 id="confirmTitle">${esc(title)}</h2><p>${esc(message)}</p></div></header>
+        <div class="form-actions"><button class="btn" value="cancel" autofocus>Annuler</button><button class="btn btn-danger" value="ok">${esc(confirmLabel)}</button></div>
+      </form>`;
+      document.body.appendChild(dialog);
+      dialog.addEventListener("close", () => {
+        resolve(dialog.returnValue === "ok");
+        dialog.remove();
+      }, { once: true });
+      dialog.showModal();
+    });
+  }
+
+  async function removeSource(id) {
+    const source = (state.sources || []).find((entry) => entry.id === id);
+    const name = source?.name || `#${id}`;
+    const count = Number(source?.items || 0);
+    const ok = await confirmDialog({
+      title: `Retirer « ${name} » ?`,
+      message: `Ses ${count} élément${count === 1 ? "" : "s"} importé${count === 1 ? "" : "s"} (événements, fichiers et tâches liées) seront supprimés de Helix. La source d'origine n'est pas touchée.`,
+      confirmLabel: "Retirer la source",
+    });
+    if (!ok) return;
+    try {
+      const result = await api(`/api/sources/${id}`, { method: "DELETE" });
+      toast(`${result.name || name} retirée.`);
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function toggleSource(id, input) {
+    input.disabled = true;
+    try {
+      const source = await api(`/api/sources/${id}`, { method: "PATCH", body: JSON.stringify({ enabled: input.checked }) });
+      toast(source.enabled ? `${source.name} réactivée.` : `${source.name} ne sera plus synchronisée.`);
+      await refresh();
+    } catch (failure) {
+      input.checked = !input.checked;
+      toast(failure.message);
+    } finally {
+      input.disabled = false;
+    }
+  }
+
   window.HelixUI = {
     addNote,
     checkOverdueTasks,
@@ -1467,8 +1897,11 @@
     navigate,
     openItem,
     openTask,
+    openTasks,
+    openSourceDialog,
     openTaskComposer,
     refresh,
+    removeSource,
     retryConnection,
     saveReschedule,
     setTaskFilter,
@@ -1477,6 +1910,7 @@
     taskAction,
     testNotify,
     toggleNotify,
+    toggleSource,
     toggleReschedule,
   };
 
