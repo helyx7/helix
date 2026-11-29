@@ -167,7 +167,8 @@ Le worker (`helix_ingest::reminders::run_cycle`) tourne chaque minute dans
 3. envoi des lignes `pending` dues, en JSON vers ntfy (`POST ntfy_url`,
    jeton `Authorization: Bearer` optionnel), avec `click` vers
    `base_url/?task=<id>` ou `base_url/?view=today` et des boutons
-   « Ouvrir », « Terminer », « Reporter d'un jour » ;
+   « Terminer », « +1 h », « Demain 8h » pour une tâche (« Ouvrir » sinon,
+   ntfy limite à 3 boutons) ;
 4. purge des jetons d'action expirés.
 
 Dédup : chaque ligne a une `dedupe_key` unique (`task:<id>:<date>:<j>`,

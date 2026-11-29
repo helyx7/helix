@@ -88,7 +88,7 @@ quiet_end = "07:00"
 lead_days = "7,3,1"       # rappels avant l'échéance (+ le jour même)
 digest_enabled = true     # résumé groupé chaque matin
 digest_time = "07:30"
-ntfy_actions = true       # boutons « Terminer » / « Reporter d'un jour »
+ntfy_actions = true       # boutons « Terminer » / « +1 h » / « Demain 8h »
 # ntfy_token = "tk_…"     # seulement si ton serveur ntfy exige un compte
 ```
 
@@ -161,8 +161,11 @@ sur le même tailnet.
 
 - Toucher la notification ouvre Helix sur la tâche (`…/?task=12`) ou sur
   Aujourd'hui pour le résumé.
-- Boutons : **Ouvrir**, **Terminer**, **Reporter d'un jour** (garde l'heure,
-  date suivante dans le futur). Chaque bouton ne marche qu'une fois, pendant
+- Boutons d'une tâche : **Terminer**, **+1 h**, **Demain 8h** (heure de
+  `calendar.timezone`) ; toucher la notification ouvre la tâche. Les autres
+  notifications ont un bouton **Ouvrir**. Quand l'heure reportée arrive, une
+  nouvelle notification « En retard » part (sauf pendant les heures calmes,
+  où elle attend la fin de la fenêtre). Chaque bouton ne marche qu'une fois, pendant
   7 jours ; utiliser l'un désactive les autres. Le téléphone doit être sur
   Tailscale pour qu'ils fonctionnent (le jeton transite par ntfy.sh : garde un
   sujet long et secret, ou `ntfy_actions = false`).

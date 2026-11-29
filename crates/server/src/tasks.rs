@@ -4,7 +4,7 @@ use crate::{cancel_pending_task_reminders, AppError, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::models::Task;
 use helix_core::recurrence::{to_utc, Recurrence};
@@ -62,11 +62,23 @@ fn parse_tags(raw: Option<&str>) -> Vec<String> {
     raw.and_then(|r| serde_json::from_str::<Vec<String>>(r).ok()).unwrap_or_default()
 }
 
-fn view(t: Task, checklist: Vec<ChecklistItem>) -> TaskView {
+/// Stored rule with `month_day` filled in for monthly rules saved before
+/// the anchor existed (taken from the local due date).
+pub(crate) fn effective_recurrence(raw: Option<&str>, due_at: Option<&str>, tz: Tz) -> Option<Recurrence> {
+    let mut r: Recurrence = raw.and_then(|r| serde_json::from_str(r).ok())?;
+    if r.freq == helix_core::recurrence::Freq::Monthly && r.month_day.is_none() {
+        r.month_day = due_at
+            .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+            .map(|d| d.with_timezone(&tz).day() as u8);
+    }
+    Some(r)
+}
+
+fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
     let done = checklist.iter().filter(|c| c.done).count();
     TaskView {
         tags: parse_tags(t.labels.as_deref()),
-        recurrence: t.recurrence.as_deref().and_then(|r| serde_json::from_str(r).ok()),
+        recurrence: effective_recurrence(t.recurrence.as_deref(), t.due_at.as_deref(), tz),
         deletable: t.origin == "manual",
         checklist_done: done,
         checklist_total: checklist.len(),
@@ -92,7 +104,7 @@ fn view(t: Task, checklist: Vec<ChecklistItem>) -> TaskView {
     }
 }
 
-async fn views(pool: &SqlitePool, tasks: Vec<Task>) -> Result<Vec<TaskView>, sqlx::Error> {
+async fn views(pool: &SqlitePool, tz: Tz, tasks: Vec<Task>) -> Result<Vec<TaskView>, sqlx::Error> {
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
@@ -112,18 +124,22 @@ async fn views(pool: &SqlitePool, tasks: Vec<Task>) -> Result<Vec<TaskView>, sql
                 .filter(|r| r.0 == t.id)
                 .map(|r| ChecklistItem { id: r.1, text: r.2.clone(), done: r.3, position: r.4 })
                 .collect();
-            view(t, items)
+            view(t, items, tz)
         })
         .collect())
 }
 
-pub async fn load(pool: &SqlitePool, id: i64) -> Result<TaskView, AppError> {
+pub async fn load(pool: &SqlitePool, tz: Tz, id: i64) -> Result<TaskView, AppError> {
     let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await?
         .ok_or_else(AppError::not_found)?;
-    Ok(views(pool, vec![task]).await?.remove(0))
+    Ok(views(pool, tz, vec![task]).await?.remove(0))
+}
+
+pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<TaskView>, AppError> {
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 // ---------- validation ----------
@@ -179,8 +195,17 @@ fn clean_tags(raw: Vec<String>) -> Result<String, AppError> {
     Ok(serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()))
 }
 
-fn clean_recurrence(raw: Option<Recurrence>) -> Result<Option<String>, AppError> {
+/// Validate a rule; a monthly rule gets its anchor day from the due date
+/// (local) so later occurrences never drift.
+fn clean_recurrence(raw: Option<Recurrence>, due: Option<&str>, tz: Tz) -> Result<Option<String>, AppError> {
     let Some(mut r) = raw else { return Ok(None) };
+    if r.freq == helix_core::recurrence::Freq::Monthly && r.month_day.is_none() {
+        let day = due
+            .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+            .map(|d| d.with_timezone(&tz).day() as u8)
+            .unwrap_or_else(|| Utc::now().with_timezone(&tz).day() as u8);
+        r.month_day = Some(day);
+    }
     r.validate().map_err(AppError::bad)?;
     Ok(Some(serde_json::to_string(&r).unwrap_or_default()))
 }
@@ -346,7 +371,7 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<TaskQuery>) -> 
     qb.push(" LIMIT ").push_bind(q.limit.unwrap_or(300).clamp(1, 500));
     qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
     let rows: Vec<Task> = qb.build_query_as().fetch_all(&state.pool).await?;
-    Ok(Json(views(&state.pool, rows).await?))
+    Ok(Json(views(&state.pool, state.notifier.timezone(), rows).await?))
 }
 
 pub async fn tags(State(state): State<AppState>) -> Result<Json<Vec<Value>>, AppError> {
@@ -409,9 +434,9 @@ pub async fn create(
     let priority = clean_priority(req.priority.unwrap_or(0))?;
     let category = clean_category(req.category)?;
     let tags = clean_tags(req.tags)?;
-    let recurrence = clean_recurrence(req.recurrence)?;
     let estimate = clean_estimate(req.estimate_minutes)?;
     let due = resolve_due(req.due_at.as_deref(), req.due_date.as_deref(), tz)?;
+    let recurrence = clean_recurrence(req.recurrence, due.as_ref().map(|d| d.0.as_str()), tz)?;
     check_event(&state.pool, req.event_id).await?;
     if req.checklist.len() > 100 {
         return Err(AppError::bad("100 points de liste au maximum"));
@@ -468,7 +493,7 @@ pub async fn create(
     }
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());
-    Ok((StatusCode::CREATED, Json(load(&state.pool, id).await?)))
+    Ok((StatusCode::CREATED, Json(load(&state.pool, state.notifier.timezone(), id).await?)))
 }
 
 // ---------- update ----------
@@ -553,8 +578,23 @@ pub async fn update(
     if let Some(tags) = p.tags {
         qb.push(", labels = ").push_bind(clean_tags(tags)?);
     }
+    if p.recurrence.is_none()
+        && let Some(Some((new_due, _))) = &due_change
+        && let Some(mut rule) = effective_recurrence(current.recurrence.as_deref(), current.due_at.as_deref(), tz)
+        && rule.freq == helix_core::recurrence::Freq::Monthly
+        && rule.from == helix_core::recurrence::RecurFrom::Due
+    {
+        // The monthly anchor follows a new due date (31st → 15th).
+        rule.month_day = DateTime::parse_from_rfc3339(new_due).ok().map(|d| d.with_timezone(&tz).day() as u8);
+        qb.push(", recurrence = ").push_bind(serde_json::to_string(&rule).unwrap_or_default());
+    }
     if let Some(r) = p.recurrence {
-        qb.push(", recurrence = ").push_bind(clean_recurrence(r)?);
+        // Anchor on the new due date if one is sent, else the current one.
+        let due_ref = match &due_change {
+            Some(new) => new.as_ref().map(|d| d.0.clone()),
+            None => current.due_at.clone(),
+        };
+        qb.push(", recurrence = ").push_bind(clean_recurrence(r, due_ref.as_deref(), tz)?);
     }
     if let Some(e) = p.estimate_minutes {
         qb.push(", estimate_minutes = ").push_bind(clean_estimate(e)?);
@@ -576,7 +616,7 @@ pub async fn update(
         cancel_pending_task_reminders(&state.pool, id).await?;
     }
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
@@ -655,7 +695,7 @@ pub async fn check_add(
     .await?;
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok((StatusCode::CREATED, Json(load(&state.pool, id).await?)))
+    Ok((StatusCode::CREATED, Json(load(&state.pool, state.notifier.timezone(), id).await?)))
 }
 
 pub async fn check_update(
@@ -681,7 +721,7 @@ pub async fn check_update(
     }
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 pub async fn check_delete(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Result<Json<TaskView>, AppError> {
@@ -691,7 +731,7 @@ pub async fn check_delete(State(state): State<AppState>, Path((id, item)): Path<
     }
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 pub async fn check_order(
@@ -721,7 +761,7 @@ pub async fn check_order(
     tx.commit().await?;
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 // ---------- completion + recurrence ----------
@@ -745,27 +785,27 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, id: i64) -> Result<Option<i64>,
     .await?
     .rows_affected();
     let mut next_id = None;
-    let rule = task.recurrence.as_deref().and_then(|r| serde_json::from_str::<Recurrence>(r).ok());
+    let rule = effective_recurrence(task.recurrence.as_deref(), task.due_at.as_deref(), tz);
     if let (1, Some(rule)) = (changed, rule) {
         let now = Utc::now();
-        let base = task
+        let due = task
             .due_at
             .as_deref()
             .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
-            .map(|d| d.with_timezone(&Utc))
-            .unwrap_or(now);
-        if let Some(next_due) = rule.next_after(base, now, tz) {
+            .map(|d| d.with_timezone(&Utc));
+        if let Some(next_due) = rule.next_occurrence(due, now, tz) {
             let (new_id,): (i64,) = sqlx::query_as(
                 "INSERT INTO tasks
                  (title, description, due_at, due_all_day, priority, category, labels, recurrence,
                   estimate_minutes, event_id, status, managed_by_source, origin, position, updated_at)
-                 SELECT title, description, ?, due_all_day, priority, category, labels, recurrence,
+                 SELECT title, description, ?, due_all_day, priority, category, labels, ?,
                         estimate_minutes, NULL, 'open', 0, 'manual', position,
                         strftime('%Y-%m-%dT%H:%M:%SZ','now')
                  FROM tasks WHERE id = ?
                  RETURNING id",
             )
             .bind(next_due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .bind(serde_json::to_string(&rule).unwrap_or_default())
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
@@ -783,4 +823,122 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, id: i64) -> Result<Option<i64>,
     tx.commit().await?;
     cancel_pending_task_reminders(pool, id).await?;
     Ok(next_id)
+}
+
+// ---------- snooze ----------
+
+/// Snooze presets shared by the API (`action: "snooze"`) and ntfy buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snooze {
+    /// +1 h from now.
+    Hour,
+    /// Next 18:00 (today, or tomorrow when it is already past).
+    Evening,
+    /// Tomorrow 08:00.
+    Tomorrow,
+    /// Next Monday 08:00 (a week later when today is Monday).
+    Monday,
+}
+
+impl Snooze {
+    pub fn parse(raw: &str) -> Result<Self, AppError> {
+        match raw {
+            "1h" => Ok(Self::Hour),
+            "evening" => Ok(Self::Evening),
+            "tomorrow" => Ok(Self::Tomorrow),
+            "monday" => Ok(Self::Monday),
+            _ => Err(AppError::bad("report invalide (1h, evening, tomorrow, monday)")),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hour => "dans 1 h",
+            Self::Evening => "ce soir 18:00",
+            Self::Tomorrow => "demain 08:00",
+            Self::Monday => "lundi 08:00",
+        }
+    }
+
+    /// Target time, computed in the calendar timezone.
+    pub fn target(self, now: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+        use chrono::{Duration, Timelike, Weekday};
+        let local = now.with_timezone(&tz);
+        let today = local.date_naive();
+        let at = |d: NaiveDate, h: u32| to_utc(tz, d.and_hms_opt(h, 0, 0).unwrap_or_default()).unwrap_or(now);
+        match self {
+            Self::Hour => (now + Duration::hours(1)).with_second(0).unwrap_or(now + Duration::hours(1)),
+            Self::Evening => {
+                let tonight = at(today, 18);
+                if tonight > now { tonight } else { at(today + Duration::days(1), 18) }
+            }
+            Self::Tomorrow => at(today + Duration::days(1), 8),
+            Self::Monday => {
+                let ahead = (7 - local.weekday().num_days_from_monday()) % 7;
+                let ahead = if ahead == 0 { 7 } else { ahead };
+                debug_assert_eq!((today + Duration::days(ahead as i64)).weekday(), Weekday::Mon);
+                at(today + Duration::days(ahead as i64), 8)
+            }
+        }
+    }
+}
+
+/// Move an active task to `due` (timed), reopen it if kept late, stop
+/// source updates (managed_by_source = 0: on purpose, otherwise the next
+/// sync would put the source's date back and undo the snooze), drop pending
+/// reminders and burn the lead reminder that
+/// would otherwise fire right away for the new date. The overdue push then
+/// comes when the new time passes (dedupe key includes the due time).
+pub async fn reschedule_to(pool: &SqlitePool, tz: Tz, id: i64, due: DateTime<Utc>) -> Result<(), AppError> {
+    let changed = sqlx::query(
+        "UPDATE tasks SET due_at = ?, due_all_day = 0, status = 'open', done_at = NULL,
+         managed_by_source = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+         WHERE id = ? AND status IN ('open', 'late')",
+    )
+    .bind(due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    .bind(id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Err(AppError::bad("cette tâche n'est plus active"));
+    }
+    cancel_pending_task_reminders(pool, id).await?;
+    let days = (due.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive()).num_days();
+    sqlx::query(
+        "INSERT OR IGNORE INTO notifications (task_id, kind, title, status, dedupe_key)
+         SELECT id, 'reminder', 'Reporté : ' || title, 'skipped', ? FROM tasks WHERE id = ?",
+    )
+    .bind(format!("task:{id}:{}:{days}", due.date_naive()))
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TZ: Tz = chrono_tz::Europe::Zurich;
+
+    fn local(s: &str) -> DateTime<Utc> {
+        to_utc(TZ, chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()).unwrap()
+    }
+
+    fn fmt(d: DateTime<Utc>) -> String {
+        d.with_timezone(&TZ).format("%a %d.%m %H:%M").to_string()
+    }
+
+    #[test]
+    fn snooze_presets_in_local_time() {
+        let mon_10 = local("2026-11-30 10:00"); // Monday
+        assert_eq!(fmt(Snooze::Hour.target(mon_10, TZ)), "Mon 30.11 11:00");
+        assert_eq!(fmt(Snooze::Evening.target(mon_10, TZ)), "Mon 30.11 18:00");
+        assert_eq!(fmt(Snooze::Evening.target(local("2026-11-30 19:00"), TZ)), "Tue 01.12 18:00");
+        assert_eq!(fmt(Snooze::Tomorrow.target(mon_10, TZ)), "Tue 01.12 08:00");
+        assert_eq!(fmt(Snooze::Monday.target(mon_10, TZ)), "Mon 07.12 08:00");
+        assert_eq!(fmt(Snooze::Monday.target(local("2026-12-03 23:30"), TZ)), "Mon 07.12 08:00");
+        assert!(Snooze::parse("2h").is_err());
+    }
 }

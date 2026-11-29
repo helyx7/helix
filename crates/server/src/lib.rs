@@ -186,7 +186,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events/{id}/tasks", get(events::linked_tasks))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/tags", get(tasks::tags))
-        .route("/api/tasks/{id}", patch(tasks::update).delete(tasks::delete))
+        .route("/api/tasks/{id}", get(tasks::get).patch(tasks::update).delete(tasks::delete))
         .route("/api/tasks/{id}/action", post(task_action))
         .route("/api/tasks/{id}/checklist", post(tasks::check_add))
         .route("/api/tasks/{id}/checklist/order", put(tasks::check_order))
@@ -642,6 +642,9 @@ async fn patch_item(
 struct TaskActionRequest {
     action: String,
     due_at: Option<String>,
+    /// For `snooze`: 1h | evening | tomorrow | monday.
+    #[serde(default)]
+    preset: Option<String>,
 }
 
 async fn task_action(
@@ -709,10 +712,35 @@ async fn task_action(
                 cancel_pending_task_reminders(&state.pool, id).await?;
             }
         }
+        "snooze" => {
+            require_active_task(&current)?;
+            let preset = tasks::Snooze::parse(req.preset.as_deref().unwrap_or_default())?;
+            let tz = state.notifier.timezone();
+            tasks::reschedule_to(&state.pool, tz, id, preset.target(Utc::now(), tz)).await?;
+        }
+        "reopen" => {
+            // Done or dismissed → open again. Already-active tasks are a no-op.
+            // A repeating task's next occurrence (if any) is kept.
+            if matches!(current.status.as_str(), "done" | "dismissed") {
+                // A source task whose item still exists follows its source
+                // again (title/date updates), like before it was closed.
+                sqlx::query(
+                    "UPDATE tasks SET status = 'open', done_at = NULL,
+                     managed_by_source = CASE
+                         WHEN origin = 'source' AND item_id IS NOT NULL
+                              AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
+                         THEN 1 ELSE managed_by_source END,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+                )
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
+            }
+        }
         _ => return Err(AppError::bad("action de tâche invalide")),
     }
 
-    let task = tasks::load(&state.pool, id).await?;
+    let task = tasks::load(&state.pool, state.notifier.timezone(), id).await?;
     let _ = state.tx.send("refresh".into());
     let mut value = serde_json::to_value(task).map_err(AppError::internal)?;
     value["next_task_id"] = json!(next_task_id);
@@ -1313,30 +1341,20 @@ async fn notification_action(
             format!("Terminé : {}", task.title)
         }
         notifications::ACTION_POSTPONE => {
-            let next = postponed_due(task.due_at.as_deref(), Utc::now(), state.notifier.timezone());
-            sqlx::query(
-                "UPDATE tasks SET due_at = ?, status = 'open', done_at = NULL,
-                 managed_by_source = 0 WHERE id = ?",
-            )
-            .bind(next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-            .bind(task_id)
-            .execute(&state.pool)
-            .await?;
-            // The user just acted on this task: don't push "Demain : …" a
-            // minute later. Burn the reminder key for the new date, if any.
             let tz = state.notifier.timezone();
-            let days = (next.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())
-                .num_days();
-            sqlx::query(
-                "INSERT OR IGNORE INTO notifications (task_id, kind, title, status, dedupe_key)
-                 VALUES (?, 'reminder', ?, 'skipped', ?)",
-            )
-            .bind(task_id)
-            .bind(format!("Reporté : {}", task.title))
-            .bind(format!("task:{task_id}:{}:{days}", next.date_naive()))
-            .execute(&state.pool)
-            .await?;
+            let next = postponed_due(task.due_at.as_deref(), Utc::now(), tz);
+            tasks::reschedule_to(&state.pool, tz, task_id, next).await?;
             format!("Reporté d'un jour : {}", task.title)
+        }
+        notifications::ACTION_SNOOZE_HOUR | notifications::ACTION_SNOOZE_TOMORROW => {
+            let tz = state.notifier.timezone();
+            let preset = if action == notifications::ACTION_SNOOZE_HOUR {
+                tasks::Snooze::Hour
+            } else {
+                tasks::Snooze::Tomorrow
+            };
+            tasks::reschedule_to(&state.pool, tz, task_id, preset.target(Utc::now(), tz)).await?;
+            format!("Reporté {} : {}", preset.label(), task.title)
         }
         _ => return Err(AppError::bad("action inconnue")),
     };
@@ -1382,11 +1400,22 @@ async fn stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// Compare secrets without an early exit on the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u64;
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as u64;
+    }
+    diff == 0 && !b.is_empty()
+}
+
 async fn calendar_feed(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Response, AppError> {
-    if token != state.cfg.calendar.token {
+    if !constant_time_eq(token.as_bytes(), state.cfg.calendar.token.as_bytes()) {
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
@@ -1413,7 +1442,7 @@ async fn calendar_feed(
             rrule: e.rrule,
         });
     }
-    let body = helix_core::ics::calendar("Helix", &events);
+    let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
     Ok((
         [(header::CONTENT_TYPE, "text/calendar; charset=utf-8")],
         body,
@@ -1460,6 +1489,14 @@ async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constant_time_eq_matches_only_equal_secrets() {
+        assert!(constant_time_eq(b"abc123", b"abc123"));
+        assert!(!constant_time_eq(b"abc124", b"abc123"));
+        assert!(!constant_time_eq(b"abc", b"abc123"));
+        assert!(!constant_time_eq(b"", b""));
+    }
 
     fn utc(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)

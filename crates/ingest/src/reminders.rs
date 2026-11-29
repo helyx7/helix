@@ -9,7 +9,7 @@ use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::config::parse_hhmm;
-use helix_core::notifications::{self as store, ACTION_COMPLETE, ACTION_POSTPONE};
+use helix_core::notifications::{self as store, ACTION_COMPLETE, ACTION_SNOOZE_HOUR, ACTION_SNOOZE_TOMORROW};
 use helix_notify::{local_to_utc, Action, Delivery, Notice, Notifier};
 use sqlx::SqlitePool;
 
@@ -27,6 +27,12 @@ pub fn task_link(base_url: &str, task_id: i64) -> String {
 
 pub fn today_link(base_url: &str) -> String {
     format!("{}/?view=today", base_url.trim_end_matches('/'))
+}
+
+/// Dedupe key of the overdue push. Whole seconds, UTC, "+00:00": migration
+/// 0008 builds the same string in SQL, keep both in sync.
+pub fn overdue_key(task_id: i64, due: DateTime<Utc>) -> String {
+    format!("task:{task_id}:{}:overdue", due.format("%Y-%m-%dT%H:%M:%S+00:00"))
 }
 
 /// True when a task due in `days_until` days should produce a reminder.
@@ -128,8 +134,9 @@ pub async fn enqueue_due_reminders_at(
                 due_local.format("%d.%m à %H:%M")
             ))
             .bind(&click)
-            // Key format kept from 0002 so upgrading never re-sends.
-            .bind(format!("task:{task_id}:{}:overdue", due_utc.date_naive()))
+            // Full due time in the key: a task snoozed to later the same
+            // day gets its own push when the new time passes.
+            .bind(overdue_key(task_id, due_utc))
             .execute(pool)
             .await?;
             created += result.rows_affected() as usize;
@@ -347,34 +354,37 @@ async fn notice_for_row(
         notice = notice.tag(tag);
     }
     let click = row.click.clone().unwrap_or_else(|| format!("{base}/"));
-    notice = notice
-        .click(click.clone())
-        .action(Action::View { label: "Ouvrir".into(), url: click, clear: true });
+    notice = notice.click(click.clone());
 
+    // ntfy shows 3 buttons max. Task pushes: Terminer, +1 h, Demain 8h (the
+    // notification itself opens Helix). Others: Ouvrir.
     let task_kind = matches!(row.kind.as_str(), "reminder" | "overdue");
+    let mut task_buttons = false;
     if let (true, Some(task_id)) = (task_kind, row.task_id)
         && notifier.config().ntfy_actions
         && notifier.ntfy_configured()
     {
-        {
-            let active: Option<(i64,)> =
-                sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
-                    .bind(task_id)
-                    .fetch_optional(pool)
-                    .await?;
-            if active.is_some() {
-                let url = format!("{base}/api/notifications/action");
-                for (label, action) in [("Terminer", ACTION_COMPLETE), ("Reporter d'un jour", ACTION_POSTPONE)] {
-                    let token = store::create_action_token(pool, task_id, action).await?;
-                    notice = notice.action(Action::Http {
-                        label: label.into(),
-                        url: url.clone(),
-                        body: serde_json::json!({ "token": token }).to_string(),
-                        clear: true,
-                    });
-                }
+        let active: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
+                .bind(task_id)
+                .fetch_optional(pool)
+                .await?;
+        if active.is_some() {
+            let url = format!("{base}/api/notifications/action");
+            for (label, action) in [("Terminer", ACTION_COMPLETE), ("+1 h", ACTION_SNOOZE_HOUR), ("Demain 8h", ACTION_SNOOZE_TOMORROW)] {
+                let token = store::create_action_token(pool, task_id, action).await?;
+                notice = notice.action(Action::Http {
+                    label: label.into(),
+                    url: url.clone(),
+                    body: serde_json::json!({ "token": token }).to_string(),
+                    clear: true,
+                });
             }
+            task_buttons = true;
         }
+    }
+    if !task_buttons {
+        notice = notice.action(Action::View { label: "Ouvrir".into(), url: click, clear: true });
     }
     Ok(notice)
 }
@@ -596,11 +606,14 @@ pub async fn enqueue_event_reminders(
         let from = now - Duration::minutes(15) + lead;
         let to = horizon + lead;
         let starts: Vec<DateTime<Utc>> = match rrule.as_deref().map(|r| helix_core::recurrence::RRule::parse(r, tz)) {
-            Some(Ok(rule)) => rule
-                .occurrences(start, Duration::zero(), tz, from, to, 50)
-                .into_iter()
-                .collect(),
-            _ => vec![start],
+            Some(Ok(rule)) => rule.occurrences(start, Duration::zero(), tz, from, to, 50),
+            // Unsupported rule: we cannot know when it happens, so no
+            // reminder at all rather than a misleading one for the first date.
+            Some(Err(e)) => {
+                helix_core::recurrence::warn_unsupported_once(id, &e);
+                continue;
+            }
+            None => vec![start],
         };
         for occ in starts {
             let remind_at = occ - lead;
@@ -766,6 +779,49 @@ mod tests {
         assert!(!reminder_due(-2, &leads));
     }
 
+    #[tokio::test]
+    async fn migration_0008_prevents_a_second_overdue_push_after_upgrade() {
+        use sqlx::migrate::Migrator;
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        let full = sqlx::migrate!("../core/migrations");
+        let before = Migrator {
+            migrations: std::borrow::Cow::Owned(full.migrations.iter().filter(|m| m.version < 8).cloned().collect()),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+
+        // Overdue tasks pushed with the old (date-only) key, in the formats the
+        // API ("Z") and the engine ("+00:00", other offsets) store.
+        let due_z = (Utc::now() - Duration::hours(3)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let due_plus = (Utc::now() - Duration::hours(5)).to_rfc3339();
+        let due_off = (Utc::now() - Duration::hours(2)).with_timezone(&chrono_tz::Europe::Zurich).to_rfc3339();
+        for (id, due) in [(1, &due_z), (2, &due_plus), (3, &due_off)] {
+            sqlx::query("INSERT INTO tasks (id, title, due_at, status) VALUES (?, 'T', ?, 'open')").bind(id).bind(due).execute(&pool).await.unwrap();
+            let utc = DateTime::parse_from_rfc3339(due).unwrap().with_timezone(&Utc);
+            sqlx::query("INSERT INTO notifications (task_id, kind, title, status, dedupe_key) VALUES (?, 'overdue', 'x', 'sent', ?)")
+                .bind(id)
+                .bind(format!("task:{id}:{}:overdue", utc.date_naive()))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        // Overdue but never pushed (server was off): must still get its push.
+        sqlx::query("INSERT INTO tasks (id, title, due_at, status) VALUES (4, 'Jamais', ?, 'open')")
+            .bind((Utc::now() - Duration::hours(1)).to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        full.run(&pool).await.unwrap();
+        let mut cfg = NotificationsConfig::default();
+        cfg.quiet_start.clear();
+        cfg.quiet_end.clear();
+        let notifier = Notifier::with_timezone(cfg, "Europe/Zurich");
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 1);
+        let (task,): (i64,) = sqlx::query_as("SELECT task_id FROM notifications WHERE status = 'pending'").fetch_one(&pool).await.unwrap();
+        assert_eq!(task, 4);
+    }
+
     #[test]
     fn digest_window_handles_midnight_wrap() {
         let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
@@ -797,11 +853,11 @@ mod tests {
         assert!(v["priority"].as_i64().unwrap() >= 4);
         assert_eq!(v["click"], format!("{BASE}/?task={id}"));
         let actions = v["actions"].as_array().unwrap();
-        assert_eq!(actions.len(), 3);
-        assert_eq!(actions[0]["label"], "Ouvrir");
-        assert_eq!(actions[1]["label"], "Terminer");
-        assert_eq!(actions[1]["url"], format!("{BASE}/api/notifications/action"));
-        let body: Value = serde_json::from_str(actions[1]["body"].as_str().unwrap()).unwrap();
+        let labels: Vec<&str> = actions.iter().map(|a| a["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["Terminer", "+1 h", "Demain 8h"]);
+        assert!(actions.iter().all(|a| a["action"] == "http"));
+        assert_eq!(actions[0]["url"], format!("{BASE}/api/notifications/action"));
+        let body: Value = serde_json::from_str(actions[0]["body"].as_str().unwrap()).unwrap();
         let token = body["token"].as_str().unwrap();
         assert_eq!(
             store::redeem_action_token(&pool, token).await.unwrap(),
