@@ -92,6 +92,47 @@ pub async fn enqueue_due_reminders_at(
     let leads = notifier.settings().lead_days;
     let horizon = leads.iter().copied().max().unwrap_or(0).max(0);
 
+    // User-chosen snoozes ("reporter") fire at their exact time, whatever the
+    // configured lead days. The row is cleared once the push is queued so a
+    // later cycle cannot repeat it.
+    let mut created = 0usize;
+    let snoozed: Vec<(i64, Option<i64>, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, item_id, title, due_at, remind_at FROM tasks
+         WHERE status IN ('open', 'late') AND remind_at IS NOT NULL
+           AND julianday(remind_at) <= julianday(?)
+         ORDER BY julianday(remind_at) LIMIT 100",
+    )
+    .bind(now.to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    for (task_id, item_id, title, due_at, remind_at) in snoozed {
+        let due_text = due_at
+            .as_deref()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|due| due.with_timezone(&tz).format("%d.%m %H:%M").to_string())
+            .unwrap_or_else(|| "sans échéance".into());
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO notifications
+             (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
+             VALUES (?, ?, 'reminder', ?, ?, 'ntfy', 4, 'alarm_clock', ?, ?, 'pending')",
+        )
+        .bind(item_id)
+        .bind(task_id)
+        .bind(format!("Rappel : {title}"))
+        .bind(format!("Tu as demandé ce rappel. Échéance : {due_text}."))
+        .bind(task_link(base_url, task_id))
+        .bind(format!("task:{task_id}:remind:{remind_at}"))
+        .execute(pool)
+        .await?;
+        created += result.rows_affected() as usize;
+        sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = ? AND remind_at = ?")
+            .bind(task_id)
+            .bind(remind_at)
+            .execute(pool)
+            .await?;
+    }
+
     let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
         "SELECT id, item_id, title, due_at FROM tasks
          WHERE status = 'open' AND due_at IS NOT NULL
@@ -105,7 +146,6 @@ pub async fn enqueue_due_reminders_at(
     .await?;
 
     let today = now.with_timezone(&tz).date_naive();
-    let mut created = 0usize;
     for (task_id, item_id, title, due_at) in rows {
         let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
             continue;
@@ -871,5 +911,31 @@ mod tests {
                 .unwrap();
         assert_eq!(rows[0], (id, "test".into(), "sent".into()));
         assert_eq!(rows[1].2, "failed");
+    }
+
+    #[tokio::test]
+    async fn snoozed_task_sends_its_reminder_at_the_chosen_time() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let (task_id,): (i64,) = sqlx::query_as(
+            "INSERT INTO tasks (title, due_at, remind_at, status)
+             VALUES ('Dossier à reprendre', ?, ?, 'late') RETURNING id",
+        )
+        .bind((Utc::now() - Duration::days(1)).to_rfc3339())
+        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 1);
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 0);
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (1, 0));
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let v = &seen[0].1;
+        assert!(v["priority"].as_i64().unwrap() >= 4);
+        assert_eq!(v["click"], format!("{BASE}/?task={task_id}"));
+        assert!(v["message"].as_str().unwrap().contains("Dossier à reprendre"));
     }
 }
