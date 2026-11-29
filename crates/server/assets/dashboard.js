@@ -445,6 +445,7 @@
     const seq = ++state.refreshSeq;
     const main = root.querySelector(".app-main");
     const scrollTop = main ? main.scrollTop : 0;
+    const focusKey = quiet ? focusSignature(document.activeElement) : null;
     state.quietRefresh = quiet;
     const loaders = {
       today: viewToday,
@@ -460,6 +461,7 @@
       if (seq !== state.refreshSeq) return;
       hidePendingRows();
       if (quiet && main) main.scrollTop = scrollTop;
+      if (focusKey) restoreFocus(focusKey);
     } catch (failure) {
       if (seq !== state.refreshSeq) return;
       // A failed background update keeps what is on screen; only a view the user opened shows the error page.
@@ -471,6 +473,33 @@
     } finally {
       if (seq === state.refreshSeq) state.quietRefresh = false;
     }
+  }
+
+  // A re-render replaces the DOM: remember which control had focus (by its row and
+  // its handler or name) so a keyboard user stays on the same switch or button.
+  function focusSignature(element) {
+    const view = document.getElementById("pageView");
+    if (!element || !view || !view.contains(element) || element === view) return null;
+    const row = element.closest("[data-source-id], [data-task-id], [data-event-id], section[id]");
+    return {
+      row: row ? `[${row.dataset.sourceId ? "data-source-id" : row.dataset.taskId ? "data-task-id" : row.dataset.eventId ? "data-event-id" : "id"}="${row.dataset.sourceId || row.dataset.taskId || row.dataset.eventId || row.id}"]` : null,
+      tag: element.tagName,
+      name: element.getAttribute("name"),
+      handler: element.getAttribute("onchange") || element.getAttribute("onclick"),
+      text: element.textContent.trim().slice(0, 40),
+    };
+  }
+
+  function restoreFocus(key) {
+    const view = document.getElementById("pageView");
+    if (!view || (document.activeElement && document.activeElement !== document.body && view.contains(document.activeElement))) return;
+    const scope = key.row ? view.querySelector(key.row) : view;
+    if (!scope) return;
+    const candidates = [...scope.querySelectorAll(key.tag)];
+    const match = candidates.find((el) => key.handler && (el.getAttribute("onchange") || el.getAttribute("onclick")) === key.handler)
+      || candidates.find((el) => key.name && el.getAttribute("name") === key.name)
+      || candidates.find((el) => key.text && el.textContent.trim().slice(0, 40) === key.text);
+    match?.focus({ preventScroll: true });
   }
 
   // Runs a background refresh that was skipped while the user was editing.
@@ -936,6 +965,7 @@
       api("/api/tasks?view=all"),
       state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
     ]);
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.categories = categories;
     state.allTasks = tasks;
     const caps = taskCaps(tasks);
@@ -1437,19 +1467,23 @@
     const status = sheet.querySelector("#taskSheetStatus");
     const error = sheet.querySelector("#taskSheetError");
     let saving = Promise.resolve();
+    let pending = 0;
     let changed = false;
     const patch = (body, label = "Enregistré.") => {
       error.textContent = "";
       status.textContent = "Enregistrement…";
+      pending += 1;
       saving = saving.then(async () => {
         try {
           const updated = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body) });
           if (updated && updated.id) Object.assign(task, updated);
           changed = true;
-          status.textContent = label;
+          if (pending === 1) status.textContent = label;
         } catch (failure) {
           status.textContent = "";
           error.textContent = failure.message;
+        } finally {
+          pending -= 1;
         }
       });
       return saving;
@@ -2383,8 +2417,10 @@
     // Unsaved edits pause background refreshes (see userIsEditing).
     form.addEventListener("input", (event) => { if (event.target.matches(TEXT_FIELDS)) form.dataset.dirty = "1"; });
     let saving = Promise.resolve();
-    const status = document.getElementById("notifySaveStatus");
-    const error = document.getElementById("notifyFormError");
+    let pending = 0;
+    // Looked up when needed: a background re-render may have replaced the form.
+    const status = { set textContent(text) { const node = document.getElementById("notifySaveStatus"); if (node) node.textContent = text; } };
+    const error = { set textContent(text) { const node = document.getElementById("notifyFormError"); if (node) node.textContent = text; } };
     // Validates the whole form and saves it; called on every committed change.
     const save = () => {
       const values = new FormData(form);
@@ -2409,14 +2445,19 @@
       const body = { lead_days: parts.map(Number), quiet_start: quietStart, quiet_end: quietEnd };
       if (!form.elements.digest_time.disabled && values.get("digest_time")) body.digest_time = String(values.get("digest_time"));
       status.textContent = "Enregistrement…";
+      pending += 1;
       saving = saving.then(async () => {
         try {
           await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify(body) });
-          delete form.dataset.dirty;
-          status.textContent = "Enregistré.";
+          if (pending === 1) {
+            delete form.dataset.dirty;
+            status.textContent = "Enregistré.";
+          }
         } catch (failure) {
           status.textContent = "";
           error.textContent = failure.message;
+        } finally {
+          pending -= 1;
         }
       });
     };
@@ -2457,6 +2498,7 @@
       await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify({ [key]: wanted }) });
       const label = { desktop: "Notifications du bureau", digest_enabled: "Résumé quotidien", ntfy_actions: "Boutons dans la notification" }[key] || "Rappels ntfy";
       toast(`${label} ${wanted ? "activés" : "en pause"}.`);
+      input.disabled = false;
       await refresh({ quiet: true });
     } catch (failure) {
       input.checked = !wanted;
