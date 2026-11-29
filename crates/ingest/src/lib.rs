@@ -10,6 +10,7 @@ use tokio::sync::broadcast;
 
 pub mod manage;
 pub mod reminders;
+pub mod scheduler;
 pub mod sources;
 
 pub use reminders::{
@@ -59,6 +60,11 @@ fn open_lock_file(data_dir: &Path) -> std::io::Result<std::fs::File> {
 impl Engine {
     pub fn new(cfg: Arc<Config>, pool: SqlitePool, notifier: Notifier, tx: broadcast::Sender<String>) -> Self {
         Self { cfg, pool, notifier, tx, sync_lock: Arc::new(tokio::sync::Mutex::new(())) }
+    }
+
+    /// True while a sync runs in this process.
+    pub fn is_syncing(&self) -> bool {
+        self.sync_lock.try_lock().is_err()
     }
 
     /// Take the sync lock without waiting (`None` = a sync is running here
