@@ -1,0 +1,451 @@
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request, Response, StatusCode};
+use chrono::{Duration, Utc};
+use helix_core::{auth, config::Config};
+use helix_server::{build_state, router, AppState};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tower::ServiceExt;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("helix-manage-api-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct App {
+    state: AppState,
+    router: axum::Router,
+    cookie: String,
+}
+
+impl App {
+    async fn new(temp: &TestDir) -> Self {
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = temp.0.join("data");
+        cfg.notifications.desktop = false;
+        cfg.notifications.ntfy_topic.clear();
+        cfg.calendar.token = "test-calendar-token".into();
+        let state = build_state(cfg).await.unwrap();
+        auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+        let router = router(state.clone());
+        let mut app = App { state, router, cookie: String::new() };
+        let login = app.raw("POST", "/api/login", Some(json!({"username":"u","password":"test-password-123"})), false).await;
+        app.cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+        app
+    }
+
+    async fn raw(&self, method: &str, uri: &str, body: Option<Value>, auth: bool) -> Response<Body> {
+        let mut req = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+        if auth {
+            req = req.header(header::COOKIE, &self.cookie);
+        }
+        let bytes = body.map(|v| v.to_string()).unwrap_or_default();
+        self.router.clone().oneshot(req.body(Body::from(bytes)).unwrap()).await.unwrap()
+    }
+
+    async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let r = self.raw(method, uri, body, true).await;
+        let status = r.status();
+        let bytes = to_bytes(r.into_body(), usize::MAX).await.unwrap();
+        let v = serde_json::from_slice(&bytes).unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, v)
+    }
+
+    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let (s, v) = self.call(method, uri, body).await;
+        assert!(s.is_success(), "{method} {uri} → {s}: {v}");
+        v
+    }
+
+    async fn bad(&self, method: &str, uri: &str, body: Value) -> String {
+        let (s, v) = self.call(method, uri, Some(body)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{method} {uri}: {v}");
+        v["error"].as_str().unwrap_or_default().to_string()
+    }
+}
+
+fn ids(v: &Value) -> Vec<i64> {
+    v.as_array().unwrap().iter().map(|t| t["id"].as_i64().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn new_routes_require_login() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    for (m, uri) in [
+        ("GET", "/api/tasks"),
+        ("POST", "/api/tasks"),
+        ("GET", "/api/tasks/tags"),
+        ("PATCH", "/api/tasks/1"),
+        ("DELETE", "/api/tasks/1"),
+        ("POST", "/api/tasks/1/checklist"),
+        ("PATCH", "/api/tasks/1/checklist/1"),
+        ("DELETE", "/api/tasks/1/checklist/1"),
+        ("PUT", "/api/tasks/1/checklist/order"),
+        ("GET", "/api/events"),
+        ("POST", "/api/events"),
+        ("GET", "/api/events/1"),
+        ("PATCH", "/api/events/1"),
+        ("DELETE", "/api/events/1"),
+        ("GET", "/api/events/1/tasks"),
+        ("GET", "/api/sync/settings"),
+        ("PUT", "/api/sync/settings"),
+        ("POST", "/api/notes"),
+        ("DELETE", "/api/notes/1"),
+    ] {
+        let r = app.raw(m, uri, Some(json!({})), false).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "{m} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn task_crud_with_rich_fields() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+
+    let t = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({
+                "title": "  Réviser le chapitre 3 ",
+                "description": "## Plan\n- lire\n- résumer",
+                "due_date": "2026-12-10",
+                "priority": 3,
+                "category": "École",
+                "tags": ["maths", "#Examen", "maths", " "],
+                "estimate_minutes": 90,
+                "checklist": [{"text": "Lire"}, {"text": "Fiches", "done": true}]
+            })),
+        )
+        .await;
+    let id = t["id"].as_i64().unwrap();
+    assert_eq!(t["title"], "Réviser le chapitre 3");
+    assert_eq!(t["due_all_day"], true);
+    assert_eq!(t["due_at"], "2026-12-10T22:59:00Z"); // 23:59 Zurich
+    assert_eq!(t["tags"], json!(["maths", "Examen"]));
+    assert_eq!(t["origin"], "manual");
+    assert_eq!(t["deletable"], true);
+    assert_eq!((t["checklist_done"].as_i64(), t["checklist_total"].as_i64()), (Some(1), Some(2)));
+
+    // Validation.
+    assert!(app.bad("POST", "/api/tasks", json!({"title":"x","priority":4})).await.contains("priorité"));
+    app.bad("POST", "/api/tasks", json!({"title":""})).await;
+    app.bad("POST", "/api/tasks", json!({"title":"x","due_at":"2026-12-10T10:00:00Z","due_date":"2026-12-10"})).await;
+    app.bad("POST", "/api/tasks", json!({"title":"x","recurrence":{"freq":"daily","interval":0}})).await;
+    app.bad("POST", "/api/tasks", json!({"title":"x","unknown":1})).await;
+    app.bad("POST", "/api/tasks", json!({"title":"x","event_id":999})).await;
+
+    // PATCH: set and clear.
+    let p = app
+        .ok(
+            "PATCH",
+            &format!("/api/tasks/{id}"),
+            Some(json!({"due_at":"2026-12-11T08:00:00+01:00","description":null,"tags":["bac"],"priority":1})),
+        )
+        .await;
+    assert_eq!(p["due_at"], "2026-12-11T07:00:00Z");
+    assert_eq!(p["due_all_day"], false);
+    assert_eq!(p["description"], Value::Null);
+    assert_eq!(p["tags"], json!(["bac"]));
+    let cleared = app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"due_at":null,"category":null}))).await;
+    assert_eq!((cleared["due_at"].clone(), cleared["category"].clone()), (Value::Null, Value::Null));
+    app.bad("PATCH", &format!("/api/tasks/{id}"), json!({"priority":9})).await;
+
+    // DELETE: manual yes, synced no.
+    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (500, 'Synchro', 'source')").execute(&app.state.pool).await.unwrap();
+    assert!(app.bad("DELETE", "/api/tasks/500", json!({})).await.contains("synchronisée"));
+    app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
+    assert_eq!(app.call("PATCH", &format!("/api/tasks/{id}"), Some(json!({"title":"x"}))).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn task_filters_search_and_sorting() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let mk = |title: &str, extra: Value| {
+        let mut body = json!({ "title": title });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        body
+    };
+    let a = app.ok("POST", "/api/tasks", Some(mk("Alpha 50%", json!({"priority":3,"tags":["urgent"],"category":"Travail","due_at":"2026-12-01T10:00:00Z"})))).await["id"].as_i64().unwrap();
+    let b = app.ok("POST", "/api/tasks", Some(mk("Bravo", json!({"priority":1,"description":"contient le mot clé","due_at":"2026-12-20T10:00:00Z"})))).await["id"].as_i64().unwrap();
+    let c = app.ok("POST", "/api/tasks", Some(mk("Charlie", json!({"priority":2,"tags":["Urgent","perso"]})))).await["id"].as_i64().unwrap();
+    app.ok("POST", &format!("/api/tasks/{b}/action"), Some(json!({"action":"complete"}))).await;
+
+    assert_eq!(ids(&app.ok("GET", "/api/tasks", None).await), vec![a, c]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=done", None).await), vec![b]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&sort=title&order=desc", None).await), vec![c, b, a]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&priority_min=2&sort=priority", None).await), vec![a, c]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?tag=urgent", None).await), vec![a, c]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?category=Travail", None).await), vec![a]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&q=mot%20cl%C3%A9", None).await), vec![b]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?q=50%25", None).await), vec![a]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&due_from=2026-12-10&due_to=2026-12-31", None).await), vec![b]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?has_due=false", None).await), vec![c]);
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?view=history", None).await), vec![b]);
+    app.bad("GET", "/api/tasks?status=nope", json!({})).await;
+    app.bad("GET", "/api/tasks?sort=nope", json!({})).await;
+
+    let tags = app.ok("GET", "/api/tasks/tags", None).await;
+    assert_eq!(tags[0]["count"], 2);
+    assert_eq!(tags[0]["tag"].as_str().unwrap().to_lowercase(), "urgent");
+    assert_eq!(tags.as_array().unwrap().len(), 2);
+
+    // Manual ordering.
+    app.ok("PATCH", &format!("/api/tasks/{c}"), Some(json!({"position": -1}))).await;
+    assert_eq!(ids(&app.ok("GET", "/api/tasks?sort=manual", None).await), vec![c, a]);
+}
+
+#[tokio::test]
+async fn checklist_add_toggle_reorder_delete() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Valise"}))).await["id"].as_i64().unwrap();
+    let base = format!("/api/tasks/{id}/checklist");
+    app.ok("POST", &base, Some(json!({"text":"Passeport"}))).await;
+    app.ok("POST", &base, Some(json!({"text":"Chargeur"}))).await;
+    let t = app.ok("POST", &base, Some(json!({"text":"Billets"}))).await;
+    let items: Vec<i64> = t["checklist"].as_array().unwrap().iter().map(|c| c["id"].as_i64().unwrap()).collect();
+    assert_eq!(items.len(), 3);
+    app.bad("POST", &base, json!({"text":"  "})).await;
+
+    let t = app.ok("PATCH", &format!("{base}/{}", items[1]), Some(json!({"done":true}))).await;
+    assert_eq!(t["checklist_done"], 1);
+    let order = vec![items[2], items[0], items[1]];
+    let t = app.ok("PUT", &format!("{base}/order"), Some(json!({"ids": order}))).await;
+    let texts: Vec<&str> = t["checklist"].as_array().unwrap().iter().map(|c| c["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["Billets", "Passeport", "Chargeur"]);
+    app.bad("PUT", &format!("{base}/order"), json!({"ids":[items[0]]})).await;
+
+    let t = app.ok("DELETE", &format!("{base}/{}", items[0]), None).await;
+    assert_eq!(t["checklist_total"], 2);
+    assert_eq!(app.call("DELETE", &format!("{base}/{}", items[0]), None).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn completing_a_recurring_task_creates_the_next_occurrence() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let due = (Utc::now() - Duration::days(2)).to_rfc3339();
+    let t = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({
+                "title": "Arroser les plantes",
+                "due_at": due,
+                "recurrence": {"freq":"weekly","interval":1},
+                "checklist": [{"text":"Salon","done":true}],
+                "tags": ["maison"]
+            })),
+        )
+        .await;
+    let id = t["id"].as_i64().unwrap();
+    let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+    assert_eq!(done["status"], "done");
+    let next_id = done["next_task_id"].as_i64().expect("next occurrence");
+
+    let next = app.ok("GET", "/api/tasks?status=open", None).await;
+    let next = next.as_array().unwrap().iter().find(|t| t["id"] == next_id).unwrap().clone();
+    let next_due = chrono::DateTime::parse_from_rfc3339(next["due_at"].as_str().unwrap()).unwrap();
+    assert!(next_due > Utc::now());
+    assert!(next_due < Utc::now() + Duration::days(7));
+    assert_eq!(next["checklist_done"], 0);
+    assert_eq!(next["checklist_total"], 1);
+    assert_eq!(next["tags"], json!(["maison"]));
+    assert_eq!(next["recurrence"]["freq"], "weekly");
+
+    // Completing twice does not spawn twice; a plain task has no next.
+    let again = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+    assert_eq!(again["next_task_id"], Value::Null);
+    let plain = app.ok("POST", "/api/tasks", Some(json!({"title":"Une fois"}))).await["id"].as_i64().unwrap();
+    let d = app.ok("POST", &format!("/api/tasks/{plain}/action"), Some(json!({"action":"complete"}))).await;
+    assert_eq!(d["next_task_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn manual_events_crud_and_recurring_expansion() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let e = app
+        .ok(
+            "POST",
+            "/api/events",
+            Some(json!({
+                "title": "Cours de piano",
+                "start_at": "2026-12-01T17:00:00+01:00",
+                "end_at": "2026-12-01T18:00:00+01:00",
+                "location": "Conservatoire",
+                "color": "#FF5268",
+                "rrule": "freq=weekly;byday=TU,TH;count=4",
+                "reminder_minutes": 30
+            })),
+        )
+        .await;
+    let id = e["id"].as_i64().unwrap();
+    assert_eq!(e["manual"], true);
+    assert_eq!(e["rrule"], "FREQ=WEEKLY;BYDAY=TU,TH;COUNT=4");
+    assert_eq!(e["color"], "#ff5268");
+
+    let list = app.ok("GET", "/api/events?from=2026-11-30&to=2026-12-31", None).await;
+    let starts: Vec<&str> = list.as_array().unwrap().iter().map(|o| o["occurrence_start"].as_str().unwrap()).collect();
+    assert_eq!(starts, ["2026-12-01T16:00:00Z", "2026-12-03T16:00:00Z", "2026-12-08T16:00:00Z", "2026-12-10T16:00:00Z"]);
+    assert_eq!(list[1]["occurrence_end"], "2026-12-03T17:00:00Z");
+
+    // All-day.
+    let day = app.ok("POST", "/api/events", Some(json!({"title":"Vacances","start_at":"2026-12-24","end_at":"2026-12-26"}))).await;
+    assert_eq!(day["all_day"], true);
+    assert_eq!(day["end_at"], "2026-12-26T23:00:00Z");
+
+    app.bad("POST", "/api/events", json!({"title":"x","start_at":"demain"})).await;
+    app.bad("POST", "/api/events", json!({"title":"x","start_at":"2026-12-01T10:00:00Z","rrule":"FREQ=YEARLY"})).await;
+    app.bad("POST", "/api/events", json!({"title":"x","start_at":"2026-12-01T10:00:00Z","color":"rouge"})).await;
+    app.bad("POST", "/api/events", json!({"title":"x","start_at":"2026-12-01T10:00:00Z","end_at":"2026-12-01T09:00:00Z"})).await;
+
+    let p = app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"title":"Piano","rrule":null,"location":null}))).await;
+    assert_eq!((p["title"].as_str(), p["rrule"].clone(), p["location"].clone()), (Some("Piano"), Value::Null, Value::Null));
+
+    app.ok("DELETE", &format!("/api/events/{id}"), None).await;
+    assert_eq!(app.call("GET", &format!("/api/events/{id}"), None).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at) VALUES (7, 'moodle-1', 'Examen', '2026-12-15T08:00:00Z', '2026-12-15T10:00:00Z')")
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+    let msg = app.bad("PATCH", "/api/events/7", json!({"title":"Autre"})).await;
+    assert!(msg.contains("synchronisé"));
+    app.bad("DELETE", "/api/events/7", json!({})).await;
+    let p = app.ok("PATCH", "/api/events/7", Some(json!({"note":"Prendre la calculatrice","reminder_minutes":60,"color":"#00aa00"}))).await;
+    assert_eq!((p["note"].as_str(), p["reminder_minutes"].as_i64(), p["editable"].as_bool()), (Some("Prendre la calculatrice"), Some(60), Some(false)));
+
+    let manual = app.ok("POST", "/api/events", Some(json!({"title":"Réunion projet","start_at":"2026-12-16T09:00:00Z","description":"Ordre du jour"}))).await;
+    let feed = app.raw("GET", "/cal/test-calendar-token/helix.ics", None, false).await;
+    let ics = String::from_utf8(to_bytes(feed.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert!(ics.contains("SUMMARY:Réunion projet"), "{ics}");
+    assert!(ics.contains(manual["uid"].as_str().unwrap()));
+    assert!(ics.contains("SUMMARY:Examen"));
+
+    app.ok("PATCH", "/api/events/7", Some(json!({"hidden":true}))).await;
+    let list = app.ok("GET", "/api/events?from=2026-12-01&to=2026-12-31", None).await;
+    assert!(list.as_array().unwrap().iter().all(|e| e["id"] != 7));
+    let all = app.ok("GET", "/api/events?from=2026-12-01&to=2026-12-31&include_hidden=true", None).await;
+    assert!(all.as_array().unwrap().iter().any(|e| e["id"] == 7 && e["hidden"] == true));
+    let feed = app.raw("GET", "/cal/test-calendar-token/helix.ics", None, false).await;
+    let ics = String::from_utf8(to_bytes(feed.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert!(!ics.contains("SUMMARY:Examen"));
+}
+
+#[tokio::test]
+async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let start = Utc::now() + Duration::minutes(40);
+    let id = app
+        .ok("POST", "/api/events", Some(json!({"title":"Dentiste","start_at":start.to_rfc3339(),"location":"Rue 3","reminder_minutes":30})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let pool = &app.state.pool;
+    let notifier = &app.state.notifier;
+    let n = helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", Utc::now()).await.unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", Utc::now()).await.unwrap(), 0);
+    let (kind, title, body, click, scheduled, event_id): (String, String, String, String, String, i64) = sqlx::query_as(
+        "SELECT kind, title, body, click, scheduled_at, event_id FROM notifications",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), title.as_str(), event_id), ("event", "Bientôt : Dentiste", id));
+    assert!(body.contains("dans 30 min") && body.contains("Rue 3"), "{body}");
+    assert_eq!(click, format!("https://h.test/?event={id}"));
+    let at = chrono::DateTime::parse_from_rfc3339(&scheduled).unwrap();
+    assert!((at.with_timezone(&Utc) - (start - Duration::minutes(30))).num_seconds().abs() <= 1);
+
+    app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"reminder_minutes":null}))).await;
+    let (pending,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'").fetch_one(pool).await.unwrap();
+    assert_eq!(pending, 0);
+    assert_eq!(helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", Utc::now()).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn tasks_link_to_events() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let ev = app.ok("POST", "/api/events", Some(json!({"title":"Présentation","start_at":"2026-12-20T14:00:00Z"}))).await["id"].as_i64().unwrap();
+    let task = app.ok("POST", "/api/tasks", Some(json!({"title":"Préparer les slides","event_id":ev}))).await["id"].as_i64().unwrap();
+    let linked = app.ok("GET", &format!("/api/events/{ev}/tasks"), None).await;
+    assert_eq!(ids(&linked), vec![task]);
+    assert_eq!(ids(&app.ok("GET", &format!("/api/tasks?event_id={ev}"), None).await), vec![task]);
+    app.ok("DELETE", &format!("/api/events/{ev}"), None).await;
+    let t = app.ok("GET", "/api/tasks", None).await;
+    assert_eq!(t[0]["event_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn sync_schedule_settings_and_status() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let s = app.ok("GET", "/api/sync/settings", None).await;
+    assert_eq!(s["settings"], json!({"mode":"interval","interval_minutes":60,"daily_time":"06:00"}));
+    assert_eq!(s["status"]["last_full_sync_at"], Value::Null);
+    assert_eq!(s["status"]["running"], false);
+
+    app.bad("PUT", "/api/sync/settings", json!({"interval_minutes": 5})).await;
+    app.bad("PUT", "/api/sync/settings", json!({"daily_time": "6h"})).await;
+    app.bad("PUT", "/api/sync/settings", json!({"mode": "weekly"})).await;
+
+    helix_core::schedule::mark_full_sync(&app.state.pool, Utc::now() - Duration::minutes(10)).await.unwrap();
+    let s = app.ok("PUT", "/api/sync/settings", Some(json!({"interval_minutes": 120}))).await;
+    assert_eq!(s["settings"]["interval_minutes"], 120);
+    let next = chrono::DateTime::parse_from_rfc3339(s["status"]["next_sync_at"].as_str().unwrap()).unwrap();
+    let in_min = (next.with_timezone(&Utc) - Utc::now()).num_minutes();
+    assert!((108..=110).contains(&in_min), "{in_min}");
+
+    let d = app.ok("PUT", "/api/sync/settings", Some(json!({"mode":"daily","daily_time":"05:30"}))).await;
+    assert_eq!(d["settings"]["mode"], "daily");
+
+    let dash = app.ok("GET", "/api/dashboard", None).await;
+    assert_eq!(dash["sync"]["mode"], "daily");
+    assert!(dash["sync"]["next_sync_at"].is_string());
+
+    sqlx::query("INSERT INTO sources (kind, name, config, enabled) VALUES ('ics','A','{\"url\":\"https://a.example/x\"}',1), ('ics','B','{\"url\":\"https://b.example/x\"}',0)")
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+    let sources = app.ok("GET", "/api/sources", None).await;
+    assert!(sources[0]["next_sync_at"].is_string());
+    assert_eq!(sources[1]["next_sync_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn notes_create_and_delete() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let n = app.ok("POST", "/api/notes", Some(json!({"title":"Idée","body_md":"**Test**"}))).await;
+    let id = n["id"].as_i64().unwrap();
+    app.ok("DELETE", &format!("/api/notes/{id}"), None).await;
+    let list = app.ok("GET", "/api/notes", None).await;
+    assert!(list.as_array().unwrap().is_empty());
+}
