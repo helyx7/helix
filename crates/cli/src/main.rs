@@ -51,6 +51,24 @@ enum Cmd {
     },
     /// Print the URL, ntfy topic and QR code to connect a phone.
     Connect,
+    /// Notifications: test send, digest preview, history.
+    Notify {
+        #[command(subcommand)]
+        cmd: NotifyCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum NotifyCmd {
+    /// Send a test notification now on every configured channel.
+    Test,
+    /// Send today's digest now (preview; the morning one still goes out).
+    Digest,
+    /// Show the most recent notifications.
+    History {
+        #[arg(long, default_value_t = 20)]
+        limit: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -97,6 +115,7 @@ async fn main() -> Result<()> {
         Cmd::Sync { source, quiet } => sync(source, quiet).await,
         Cmd::Doctor { json } => doctor(json).await,
         Cmd::Connect => connect().await,
+        Cmd::Notify { cmd } => notify(cmd).await,
     }
 }
 
@@ -127,27 +146,23 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         }
     });
 
-    // Reminder worker: generate 7/3/1-day reminders, then send what is due.
+    // Notification worker: reminders 7/3/1, overdue push, daily digest,
+    // then send what is due. Every minute so the digest is on time; each
+    // tick is a few indexed queries.
     let worker_pool = state.pool.clone();
     let worker_notifier = state.notifier.clone();
     let worker_cfg = state.cfg.clone();
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            if let Err(e) =
-                helix_ingest::enqueue_due_reminders(&worker_cfg, &worker_pool).await
-            {
-                tracing::warn!("reminder worker: {e}");
-            }
-            if let Err(e) = helix_ingest::dispatch_notifications(
-                &worker_pool,
-                &worker_notifier,
-                &worker_cfg.server.base_url,
-            )
-            .await
-            {
-                tracing::warn!("notification worker: {e}");
+            match helix_ingest::run_cycle(&worker_pool, &worker_notifier, &worker_cfg.server.base_url).await {
+                Ok((sent, failed)) if sent + failed > 0 => {
+                    tracing::info!("notifications: {sent} envoyée(s), {failed} échec(s)");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("notification worker: {e}"),
             }
         }
     });
@@ -308,7 +323,7 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
     let cfg = Arc::new(Config::load()?);
     let pool = db::connect(&cfg).await?;
     let (tx, _) = broadcast::channel(16);
-    let notifier = Notifier::new(cfg.notifications.clone());
+    let notifier = notifier_for(&cfg, &pool).await;
     let engine = Engine::new(cfg.clone(), pool.clone(), notifier, tx);
 
     let outcomes = if let Some(id) = source {
@@ -334,6 +349,66 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
                 o.failed,
                 o.error.map(|e| format!(" erreur={e}")).unwrap_or_default()
             );
+        }
+    }
+    Ok(())
+}
+
+/// Notifier with the runtime settings saved from the UI applied.
+async fn notifier_for(cfg: &Config, pool: &sqlx::SqlitePool) -> Notifier {
+    let notifier = Notifier::from_config(cfg);
+    match helix_core::notifications::load_settings(pool, &cfg.notifications).await {
+        Ok(s) => notifier.apply_settings(&s),
+        Err(e) => tracing::warn!("loading notification settings failed: {e}"),
+    }
+    notifier
+}
+
+async fn notify(cmd: NotifyCmd) -> Result<()> {
+    let cfg = Config::load()?;
+    let pool = db::connect(&cfg).await?;
+    let notifier = notifier_for(&cfg, &pool).await;
+    let base = cfg.server.base_url.clone();
+    match cmd {
+        NotifyCmd::Test => {
+            if !notifier.ntfy_configured() && !notifier.config().desktop {
+                bail!("aucun canal configuré : définis ntfy_topic dans {}", Config::config_path().display());
+            }
+            let notice = helix_ingest::test_notice(&base);
+            let (id, delivery) = helix_ingest::send_now(&pool, &notifier, "test", &notice).await?;
+            println!("✓ notification #{id} envoyée via : {}", delivery.channels.join(", "));
+            for e in delivery.errors {
+                println!("  ! {e}");
+            }
+            if notifier.ntfy_configured() {
+                println!("  ntfy : {} (jeton : {})",
+                    notifier.config().ntfy_url.trim_end_matches('/'),
+                    if notifier.ntfy_token_set() { "oui" } else { "non" });
+            }
+        }
+        NotifyCmd::Digest => match helix_ingest::send_digest_now(&pool, &notifier, &base).await? {
+            Some((id, delivery)) => {
+                println!("✓ résumé #{id} envoyé via : {}", delivery.channels.join(", "))
+            }
+            None => println!("rien aujourd'hui : pas d'échéance, de retard ni d'événement"),
+        },
+        NotifyCmd::History { limit } => {
+            let rows: Vec<(i64, String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT id, kind, status, title, COALESCE(sent_at, created_at), error
+                 FROM notifications ORDER BY id DESC LIMIT ?",
+            )
+            .bind(limit.clamp(1, 500))
+            .fetch_all(&pool)
+            .await?;
+            if rows.is_empty() {
+                println!("aucune notification");
+            }
+            for (id, kind, status, title, at, error) in rows {
+                println!("#{id:<5} {:<20} {kind:<8} {status:<8} {title}", at.unwrap_or_default());
+                if let Some(e) = error {
+                    println!("       ! {e}");
+                }
+            }
         }
     }
     Ok(())

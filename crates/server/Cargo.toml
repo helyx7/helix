@@ -18,6 +18,7 @@ tokio.workspace = true
 tokio-stream.workspace = true
 tracing.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 sqlx.workspace = true
 axum.workspace = true
 tower.workspace = true
@@ -27,3 +28,4 @@ http.workspace = true
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
+helix-ingest = { path = "../ingest" }

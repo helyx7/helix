@@ -860,6 +860,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "chrono-tz",
  "helix-core",
  "reqwest",
  "serde",
@@ -875,6 +876,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "chrono-tz",
  "futures",
  "helix-core",
  "helix-ingest",

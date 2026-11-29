@@ -27,6 +27,9 @@ cargo run -p helix-cli -- serve           # http://127.0.0.1:8787
 cargo run -p helix-cli -- doctor          # checklist prêt / à vérifier / manquant
 cargo run -p helix-cli -- connect         # URL + ntfy + QR code téléphone
 cargo run -p helix-cli -- source kinds    # kinds supportés
+cargo run -p helix-cli -- notify test     # notification de test (ntfy + bureau)
+cargo run -p helix-cli -- notify digest   # envoie le résumé du jour maintenant
+cargo run -p helix-cli -- notify history  # 20 dernières notifications
 ./scripts/install.sh                      # installe et démarre le service
 ./scripts/update.sh                       # pull + build + réinstalle + restart
 ./scripts/backup.sh                       # snapshot SQLite + blobs
@@ -59,7 +62,8 @@ cargo run -p helix-cli -- serve --port 8799
 | `crates/core/migrations/` | schéma versionné. **Jamais modifier un fichier déjà appliqué.** |
 | `crates/ingest` | moteur de synchro (dédup, blobs, catégories, runs) |
 | `crates/ingest/src/sources/` | **un fichier par type de source** + registre |
-| `crates/notify` | ntfy + notifications bureau + heures calmes |
+| `crates/notify` | envoi ntfy (JSON, boutons, jeton) + bureau + heures calmes |
+| `crates/ingest/src/reminders.rs` | rappels, digest, dispatcher, dédup, réessais |
 | `crates/server` | API axum, auth de session, SSE, export ICS, shell PWA |
 | `crates/server/assets` | CSS, JavaScript, manifeste, service worker et icônes PWA |
 | `crates/cli` | binaire `helix` (serve, user, source, sync, doctor) |
@@ -80,8 +84,9 @@ cargo run -p helix-cli -- serve --port 8799
    produire `inchangés=N`, pas `mis à jour=N`.
 5. **Tout ce qui vient d'Internet est non fiable** : timeouts sur les requêtes,
    taille de fichier bornée, pas d'exécution de contenu téléchargé.
-6. **L'API reste derrière l'auth** sauf `/`, `/healthz`, `/api/login` et le flux
-   ICS à token. Ne pas exposer `8787` publiquement.
+6. **L'API reste derrière l'auth** sauf `/`, `/healthz`, `/api/login`, le flux
+   ICS à token et `POST /api/notifications/action` (jeton à usage unique,
+   limité à 30 requêtes/min). Ne pas exposer `8787` publiquement.
 7. **Les erreurs utilisateur sont en français**, les erreurs internes sont
    loguées et renvoyées génériquement (`AppError::internal`).
 8. **L'environnement est éphémère** : `HELIX_PORT`, `HELIX_BASE_URL` et
@@ -113,16 +118,34 @@ rappel push au verrouillage pour les échéances dépassées, écran hors ligne,
 tests,
 checklist de préparation (`helix doctor`, `/api/readiness`), scripts
 install/update/backup/first-run, guide Android, PWA installable (manifeste,
-icônes, service worker), rappels 7/3/1 avec heures calmes.
+icônes, service worker), rappels 7/3/1 avec heures calmes, notifications
+ntfy enrichies (JSON, priorité 3→5 selon l'urgence, tags, lien `?task=<id>`,
+boutons « Ouvrir / Terminer / Reporter d'un jour » à jeton unique), jeton
+ntfy optionnel, digest quotidien groupé, dédup qui survit aux redémarrages,
+réessais, historique (`GET /api/notifications`), réglages à chaud
+(`/api/notifications/settings`), `helix notify test|digest|history`.
 
 Pas encore fait : ingestion Microsoft Graph, kind `obsidian` dédié (frontmatter,
 wikilinks, tâches), export Obsidian, APK Android natif, PWA SvelteKit,
-sauvegardes hors site automatiques, digest quotidien groupé.
+sauvegardes hors site automatiques, préférences de notification par
+catégorie.
 
 ## Pièges connus
 
 - `notify-send` ne marche pas depuis un service système (pas de bus de session).
-  Sur le Pi : ntfy uniquement.
+  Sur le Pi / LXC : `desktop = false`, ntfy uniquement ; le PC reçoit via un
+  abonné ntfy (champs JSON `title`, `message`, `priority`, `click`).
+- Heures calmes et digest suivent `calendar.timezone`, pas l'horloge du
+  conteneur (souvent UTC).
+- Les liens de notification `/?task=<id>` et `/?view=today` doivent rester
+  gérés par le front.
+- Boutons ntfy (`ntfy_actions`, actifs par défaut) : leurs jetons passent par
+  le serveur ntfy. Sur `ntfy.sh` public sans `ntfy_token`, quiconque connaît
+  le sujet peut les lire ; `helix doctor` l'affiche en `!`. Le sujet doit rester
+  secret et `/api/notifications/action` ne doit jamais être public (tailnet
+  Tailscale uniquement, pas de Funnel).
+- Une notification restée `sending` après un crash est marquée `failed`
+  (« interrompu avant envoi ») au démarrage, jamais renvoyée automatiquement.
 - SQLite sur microSD = usure et corruption. Base + blobs sur le disque USB.
 - Une PWA ne s'installe qu'en HTTPS : `tailscale serve` ou Caddy, jamais
   `http://192.168.x.x`.
