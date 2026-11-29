@@ -338,7 +338,7 @@
             ${navButton("notes", "Notes", "notes")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
-          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher, aller à…</span><kbd>Ctrl K</kbd></button>
+          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
             <div class="account-line">
@@ -653,10 +653,10 @@
   function eventRow(event, linkedItems = new Set()) {
     const time = event.all_day
       ? "Journée"
-      : new Intl.DateTimeFormat("fr-CH", { hour: "2-digit", minute: "2-digit" }).format(new Date(event.start_at));
+      : new Intl.DateTimeFormat("fr-CH", { hour: "2-digit", minute: "2-digit" }).format(new Date(occStart(event)));
     const linked = event.item_id && linkedItems.has(event.item_id);
     return `<div class="event-row">
-      <time class="event-time" datetime="${esc(event.start_at)}">${time}</time>
+      <time class="event-time" datetime="${esc(occStart(event))}">${time}</time>
       <div class="event-copy">
         <div class="event-title">${esc(event.title)}</div>
         <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}</div>
@@ -708,10 +708,11 @@
       return time >= tomorrow.getTime() && time < weekEnd.getTime();
     });
     const unscheduled = tasks.filter((task) => task.status === "open" && !task.due_at);
-    const todayEvents = events.filter((event) => sameDay(event.start_at, now) && !event.hidden);
+    // Recurring events come expanded: each occurrence carries its own occurrence_start.
+    const todayEvents = events.filter((event) => !event.hidden && eventOnDay(event, now));
     const nextEvent = events
-      .filter((event) => !event.hidden && new Date(event.end_at || event.start_at).getTime() >= now.getTime())
-      .sort((a, b) => String(a.start_at).localeCompare(String(b.start_at)))[0];
+      .filter((event) => !event.hidden && new Date(occEnd(event) || occStart(event)).getTime() >= now.getTime())
+      .sort((a, b) => String(occStart(a)).localeCompare(String(occStart(b))))[0];
     const sourceErrors = sources.filter((source) => source.enabled && source.last_status === "error");
     const sourceSummary = sourceErrors.length
       ? `${sourceErrors.length} source${sourceErrors.length === 1 ? "" : "s"} à vérifier`
@@ -721,7 +722,7 @@
     const linkedItemIds = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const todayRows = [
       ...dueToday.map((task) => ({ type: "task", date: new Date(task.due_at), task })),
-      ...todayEvents.map((event) => ({ type: "event", date: new Date(event.start_at), event })),
+      ...todayEvents.map((event) => ({ type: "event", date: new Date(occStart(event)), event })),
     ].sort((a, b) => a.date - b.date);
 
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -830,8 +831,8 @@
 
   function nextEventPanel(event, now) {
     if (!event) return "";
-    return `<section class="panel next-event" style="--hue:${categoryHue(event.category)}" aria-labelledby="nextEventHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}Prochain événement</h2></div><span class="next-event-when">${esc(relativeWhen(event, now))}</span></header>
+    return `<section class="panel next-event" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}Prochain événement</h2></div><span class="next-event-when">${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, now))}</span></header>
       <p class="next-event-title">${esc(event.title)}</p>
       <p class="next-event-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>
       <div class="settings-actions"><button class="btn btn-small" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></div>
@@ -3110,7 +3111,8 @@
         { label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
       ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
       const found = query
-        ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query)).slice(0, 6)
+        ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query))
+          .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).slice(0, 6)
           .map((task) => ({ label: task.title, hint: task.due_at ? dueLabel(task, { weekday: "short" }) : "Tâche", icon: "tasks", run: () => openTaskDetail(task.id) }))
         : [];
       items = query ? [...found, ...views, ...actions] : [...views, ...actions];

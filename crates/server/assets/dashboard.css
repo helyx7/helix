@@ -1318,3 +1318,14 @@ dialog.palette { width: min(640px, calc(100vw - 24px)); margin: 12vh auto auto; 
 .sync-schedule .segmented { width: fit-content; }
 .sync-times { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin: 0; color: var(--muted); font-size: var(--fs-xs); }
 .sync-times strong { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* Cards: the move button sits beside the title, not in a reserved gutter. */
+.task-card { padding-inline-end: var(--space-3); }
+.task-card-head { grid-template-columns: 24px minmax(0, 1fr) 28px; }
+.task-card-title { overflow-wrap: break-word; hyphens: auto; }
+.task-card-due, .task-card-meta .tag { white-space: nowrap; }
+.task-card-meta { padding-inline-start: 32px; }
+.task-card > .move-menu { top: 8px; right: 6px; }
+.task-card > .move-menu > summary { width: 32px; min-height: 32px; }
+kbd { white-space: nowrap; }
+.board-column-cards, .task-card, .task-card-head { min-width: 0; }
