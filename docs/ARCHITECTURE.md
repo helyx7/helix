@@ -5,8 +5,8 @@
 Un seul utilisateur, plusieurs sources, un seul endroit pour tout retrouver.
 Contraintes qui expliquent la plupart des choix :
 
-- **Auto-hébergé**, sur un Raspberry Pi 4 8 Go, connexion Swisscom avec IPv4
-  publique.
+- **Auto-hébergé** : aujourd'hui dans un conteneur LXC sur Proxmox VE (plan
+  initial : Raspberry Pi 4 8 Go), connexion Swisscom avec IPv4 publique.
 - **Rust au maximum**, interface web légère, installable en PWA sur Android et
   iOS.
 - **Hors ligne d'abord** : la base et les fichiers vivent à la maison.
@@ -81,14 +81,15 @@ Propriétés importantes :
 | `notes` | notes personnelles Markdown, liées à un item ou un document |
 | `events` | calendrier, UID stable pour l'export ICS |
 | `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`) et `managed_by_source` ; `dismissed` masque la tâche sans effacer la source |
-| `notifications` | file d'envoi (canal, priorité, planification) |
+| `notifications` | file d'envoi (canal, priorité, planification, `dedupe_key`, essais, erreur) |
+| `notification_actions` | jetons des boutons ntfy (SHA-256 seulement, usage unique) |
 | `sync_runs` | historique de synchro par source |
 | `categories` | nom, couleur, règles (liste de mots-clés) |
 | `settings` | préférences clé/valeur JSON |
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
 | `items_fts` | index FTS5 maintenu par triggers |
 
-Migrations : `crates/core/migrations/0001_*.sql` à `0004_*.sql`, appliquées
+Migrations : `crates/core/migrations/0001_*.sql` à `0005_*.sql`, appliquées
 par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
 
 ## Cycle des tâches
@@ -118,6 +119,7 @@ Publiques :
 | `GET /app.css`, `GET /app.js` | styles et interface PWA embarqués |
 | `GET /healthz` | sonde de vie |
 | `POST /api/login` | session cookie `helix_session` |
+| `POST /api/notifications/action` | boutons ntfy (jeton à usage unique, 30 req/min) |
 | `GET /cal/{token}/helix.ics` | abonnement calendrier en lecture seule |
 
 Authentifiées (cookie) :
@@ -141,6 +143,7 @@ Authentifiées (cookie) :
 | `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |
 | `GET /api/categories` | catégories et couleurs |
 | `GET /api/notifications`, `POST /api/notifications/test` | historique, test ntfy |
+| `GET|PUT /api/notifications/settings` | réglages de notification à chaud |
 | `GET|PUT /api/settings` | préférences |
 | `GET /api/stream` | SSE `refresh` |
 
@@ -216,8 +219,10 @@ systemd et préparation du téléphone.
   `Secure` quand `server.secure_cookies = true`.
 - Le token ICS est un secret de lecture : 24 octets aléatoires, comparable en
   temps constant côté route (à durcir).
-- Aucun port exposé en direct : le serveur écoute sur `127.0.0.1` derrière Caddy
-  ou `tailscale serve` ; WireGuard pour le réseau privé.
+- Aucun port exposé à Internet : le serveur écoute sur `127.0.0.1` derrière Caddy
+  ou `tailscale serve` ; WireGuard pour le réseau privé. Exception actuelle :
+  dans le CT Proxmox, `bind = "0.0.0.0"` pour que `tailscale serve` sur l'hôte
+  le joigne ; 8787 est alors visible sur le LAN seulement.
 - Les secrets Microsoft devront être chiffrés au repos (clé dérivée d'un secret
   local) avant d'être stockés dans `secrets`.
 - Aucun mot de passe ne transite par le chat, un commit ou un log.
@@ -246,8 +251,9 @@ et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
 - Pas de préférence de notification par catégorie.
 - Pas d'export Obsidian.
 - `resolve_path` et `default_lead_days` sont inutilisés.
-- Une ligne restée `sending` après un crash pendant l'envoi n'est jamais
-  renvoyée (choix : pas de doublon plutôt que pas de perte).
+- Une ligne restée `sending` après un crash pendant l'envoi est marquée
+  `failed` (« interrompu avant envoi ») au démarrage et jamais renvoyée
+  (choix : pas de doublon plutôt que pas de perte).
 - L'API des tâches a un test HTTP de cycle de vie; les autres routes n'ont pas
   encore de tests d'intégration dédiés.
 - `secrets` n'est pas encore branché.
