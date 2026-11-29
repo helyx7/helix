@@ -82,16 +82,27 @@ pub fn is_private_ip(ip: IpAddr) -> bool {
                 || a >= 240 // reserved
         }
         IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() {
+                return true;
+            }
+            let seg = v6.segments();
+            let embedded_v4 = || {
+                let o = v6.octets();
+                std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15])
+            };
+            // ::ffff:a.b.c.d (mapped), ::a.b.c.d (deprecated compatible) and
+            // NAT64 64:ff9b::/96 all reach an IPv4 target: judge that one.
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_private_ip(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
+            if seg[..6] == [0, 0, 0, 0, 0, 0] || seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return is_private_ip(IpAddr::V4(embedded_v4()));
+            }
+            let first = seg[0];
+            v6.is_multicast()
                 || (first & 0xfe00) == 0xfc00 // ULA fc00::/7
                 || (first & 0xffc0) == 0xfe80 // link-local fe80::/10
-                || first == 0x2001 && v6.segments()[1] == 0x0db8 // documentation
+                || (first == 0x2001 && seg[1] == 0x0db8) // documentation
         }
     }
 }
@@ -265,6 +276,9 @@ mod tests {
             "https://[fd12::1]/x.ics",
             "https://[fe80::1]/x.ics",
             "https://[::ffff:10.0.0.1]/x.ics",
+            "https://[::10.0.0.1]/x.ics",
+            "https://[64:ff9b::7f00:1]/x.ics",
+            "https://[64:ff9b::c0a8:132]/x.ics",
             "https://localhost/x.ics",
             "https://api.localhost/x.ics",
             "https://nas.lan/x.ics",
@@ -276,7 +290,12 @@ mod tests {
             assert!(check_public_url(&url(bad), false).is_err(), "{bad}");
             assert!(check_public_url(&url(bad), true).is_ok(), "{bad} with allow");
         }
-        for good in ["https://moodle.epsic.ch/x", "https://8.8.8.8/x", "https://[2606:4700::1111]/x"] {
+        for good in [
+            "https://moodle.epsic.ch/x",
+            "https://8.8.8.8/x",
+            "https://[2606:4700::1111]/x",
+            "https://[64:ff9b::808:808]/x",
+        ] {
             assert!(check_public_url(&url(good), false).is_ok(), "{good}");
         }
     }

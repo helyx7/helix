@@ -388,8 +388,7 @@ mod tests {
         let cfg = NotificationsConfig::default();
         let settings = NotificationSettings::from_config(&cfg);
         assert_eq!(settings.lead_days, vec![7, 3, 1]);
-        let mut other = NotificationsConfig::default();
-        other.lead_days = "2".into();
+        let mut other = NotificationsConfig { lead_days: "2".into(), ..Default::default() };
         settings.apply_to(&mut other);
         assert_eq!(other.lead_days, "7,3,1");
     }

@@ -352,8 +352,11 @@ async fn notice_for_row(
         .action(Action::View { label: "Ouvrir".into(), url: click, clear: true });
 
     let task_kind = matches!(row.kind.as_str(), "reminder" | "overdue");
-    if let (true, Some(task_id)) = (task_kind, row.task_id) {
-        if notifier.config().ntfy_actions && notifier.ntfy_configured() {
+    if let (true, Some(task_id)) = (task_kind, row.task_id)
+        && notifier.config().ntfy_actions
+        && notifier.ntfy_configured()
+    {
+        {
             let active: Option<(i64,)> =
                 sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
                     .bind(task_id)
@@ -595,8 +598,11 @@ mod tests {
 
     const BASE: &str = "https://helix.example.test";
 
+    /// Requests seen by the fake ntfy: (headers, JSON body).
+    type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+
     /// Fake ntfy that answers `statuses` in order and records JSON bodies.
-    fn fake_ntfy(statuses: Vec<&'static str>) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    fn fake_ntfy(statuses: Vec<&'static str>) -> (String, Seen) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -635,12 +641,14 @@ mod tests {
             .await
             .unwrap();
         sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
-        let mut cfg = NotificationsConfig::default();
-        cfg.desktop = false;
-        cfg.ntfy_url = ntfy_url;
-        cfg.ntfy_topic = "helix-test".into();
-        cfg.quiet_start.clear();
-        cfg.quiet_end.clear();
+        let cfg = NotificationsConfig {
+            desktop: false,
+            ntfy_url,
+            ntfy_topic: "helix-test".into(),
+            quiet_start: String::new(),
+            quiet_end: String::new(),
+            ..Default::default()
+        };
         (pool, Notifier::with_timezone(cfg, "Europe/Zurich"))
     }
 
@@ -689,7 +697,8 @@ mod tests {
         assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (1, 0));
         assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (0, 0));
 
-        let seen = seen.lock().unwrap();
+        // Clone out so no std Mutex guard is held across the awaits below.
+        let seen = seen.lock().unwrap().clone();
         assert_eq!(seen.len(), 1);
         let v = &seen[0].1;
         assert!(v["priority"].as_i64().unwrap() >= 4);

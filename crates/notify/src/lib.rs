@@ -388,13 +388,14 @@ mod tests {
     }
 
     fn cfg_for(url: String) -> NotificationsConfig {
-        let mut cfg = NotificationsConfig::default();
-        cfg.desktop = false;
-        cfg.ntfy_url = url;
-        cfg.ntfy_topic = "helix-test-topic".into();
-        cfg.quiet_start.clear();
-        cfg.quiet_end.clear();
-        cfg
+        NotificationsConfig {
+            desktop: false,
+            ntfy_url: url,
+            ntfy_topic: "helix-test-topic".into(),
+            quiet_start: String::new(),
+            quiet_end: String::new(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -420,9 +421,11 @@ mod tests {
 
     #[test]
     fn quiet_hours_follow_configured_timezone_not_utc() {
-        let mut cfg = NotificationsConfig::default();
-        cfg.quiet_start = "22:00".into();
-        cfg.quiet_end = "07:00".into();
+        let cfg = NotificationsConfig {
+            quiet_start: "22:00".into(),
+            quiet_end: "07:00".into(),
+            ..Default::default()
+        };
         let n = Notifier::with_timezone(cfg, "Europe/Zurich");
         // 21:30 UTC in winter = 22:30 in Zurich.
         let now = Utc.with_ymd_and_hms(2026, 11, 25, 21, 30, 0).unwrap();
@@ -506,9 +509,7 @@ mod tests {
 
     #[tokio::test]
     async fn sending_fails_when_no_notification_channel_is_configured() {
-        let mut cfg = NotificationsConfig::default();
-        cfg.desktop = false;
-        cfg.ntfy_topic.clear();
+        let cfg = NotificationsConfig { desktop: false, ntfy_topic: String::new(), ..Default::default() };
         let result = Notifier::new(cfg).send(&Notice::new("Test", "Message")).await;
         assert!(result.is_err());
     }
