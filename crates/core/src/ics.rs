@@ -134,11 +134,33 @@ fn unescape(s: &str) -> String {
     out
 }
 
+/// TEXT value escaping (RFC 5545 §3.3.11). CRLF/CR become `\n`; other
+/// control characters are dropped so a title cannot inject a property line.
 fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace(';', "\\;")
-        .replace(',', "\\,")
-        .replace('\n', "\\n")
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("\\n");
+            }
+            '\n' => out.push_str("\\n"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// UID and RRULE are not TEXT values: keep a safe character set only.
+fn sanitize_token(s: &str, allowed: impl Fn(char) -> bool) -> String {
+    s.chars().filter(|c| !c.is_control() && allowed(*c)).take(500).collect()
 }
 
 fn fold(line: &str) -> String {
@@ -160,20 +182,24 @@ fn fold(line: &str) -> String {
     out
 }
 
-pub fn calendar(name: &str, events: &[IcsEvent]) -> String {
+/// Write a calendar. All-day dates are written in `tz` (they are stored as
+/// local midnight in UTC, which is the previous day east of Greenwich).
+pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     let mut s = String::new();
     s.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//helix//hub//FR\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n");
     s.push_str(&fold(&format!("X-WR-CALNAME:{}", escape(name))));
     for e in events {
         s.push_str("BEGIN:VEVENT\r\n");
-        s.push_str(&fold(&format!("UID:{}", e.uid)));
+        let uid = sanitize_token(&e.uid, |c| c.is_ascii_graphic() && !matches!(c, ';' | ',' | ':' | '"'));
+        s.push_str(&fold(&format!("UID:{}", if uid.is_empty() { "helix-event".into() } else { uid })));
         s.push_str(&fold(&format!(
             "DTSTAMP:{}",
             Utc::now().format("%Y%m%dT%H%M%SZ")
         )));
         if e.all_day {
-            s.push_str(&fold(&format!("DTSTART;VALUE=DATE:{}", e.start.format("%Y%m%d"))));
-            let end = e.end.unwrap_or(e.start);
+            let start = e.start.with_timezone(&tz);
+            s.push_str(&fold(&format!("DTSTART;VALUE=DATE:{}", start.format("%Y%m%d"))));
+            let end = e.end.map(|d| d.with_timezone(&tz)).unwrap_or(start + chrono::Duration::days(1));
             s.push_str(&fold(&format!("DTEND;VALUE=DATE:{}", end.format("%Y%m%d"))));
         } else {
             s.push_str(&fold(&format!("DTSTART:{}", e.start.format("%Y%m%dT%H%M%SZ"))));
@@ -189,7 +215,10 @@ pub fn calendar(name: &str, events: &[IcsEvent]) -> String {
             s.push_str(&fold(&format!("LOCATION:{}", escape(l))));
         }
         if let Some(r) = &e.rrule {
-            s.push_str(&fold(&format!("RRULE:{}", r)));
+            let r = sanitize_token(r.trim_start_matches("RRULE:"), |c| c.is_ascii_alphanumeric() || matches!(c, '=' | ';' | ',' | '-' | '+'));
+            if !r.is_empty() {
+                s.push_str(&fold(&format!("RRULE:{r}")));
+            }
         }
         s.push_str("END:VEVENT\r\n");
     }
@@ -200,6 +229,30 @@ pub fn calendar(name: &str, events: &[IcsEvent]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_cannot_inject_properties_and_all_day_uses_local_date() {
+        let tz = chrono_tz::Europe::Zurich;
+        let start = tz.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap().with_timezone(&Utc);
+        let ev = IcsEvent {
+            uid: "x\r\nATTENDEE:evil@x;y".into(),
+            title: "Noël\r\nATTENDEE:mailto:evil@example.com\u{7}".into(),
+            description: Some("ligne 1\rligne 2".into()),
+            location: None,
+            start,
+            end: None,
+            all_day: true,
+            rrule: Some("FREQ=DAILY\r\nATTENDEE:x".into()),
+        };
+        let out = calendar("Test", &[ev], tz);
+        assert!(!out.lines().any(|l| l.starts_with("ATTENDEE")), "{out}");
+        assert!(out.contains("SUMMARY:Noël\\nATTENDEE:mailto:evil@example.com\r\n"), "{out}");
+        assert!(out.contains("DESCRIPTION:ligne 1\\nligne 2"));
+        assert!(out.contains("DTSTART;VALUE=DATE:20261224"), "{out}");
+        assert!(out.contains("DTEND;VALUE=DATE:20261225"));
+        assert!(out.contains("UID:xATTENDEEevil@xy"), "{out}");
+        assert!(out.contains("RRULE:FREQ=DAILYATTENDEEx"));
+    }
 
     #[test]
     fn parses_tzid_and_all_day() {
@@ -223,7 +276,7 @@ mod tests {
             all_day: false,
             rrule: None,
         };
-        let out = calendar("Test", &[ev]);
+        let out = calendar("Test", &[ev], chrono_tz::Europe::Zurich);
         assert!(out.contains("SUMMARY:Cours\\; test"));
         assert!(out.contains("DTSTART:20261125T080000Z"));
     }

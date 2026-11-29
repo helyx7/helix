@@ -4,7 +4,7 @@ use crate::{cancel_pending_task_reminders, AppError, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::models::Task;
 use helix_core::recurrence::{to_utc, Recurrence};
@@ -183,8 +183,17 @@ fn clean_tags(raw: Vec<String>) -> Result<String, AppError> {
     Ok(serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()))
 }
 
-fn clean_recurrence(raw: Option<Recurrence>) -> Result<Option<String>, AppError> {
+/// Validate a rule; a monthly rule gets its anchor day from the due date
+/// (local) so later occurrences never drift.
+fn clean_recurrence(raw: Option<Recurrence>, due: Option<&str>, tz: Tz) -> Result<Option<String>, AppError> {
     let Some(mut r) = raw else { return Ok(None) };
+    if r.freq == helix_core::recurrence::Freq::Monthly && r.month_day.is_none() {
+        let day = due
+            .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+            .map(|d| d.with_timezone(&tz).day() as u8)
+            .unwrap_or_else(|| Utc::now().with_timezone(&tz).day() as u8);
+        r.month_day = Some(day);
+    }
     r.validate().map_err(AppError::bad)?;
     Ok(Some(serde_json::to_string(&r).unwrap_or_default()))
 }
@@ -413,9 +422,9 @@ pub async fn create(
     let priority = clean_priority(req.priority.unwrap_or(0))?;
     let category = clean_category(req.category)?;
     let tags = clean_tags(req.tags)?;
-    let recurrence = clean_recurrence(req.recurrence)?;
     let estimate = clean_estimate(req.estimate_minutes)?;
     let due = resolve_due(req.due_at.as_deref(), req.due_date.as_deref(), tz)?;
+    let recurrence = clean_recurrence(req.recurrence, due.as_ref().map(|d| d.0.as_str()), tz)?;
     check_event(&state.pool, req.event_id).await?;
     if req.checklist.len() > 100 {
         return Err(AppError::bad("100 points de liste au maximum"));
@@ -558,7 +567,12 @@ pub async fn update(
         qb.push(", labels = ").push_bind(clean_tags(tags)?);
     }
     if let Some(r) = p.recurrence {
-        qb.push(", recurrence = ").push_bind(clean_recurrence(r)?);
+        // Anchor on the new due date if one is sent, else the current one.
+        let due_ref = match &due_change {
+            Some(new) => new.as_ref().map(|d| d.0.clone()),
+            None => current.due_at.clone(),
+        };
+        qb.push(", recurrence = ").push_bind(clean_recurrence(r, due_ref.as_deref(), tz)?);
     }
     if let Some(e) = p.estimate_minutes {
         qb.push(", estimate_minutes = ").push_bind(clean_estimate(e)?);

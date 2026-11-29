@@ -1395,11 +1395,22 @@ async fn stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// Compare secrets without an early exit on the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u64;
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as u64;
+    }
+    diff == 0 && !b.is_empty()
+}
+
 async fn calendar_feed(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Response, AppError> {
-    if token != state.cfg.calendar.token {
+    if !constant_time_eq(token.as_bytes(), state.cfg.calendar.token.as_bytes()) {
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
@@ -1426,7 +1437,7 @@ async fn calendar_feed(
             rrule: e.rrule,
         });
     }
-    let body = helix_core::ics::calendar("Helix", &events);
+    let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
     Ok((
         [(header::CONTENT_TYPE, "text/calendar; charset=utf-8")],
         body,
@@ -1473,6 +1484,14 @@ async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constant_time_eq_matches_only_equal_secrets() {
+        assert!(constant_time_eq(b"abc123", b"abc123"));
+        assert!(!constant_time_eq(b"abc124", b"abc123"));
+        assert!(!constant_time_eq(b"abc", b"abc123"));
+        assert!(!constant_time_eq(b"", b""));
+    }
 
     fn utc(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)

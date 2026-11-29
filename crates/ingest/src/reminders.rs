@@ -596,11 +596,14 @@ pub async fn enqueue_event_reminders(
         let from = now - Duration::minutes(15) + lead;
         let to = horizon + lead;
         let starts: Vec<DateTime<Utc>> = match rrule.as_deref().map(|r| helix_core::recurrence::RRule::parse(r, tz)) {
-            Some(Ok(rule)) => rule
-                .occurrences(start, Duration::zero(), tz, from, to, 50)
-                .into_iter()
-                .collect(),
-            _ => vec![start],
+            Some(Ok(rule)) => rule.occurrences(start, Duration::zero(), tz, from, to, 50),
+            // Unsupported rule: we cannot know when it happens, so no
+            // reminder at all rather than a misleading one for the first date.
+            Some(Err(e)) => {
+                helix_core::recurrence::warn_unsupported_once(id, &e);
+                continue;
+            }
+            None => vec![start],
         };
         for occ in starts {
             let remind_at = occ - lead;

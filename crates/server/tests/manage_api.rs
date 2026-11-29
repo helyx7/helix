@@ -471,3 +471,35 @@ async fn get_one_task_and_reopen() {
     assert_eq!(again["status"], "open");
     app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"title":"Rapport final"}))).await;
 }
+
+#[tokio::test]
+async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let t = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Loyer","due_at":"2027-01-31T09:00:00+01:00","recurrence":{"freq":"monthly"}})))
+        .await;
+    assert_eq!(t["recurrence"]["month_day"], 31);
+    let mut id = t["id"].as_i64().unwrap();
+    let mut dues = Vec::new();
+    for _ in 0..3 {
+        let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+        id = done["next_task_id"].as_i64().unwrap();
+        dues.push(app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"].as_str().unwrap().to_string());
+    }
+    assert_eq!(dues, ["2027-02-28T08:00:00Z", "2027-03-31T07:00:00Z", "2027-04-30T07:00:00Z"]);
+
+    sqlx::query(
+        "INSERT INTO events (id, uid, title, start_at, rrule, reminder_minutes)
+         VALUES (9, 'sync-9', 'Atelier', ?, 'FREQ=MONTHLY;BYSETPOS=-1;BYDAY=FR', 10)",
+    )
+    .bind((Utc::now() + Duration::minutes(5)).to_rfc3339())
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    let list = app.ok("GET", "/api/events", None).await;
+    let ev = list.as_array().unwrap().iter().find(|e| e["id"] == 9).unwrap().clone();
+    assert_eq!((ev["rrule_supported"].as_bool(), ev["recurring"].as_bool()), (Some(false), Some(true)));
+    let n = helix_ingest::reminders::enqueue_event_reminders(&app.state.pool, &app.state.notifier, "https://h.test", Utc::now()).await.unwrap();
+    assert_eq!(n, 0, "no misleading reminder for an unsupported rule");
+}
