@@ -40,8 +40,6 @@ pub struct AppState {
     pub engine: Arc<Engine>,
     /// Limits the public `POST /api/notifications/action` route.
     pub action_limiter: Arc<RateLimiter>,
-    /// One manual sync at a time from the web UI.
-    pub sync_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Small in-memory fixed-window limiter (no extra dependency). It is global,
@@ -1088,14 +1086,14 @@ fn sync_busy() -> AppError {
 /// Sync the given sources in a background task (so it finishes even if the
 /// client goes away) and wait up to [`SYNC_WAIT`] for the summary.
 async fn run_sync(state: &AppState, sources: Vec<Source>) -> Result<Option<Vec<(i64, String, Value)>>, AppError> {
-    let guard = state.sync_lock.clone().try_lock_owned().map_err(|_| sync_busy())?;
+    // Shared with the scheduler's sync_all: a web sync never overlaps it.
+    let guard = state.engine.try_lock_sync().ok_or_else(sync_busy)?;
     let engine = state.engine.clone();
     let tx = state.tx.clone();
     let task = tokio::spawn(async move {
-        let _guard = guard;
         let mut out = Vec::new();
         for source in sources {
-            let outcome = engine.sync_source(&source).await;
+            let outcome = engine.sync_source_locked(&guard, &source).await;
             out.push((source.id, source.name.clone(), outcome_json(&outcome)));
         }
         let _ = tx.send("refresh".into());
@@ -1148,7 +1146,14 @@ async fn create_source(
     let id = match req.kind.as_str() {
         "ics" => {
             let url = req.url.as_deref().unwrap_or_default();
-            manage::add_ics(&state.pool, &req.name, url, req.category.as_deref()).await?
+            manage::add_ics(
+                &state.pool,
+                &req.name,
+                url,
+                req.category.as_deref(),
+                state.cfg.sources.allow_private_ics,
+            )
+            .await?
         }
         "local" => {
             let path = req.path.as_deref().unwrap_or_default();
@@ -1177,8 +1182,9 @@ async fn create_source(
             Ok(Some(mut out)) => out.pop().map(|r| r.2).unwrap_or(Value::Null),
             Ok(None) => running_json(),
             // Another sync is running: the source is saved, it will be
-            // picked up by the next one.
-            Err(_) => json!({ "status": "queued" }),
+            // picked up by the next one. Any other failure is a real error.
+            Err(e) if e.status == StatusCode::CONFLICT => json!({ "status": "queued" }),
+            Err(e) => return Err(e),
         };
     }
     let view = manage::view(&state.pool, id).await?;
@@ -1588,8 +1594,7 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     ));
     let action_limiter =
         Arc::new(RateLimiter::new(ACTION_RATE_PER_MINUTE, std::time::Duration::from_secs(60)));
-    let sync_lock = Arc::new(tokio::sync::Mutex::new(()));
-    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter, sync_lock })
+    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter })
 }
 
 #[allow(dead_code)]

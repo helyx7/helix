@@ -181,3 +181,93 @@ async fn delete_removes_source_and_its_items() {
     let list = json_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
     assert_eq!(list, json!([]));
 }
+
+/// Fake feed server answering every connection with `reply` (raw HTTP).
+fn fake_feed(reply: String) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    format!("127.0.0.1:{}", addr.port())
+}
+
+#[tokio::test]
+async fn failing_feeds_never_leak_the_token() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "test-calendar-token".into();
+    // Local fake servers need private targets; https is enforced at add time,
+    // so rows are inserted directly like an older build would have.
+    cfg.sources.allow_private_ics = true;
+    let state = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    let app = router(state.clone());
+    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
+    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+
+    let err500 = fake_feed("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+    let target = fake_feed("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+    let target_port = target.split(':').nth(1).unwrap().to_string();
+    // Redirect to another host name (localhost ≠ 127.0.0.1), token in the Location.
+    let redirect = fake_feed(format!(
+        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{target_port}/cal.ics?authtoken=TOPSECRET123\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    ));
+    let feeds = [
+        ("Erreur 500", format!("http://{err500}/cal.ics?authtoken=TOPSECRET123"), "500"),
+        ("Injoignable", "http://127.0.0.1:1/cal.ics?authtoken=TOPSECRET123".to_string(), "injoignable"),
+        ("Redirigé", format!("http://{redirect}/cal.ics?authtoken=TOPSECRET123"), "autre site"),
+    ];
+    for (name, url, expect) in feeds {
+        let (id,): (i64,) = sqlx::query_as("INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?) RETURNING id")
+            .bind(name)
+            .bind(json!({ "url": url }).to_string())
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        let r = send(&app, "POST", &format!("/api/sources/{id}/sync"), Some(&cookie), None).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let text = text_of(r).await;
+        assert!(!text.contains("TOPSECRET123"), "sync response leaked: {text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["sync"]["status"], "error", "{name}: {text}");
+        assert!(v["sync"]["error"].as_str().unwrap().contains(expect), "{name}: {text}");
+        assert_eq!(v["source"]["last_status"], "error");
+    }
+
+    let all = text_of(send(&app, "POST", "/api/sync", Some(&cookie), None).await).await;
+    assert!(!all.contains("TOPSECRET123"), "{all}");
+    for uri in ["/api/sources", "/api/dashboard"] {
+        let body = text_of(send(&app, "GET", uri, Some(&cookie), None).await).await;
+        assert!(!body.contains("TOPSECRET123"), "{uri} leaked: {body}");
+    }
+    // Also never stored in clear in the run history.
+    let (leaks,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM sync_runs WHERE error LIKE '%TOPSECRET123%'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(leaks, 0);
+}
+
+#[tokio::test]
+async fn private_feed_addresses_are_refused_by_default() {
+    let temp = TestDir::new();
+    let (app, cookie, _root) = setup(&temp).await;
+    for url in ["https://127.0.0.1/cal.ics", "https://192.0.2.x/cal.ics", "https://nas.local/cal.ics", "webcal://localhost/cal.ics"] {
+        let r = send(&app, "POST", "/api/sources", Some(&cookie),
+            Some(json!({"kind":"ics","name":"X","url":url,"sync":false}))).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
+        assert!(json_of(r).await["error"].as_str().unwrap().contains("allow_private_ics"));
+    }
+}

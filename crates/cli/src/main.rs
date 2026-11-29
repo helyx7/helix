@@ -244,7 +244,7 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             }
         }
         SourceCmd::AddIcs { name, url, category } => {
-            match manage::add_ics(&pool, &name, &url, category.as_deref()).await {
+            match manage::add_ics(&pool, &name, &url, category.as_deref(), cfg.sources.allow_private_ics).await {
                 Ok(_) => println!("source ICS ajoutée : {name} ({})", manage::url_hint(&url)),
                 Err(SourceError::Duplicate(id)) => println!("source ICS déjà présente (#{id}) : {name}"),
                 Err(e) => bail!("{e}"),
