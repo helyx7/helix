@@ -62,11 +62,23 @@ fn parse_tags(raw: Option<&str>) -> Vec<String> {
     raw.and_then(|r| serde_json::from_str::<Vec<String>>(r).ok()).unwrap_or_default()
 }
 
-fn view(t: Task, checklist: Vec<ChecklistItem>) -> TaskView {
+/// Stored rule with `month_day` filled in for monthly rules saved before
+/// the anchor existed (taken from the local due date).
+pub(crate) fn effective_recurrence(raw: Option<&str>, due_at: Option<&str>, tz: Tz) -> Option<Recurrence> {
+    let mut r: Recurrence = raw.and_then(|r| serde_json::from_str(r).ok())?;
+    if r.freq == helix_core::recurrence::Freq::Monthly && r.month_day.is_none() {
+        r.month_day = due_at
+            .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+            .map(|d| d.with_timezone(&tz).day() as u8);
+    }
+    Some(r)
+}
+
+fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
     let done = checklist.iter().filter(|c| c.done).count();
     TaskView {
         tags: parse_tags(t.labels.as_deref()),
-        recurrence: t.recurrence.as_deref().and_then(|r| serde_json::from_str(r).ok()),
+        recurrence: effective_recurrence(t.recurrence.as_deref(), t.due_at.as_deref(), tz),
         deletable: t.origin == "manual",
         checklist_done: done,
         checklist_total: checklist.len(),
@@ -92,7 +104,7 @@ fn view(t: Task, checklist: Vec<ChecklistItem>) -> TaskView {
     }
 }
 
-async fn views(pool: &SqlitePool, tasks: Vec<Task>) -> Result<Vec<TaskView>, sqlx::Error> {
+async fn views(pool: &SqlitePool, tz: Tz, tasks: Vec<Task>) -> Result<Vec<TaskView>, sqlx::Error> {
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
@@ -112,22 +124,22 @@ async fn views(pool: &SqlitePool, tasks: Vec<Task>) -> Result<Vec<TaskView>, sql
                 .filter(|r| r.0 == t.id)
                 .map(|r| ChecklistItem { id: r.1, text: r.2.clone(), done: r.3, position: r.4 })
                 .collect();
-            view(t, items)
+            view(t, items, tz)
         })
         .collect())
 }
 
-pub async fn load(pool: &SqlitePool, id: i64) -> Result<TaskView, AppError> {
+pub async fn load(pool: &SqlitePool, tz: Tz, id: i64) -> Result<TaskView, AppError> {
     let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await?
         .ok_or_else(AppError::not_found)?;
-    Ok(views(pool, vec![task]).await?.remove(0))
+    Ok(views(pool, tz, vec![task]).await?.remove(0))
 }
 
 pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<TaskView>, AppError> {
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 // ---------- validation ----------
@@ -359,7 +371,7 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<TaskQuery>) -> 
     qb.push(" LIMIT ").push_bind(q.limit.unwrap_or(300).clamp(1, 500));
     qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
     let rows: Vec<Task> = qb.build_query_as().fetch_all(&state.pool).await?;
-    Ok(Json(views(&state.pool, rows).await?))
+    Ok(Json(views(&state.pool, state.notifier.timezone(), rows).await?))
 }
 
 pub async fn tags(State(state): State<AppState>) -> Result<Json<Vec<Value>>, AppError> {
@@ -481,7 +493,7 @@ pub async fn create(
     }
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());
-    Ok((StatusCode::CREATED, Json(load(&state.pool, id).await?)))
+    Ok((StatusCode::CREATED, Json(load(&state.pool, state.notifier.timezone(), id).await?)))
 }
 
 // ---------- update ----------
@@ -566,6 +578,16 @@ pub async fn update(
     if let Some(tags) = p.tags {
         qb.push(", labels = ").push_bind(clean_tags(tags)?);
     }
+    if p.recurrence.is_none()
+        && let Some(Some((new_due, _))) = &due_change
+        && let Some(mut rule) = effective_recurrence(current.recurrence.as_deref(), current.due_at.as_deref(), tz)
+        && rule.freq == helix_core::recurrence::Freq::Monthly
+        && rule.from == helix_core::recurrence::RecurFrom::Due
+    {
+        // The monthly anchor follows a new due date (31st → 15th).
+        rule.month_day = DateTime::parse_from_rfc3339(new_due).ok().map(|d| d.with_timezone(&tz).day() as u8);
+        qb.push(", recurrence = ").push_bind(serde_json::to_string(&rule).unwrap_or_default());
+    }
     if let Some(r) = p.recurrence {
         // Anchor on the new due date if one is sent, else the current one.
         let due_ref = match &due_change {
@@ -594,7 +616,7 @@ pub async fn update(
         cancel_pending_task_reminders(&state.pool, id).await?;
     }
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
@@ -673,7 +695,7 @@ pub async fn check_add(
     .await?;
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok((StatusCode::CREATED, Json(load(&state.pool, id).await?)))
+    Ok((StatusCode::CREATED, Json(load(&state.pool, state.notifier.timezone(), id).await?)))
 }
 
 pub async fn check_update(
@@ -699,7 +721,7 @@ pub async fn check_update(
     }
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 pub async fn check_delete(State(state): State<AppState>, Path((id, item)): Path<(i64, i64)>) -> Result<Json<TaskView>, AppError> {
@@ -709,7 +731,7 @@ pub async fn check_delete(State(state): State<AppState>, Path((id, item)): Path<
     }
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 pub async fn check_order(
@@ -739,7 +761,7 @@ pub async fn check_order(
     tx.commit().await?;
     touch(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(load(&state.pool, id).await?))
+    Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
 // ---------- completion + recurrence ----------
@@ -763,7 +785,7 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, id: i64) -> Result<Option<i64>,
     .await?
     .rows_affected();
     let mut next_id = None;
-    let rule = task.recurrence.as_deref().and_then(|r| serde_json::from_str::<Recurrence>(r).ok());
+    let rule = effective_recurrence(task.recurrence.as_deref(), task.due_at.as_deref(), tz);
     if let (1, Some(rule)) = (changed, rule) {
         let now = Utc::now();
         let due = task
@@ -776,13 +798,14 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, id: i64) -> Result<Option<i64>,
                 "INSERT INTO tasks
                  (title, description, due_at, due_all_day, priority, category, labels, recurrence,
                   estimate_minutes, event_id, status, managed_by_source, origin, position, updated_at)
-                 SELECT title, description, ?, due_all_day, priority, category, labels, recurrence,
+                 SELECT title, description, ?, due_all_day, priority, category, labels, ?,
                         estimate_minutes, NULL, 'open', 0, 'manual', position,
                         strftime('%Y-%m-%dT%H:%M:%SZ','now')
                  FROM tasks WHERE id = ?
                  RETURNING id",
             )
             .bind(next_due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .bind(serde_json::to_string(&rule).unwrap_or_default())
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;

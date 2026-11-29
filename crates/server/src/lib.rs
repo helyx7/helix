@@ -740,7 +740,7 @@ async fn task_action(
         _ => return Err(AppError::bad("action de tâche invalide")),
     }
 
-    let task = tasks::load(&state.pool, id).await?;
+    let task = tasks::load(&state.pool, state.notifier.timezone(), id).await?;
     let _ = state.tx.send("refresh".into());
     let mut value = serde_json::to_value(task).map_err(AppError::internal)?;
     value["next_task_id"] = json!(next_task_id);
