@@ -12,18 +12,20 @@ use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
 use helix_core::auth;
 use helix_core::config::Config;
+use helix_core::config::NotificationSettingsPatch;
 use helix_core::db;
+use helix_core::notifications;
 use helix_core::models::{
     Annotation, Category, CountRow, Dashboard, DayRow, Document, Event, Item, Note, Notification,
     Source, SyncRun, Task, Totals, User,
 };
 use helix_ingest::Engine;
-use helix_notify::{Notice, Notifier};
+use helix_notify::Notifier;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::trace::TraceLayer;
@@ -35,7 +37,43 @@ pub struct AppState {
     pub tx: broadcast::Sender<String>,
     pub notifier: Notifier,
     pub engine: Arc<Engine>,
+    /// Limits the public `POST /api/notifications/action` route.
+    pub action_limiter: Arc<RateLimiter>,
 }
+
+/// Small in-memory fixed-window limiter (no extra dependency). It is global,
+/// not per IP: behind `tailscale serve` or Caddy every request comes from
+/// 127.0.0.1, so a per-IP limit would need trusted proxy headers.
+pub struct RateLimiter {
+    max: u32,
+    window: std::time::Duration,
+    state: Mutex<(std::time::Instant, u32)>,
+}
+
+impl RateLimiter {
+    pub fn new(max: u32, window: std::time::Duration) -> Self {
+        Self { max, window, state: Mutex::new((std::time::Instant::now(), 0)) }
+    }
+
+    /// Count one request; false once `max` requests were seen in the window.
+    pub fn allow(&self) -> bool {
+        let Ok(mut s) = self.state.lock() else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        if now.duration_since(s.0) >= self.window {
+            *s = (now, 0);
+        }
+        if s.1 >= self.max {
+            return false;
+        }
+        s.1 += 1;
+        true
+    }
+}
+
+/// Requests per minute accepted on the public action route.
+const ACTION_RATE_PER_MINUTE: u32 = 30;
 
 #[derive(Debug)]
 pub struct AppError {
@@ -52,6 +90,9 @@ impl AppError {
     }
     pub fn not_found() -> Self {
         Self { status: StatusCode::NOT_FOUND, message: "introuvable".into() }
+    }
+    pub fn bad_gateway(msg: impl Into<String>) -> Self {
+        Self { status: StatusCode::BAD_GATEWAY, message: msg.into() }
     }
     pub fn internal(e: impl std::fmt::Display) -> Self {
         tracing::error!("internal error: {e}");
@@ -122,6 +163,8 @@ pub fn router(state: AppState) -> Router {
         .route("/icon-maskable-512.png", get(icon_maskable))
         .route("/apple-touch-icon.png", get(apple_touch_icon))
         .route("/api/login", post(login))
+        // Token-authenticated like the ICS feed: single-use ntfy buttons.
+        .route("/api/notifications/action", post(notification_action))
         .route("/cal/{token}/helix.ics", get(calendar_feed));
 
     let protected = Router::new()
@@ -146,6 +189,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/categories", get(list_categories))
         .route("/api/notifications", get(list_notifications))
         .route("/api/notifications/test", post(test_notification))
+        .route(
+            "/api/notifications/settings",
+            get(get_notification_settings).put(put_notification_settings),
+        )
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/stream", get(stream))
         .layer(middleware::from_fn_with_state(state.clone(), auth_mw));
@@ -294,7 +341,7 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {    Json(jso
         "base_url": state.cfg.server.base_url,
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
-        "ntfy_configured": !state.cfg.notifications.ntfy_topic.is_empty(),
+        "ntfy_configured": state.notifier.ntfy_configured(),
         "sync_interval_hours": state.cfg.sync.interval_hours,
     }))
 }
@@ -1026,20 +1073,217 @@ async fn list_categories(State(state): State<AppState>) -> Result<Json<Vec<Categ
     Ok(Json(rows))
 }
 
-async fn list_notifications(State(state): State<AppState>) -> Result<Json<Vec<Notification>>, AppError> {
-    let rows: Vec<Notification> =
-        sqlx::query_as("SELECT * FROM notifications ORDER BY id DESC LIMIT 100")
-            .fetch_all(&state.pool)
-            .await?;
-    Ok(Json(rows))
+#[derive(Deserialize)]
+struct NotificationsQuery {
+    limit: Option<i64>,
+    status: Option<String>,
+}
+
+fn notification_json(n: Notification) -> Value {
+    let tags: Vec<&str> = n
+        .tags
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
+    json!({
+        "id": n.id,
+        "kind": n.kind,
+        "task_id": n.task_id,
+        "item_id": n.item_id,
+        "title": n.title,
+        "body": n.body,
+        "priority": n.priority,
+        "tags": tags,
+        "click": n.click,
+        "channel": n.channel,
+        "status": n.status,
+        "error": n.error,
+        "attempts": n.attempts,
+        "scheduled_at": n.scheduled_at,
+        "sent_at": n.sent_at,
+        "created_at": n.created_at,
+    })
+}
+
+async fn list_notifications(
+    State(state): State<AppState>,
+    Query(q): Query<NotificationsQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let status = q.status.as_deref().unwrap_or("all");
+    if !matches!(status, "all" | "pending" | "sending" | "sent" | "failed" | "skipped") {
+        return Err(AppError::bad("statut inconnu (all, pending, sent, failed, skipped)"));
+    }
+    let rows: Vec<Notification> = sqlx::query_as(
+        "SELECT * FROM notifications WHERE (? = 'all' OR status = ?)
+         ORDER BY COALESCE(sent_at, created_at) DESC, id DESC LIMIT ?",
+    )
+    .bind(status)
+    .bind(status)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows.into_iter().map(notification_json).collect()))
 }
 
 async fn test_notification(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let notice = Notice::new("Helix", "Test de notification")
-        .priority(3)
-        .tag("white_check_mark");
-    state.notifier.send(&notice).await.map_err(AppError::internal)?;
-    Ok(Json(json!({ "ok": true })))
+    let notice = helix_ingest::test_notice(&state.cfg.server.base_url);
+    match helix_ingest::send_now(&state.pool, &state.notifier, "test", &notice).await {
+        Ok((id, delivery)) => {
+            let _ = state.tx.send("refresh".into());
+            Ok(Json(json!({ "ok": true, "id": id, "channels": delivery.channels })))
+        }
+        Err(e) => {
+            let _ = state.tx.send("refresh".into());
+            tracing::warn!("test notification failed: {e}");
+            Err(AppError::bad_gateway(format!("échec de l'envoi : {e}")))
+        }
+    }
+}
+
+async fn notification_settings_json(state: &AppState) -> Result<Value, AppError> {
+    let (pending,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
+            .fetch_one(&state.pool)
+            .await?;
+    let (last_sent,): (Option<String>,) =
+        sqlx::query_as("SELECT max(sent_at) FROM notifications WHERE status = 'sent'")
+            .fetch_one(&state.pool)
+            .await?;
+    let cfg = state.notifier.config();
+    Ok(json!({
+        "settings": state.notifier.settings(),
+        "status": {
+            "ntfy_configured": state.notifier.ntfy_configured(),
+            "ntfy_url": cfg.ntfy_url.trim_end_matches('/'),
+            "ntfy_token_set": state.notifier.ntfy_token_set(),
+            "timezone": state.notifier.timezone().name(),
+            "quiet_now": state.notifier.quiet(),
+            "pending": pending,
+            "last_sent_at": last_sent,
+        }
+    }))
+}
+
+async fn get_notification_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    Ok(Json(notification_settings_json(&state).await?))
+}
+
+async fn put_notification_settings(
+    State(state): State<AppState>,
+    body: Result<Json<NotificationSettingsPatch>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Json(patch) = body.map_err(|_| AppError::bad("réglages invalides"))?;
+    let next = state.notifier.settings().patched(patch).map_err(AppError::bad)?;
+    notifications::save_settings(&state.pool, &next).await?;
+    state.notifier.apply_settings(&next);
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(notification_settings_json(&state).await?))
+}
+
+#[derive(Deserialize)]
+struct ActionRequest {
+    token: String,
+}
+
+/// Next due date for "Reporter d'un jour": one day later, keeping the time
+/// of day, and always in the future.
+///
+/// "One day" is a calendar day in the notifier timezone, not 24 h: across a
+/// DST change the local wall time (e.g. 09:00) stays the same.
+fn postponed_due(due: Option<&str>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
+    let base = due
+        .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or(now);
+    let mut next = add_local_day(base, tz);
+    while next <= now {
+        next = add_local_day(next, tz);
+    }
+    next
+}
+
+/// Same local time on the next day. A time that does not exist (spring DST
+/// gap) moves one hour later; 24 h is the last-resort fallback.
+fn add_local_day(at: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
+    let local = at.with_timezone(&tz).naive_local() + Duration::days(1);
+    helix_notify::local_to_utc(tz, local)
+        .or_else(|| helix_notify::local_to_utc(tz, local + Duration::hours(1)))
+        .unwrap_or(at + Duration::days(1))
+}
+
+async fn notification_action(
+    State(state): State<AppState>,
+    body: Result<Json<ActionRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    // Public route: limit token guessing before touching the database.
+    if !state.action_limiter.allow() {
+        return Err(AppError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: "trop de requêtes : réessaie dans une minute".into(),
+        });
+    }
+    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Some((task_id, action)) = notifications::redeem_action_token(&state.pool, &req.token).await? else {
+        return Err(AppError {
+            status: StatusCode::FORBIDDEN,
+            message: "lien expiré ou déjà utilisé : ouvre Helix".into(),
+        });
+    };
+    let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+        .bind(task_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some(task) = task else {
+        return Err(AppError::not_found());
+    };
+    require_active_task(&task)?;
+    let message = match action.as_str() {
+        notifications::ACTION_COMPLETE => {
+            sqlx::query(
+                "UPDATE tasks SET status = 'done',
+                 done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+            )
+            .bind(task_id)
+            .execute(&state.pool)
+            .await?;
+            format!("Terminé : {}", task.title)
+        }
+        notifications::ACTION_POSTPONE => {
+            let next = postponed_due(task.due_at.as_deref(), Utc::now(), state.notifier.timezone());
+            sqlx::query(
+                "UPDATE tasks SET due_at = ?, status = 'open', done_at = NULL,
+                 managed_by_source = 0 WHERE id = ?",
+            )
+            .bind(next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .bind(task_id)
+            .execute(&state.pool)
+            .await?;
+            // The user just acted on this task: don't push "Demain : …" a
+            // minute later. Burn the reminder key for the new date, if any.
+            let tz = state.notifier.timezone();
+            let days = (next.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())
+                .num_days();
+            sqlx::query(
+                "INSERT OR IGNORE INTO notifications (task_id, kind, title, status, dedupe_key)
+                 VALUES (?, 'reminder', ?, 'skipped', ?)",
+            )
+            .bind(task_id)
+            .bind(format!("Reporté : {}", task.title))
+            .bind(format!("task:{task_id}:{}:{days}", next.date_naive()))
+            .execute(&state.pool)
+            .await?;
+            format!("Reporté d'un jour : {}", task.title)
+        }
+        _ => return Err(AppError::bad("action inconnue")),
+    };
+    cancel_pending_task_reminders(&state.pool, task_id).await?;
+    tracing::info!("notification action {action} on task {task_id}");
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true, "task_id": task_id, "message": message })))
 }
 
 async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
@@ -1119,15 +1363,29 @@ async fn calendar_feed(
 pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     let cfg = Arc::new(cfg);
     let pool = db::connect(&cfg).await?;
+    // Crash recovery: a push claimed before a crash/restart is marked failed,
+    // never re-sent automatically (it may already be on the phone).
+    match notifications::fail_interrupted_sends(&pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!("{n} notification(s) interrompue(s) marquée(s) en échec"),
+        Err(e) => tracing::warn!("notification crash recovery failed: {e}"),
+    }
     let (tx, _) = broadcast::channel(128);
-    let notifier = Notifier::new(cfg.notifications.clone());
+    let notifier = Notifier::from_config(&cfg);
+    // Runtime settings saved from the UI override config.toml defaults.
+    match notifications::load_settings(&pool, &cfg.notifications).await {
+        Ok(settings) => notifier.apply_settings(&settings),
+        Err(e) => tracing::warn!("loading notification settings failed: {e}"),
+    }
     let engine = Arc::new(Engine::new(
         cfg.clone(),
         pool.clone(),
         notifier.clone(),
         tx.clone(),
     ));
-    Ok(AppState { cfg, pool, tx, notifier, engine })
+    let action_limiter =
+        Arc::new(RateLimiter::new(ACTION_RATE_PER_MINUTE, std::time::Duration::from_secs(60)));
+    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter })
 }
 
 #[allow(dead_code)]
@@ -1136,4 +1394,50 @@ async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>,
         .bind(doc)
         .fetch_all(pool)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn postpone_keeps_time_and_lands_in_future() {
+        let now = utc("2026-11-29T10:00:00Z");
+        let tz = chrono_tz::UTC;
+        let soon = postponed_due(Some("2026-11-29T14:00:00Z"), now, tz);
+        assert_eq!(soon.to_rfc3339(), "2026-11-30T14:00:00+00:00");
+        let late = postponed_due(Some("2026-11-25T08:00:00Z"), now, tz);
+        assert_eq!(late.to_rfc3339(), "2026-11-30T08:00:00+00:00");
+        let none = postponed_due(None, now, tz);
+        assert_eq!(none.to_rfc3339(), "2026-11-30T10:00:00+00:00");
+    }
+
+    #[test]
+    fn postpone_keeps_local_wall_time_across_dst() {
+        let tz = chrono_tz::Europe::Zurich;
+        // Spring: 2026-03-28 09:00 CET (08:00Z) -> 2026-03-29 09:00 CEST (07:00Z).
+        let spring = postponed_due(Some("2026-03-28T08:00:00Z"), utc("2026-03-28T06:00:00Z"), tz);
+        assert_eq!(spring, utc("2026-03-29T07:00:00Z"));
+        // Autumn: 2026-10-24 09:00 CEST (07:00Z) -> 2026-10-25 09:00 CET (08:00Z).
+        let autumn = postponed_due(Some("2026-10-24T07:00:00Z"), utc("2026-10-24T06:00:00Z"), tz);
+        assert_eq!(autumn, utc("2026-10-25T08:00:00Z"));
+        // 02:30 on 2026-03-29 does not exist in Zurich: moved to 03:30 CEST.
+        let gap = postponed_due(Some("2026-03-28T01:30:00Z"), utc("2026-03-28T00:00:00Z"), tz);
+        assert_eq!(gap, utc("2026-03-29T01:30:00Z"));
+    }
+
+    #[test]
+    fn rate_limiter_blocks_after_max_in_window() {
+        let limiter = RateLimiter::new(3, std::time::Duration::from_secs(60));
+        assert!(limiter.allow() && limiter.allow() && limiter.allow());
+        assert!(!limiter.allow());
+        let short = RateLimiter::new(1, std::time::Duration::from_millis(1));
+        assert!(short.allow());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(short.allow());
+    }
 }
