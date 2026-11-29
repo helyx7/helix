@@ -15,6 +15,17 @@ pub enum Freq {
     Monthly,
 }
 
+/// What the next occurrence is counted from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecurFrom {
+    /// From the previous due date (fixed schedule: "every Monday").
+    #[default]
+    Due,
+    /// From the day it was completed ("3 days after I last did it").
+    Completion,
+}
+
 /// Task recurrence, stored as JSON in `tasks.recurrence`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +39,12 @@ pub struct Recurrence {
     /// Last date (local) an occurrence may fall on.
     #[serde(default)]
     pub until: Option<NaiveDate>,
+    /// Monthly only: the day of month to aim for (1–31). Set from the first
+    /// due date so the 31st stays the 31st after a short month (no drift).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month_day: Option<u8>,
+    #[serde(default)]
+    pub from: RecurFrom,
 }
 
 fn one() -> u32 {
@@ -59,6 +76,14 @@ impl Recurrence {
         if !self.weekdays.is_empty() && self.freq != Freq::Weekly {
             return Err("les jours de la semaine ne s'utilisent qu'avec une répétition hebdomadaire".into());
         }
+        if let Some(d) = self.month_day {
+            if !(1..=31).contains(&d) {
+                return Err("jour du mois invalide (1 à 31)".into());
+            }
+            if self.freq != Freq::Monthly {
+                return Err("le jour du mois ne s'utilise qu'avec une répétition mensuelle".into());
+            }
+        }
         self.weekdays.sort_unstable();
         self.weekdays.dedup();
         Ok(())
@@ -73,7 +98,34 @@ impl Recurrence {
                 let days: Vec<Weekday> = self.weekdays.iter().filter_map(|d| weekday_from_iso(*d)).collect();
                 next_weekly_byday(prev, &days, n)
             }
-            Freq::Monthly => add_months_clamped(prev, n as u32),
+            Freq::Monthly => {
+                let anchor = self.month_day.map(u32::from).unwrap_or(prev.day());
+                add_months_anchored(prev, n as u32, anchor)
+            }
+        }
+    }
+
+    /// Next due date after completing at `now` a task due `due` (if any).
+    ///
+    /// `from: due` steps from the old due date (skipping missed ones);
+    /// `from: completion` steps from today, keeping the due time of day.
+    pub fn next_occurrence(&self, due: Option<DateTime<Utc>>, now: DateTime<Utc>, tz: Tz) -> Option<DateTime<Utc>> {
+        match self.from {
+            RecurFrom::Due => self.next_after(due.unwrap_or(now), now, tz),
+            RecurFrom::Completion => {
+                let today = now.with_timezone(&tz).date_naive();
+                let base = match due {
+                    Some(d) => to_utc(tz, today.and_time(d.with_timezone(&tz).time())).unwrap_or(now),
+                    None => now,
+                };
+                // The anchor day belongs to fixed schedules only.
+                let rule = Recurrence { month_day: None, ..self.clone() };
+                let next = rule.step(base.with_timezone(&tz).naive_local());
+                if self.until.is_some_and(|u| next.date() > u) {
+                    return None;
+                }
+                to_utc(tz, next)
+            }
         }
     }
 
@@ -123,10 +175,11 @@ fn add_months(year: i32, month: u32, n: u32) -> (i32, u32) {
     ((total / 12) as i32, (total % 12) as u32 + 1)
 }
 
-/// Same day next month(s); the 31st becomes the last day of a short month.
-fn add_months_clamped(prev: NaiveDateTime, n: u32) -> NaiveDateTime {
+/// `anchor` day `n` months later, clamped to short months (31 → 28 Feb),
+/// without drifting: the anchor, not `prev.day()`, is the target.
+fn add_months_anchored(prev: NaiveDateTime, n: u32, anchor: u32) -> NaiveDateTime {
     let (y, m) = add_months(prev.year(), prev.month(), n);
-    let day = prev.day().min(days_in_month(y, m));
+    let day = anchor.clamp(1, 31).min(days_in_month(y, m));
     NaiveDate::from_ymd_opt(y, m, day)
         .map(|d| d.and_time(prev.time()))
         .unwrap_or(prev + Duration::days(30 * n as i64))
@@ -142,6 +195,18 @@ pub fn to_utc(tz: Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
 // ---------------------------------------------------------------------------
 // RRULE subset for events: FREQ=DAILY|WEEKLY|MONTHLY;INTERVAL;BYDAY;COUNT;UNTIL
 // ---------------------------------------------------------------------------
+
+/// Log once per event (per process) that its synced RRULE is outside the
+/// supported subset, so the worker does not spam the log every minute.
+pub fn warn_unsupported_once(event_id: i64, error: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+    if seen.lock().map(|mut s| s.insert(event_id)).unwrap_or(false) {
+        tracing::warn!("event #{event_id}: unsupported RRULE, not expanded, no reminder: {error}");
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RRule {
@@ -386,6 +451,36 @@ mod tests {
         assert_eq!(fmt(n), "2027-02-28 09:00 Sun");
         let ending = rule(r#"{"freq":"daily","until":"2026-12-01"}"#);
         assert!(ending.next_after(local("2026-12-01 09:00"), local("2026-12-01 10:00"), TZ).is_none());
+    }
+
+    #[test]
+    fn monthly_anchor_does_not_drift_after_a_short_month() {
+        let r = rule(r#"{"freq":"monthly","month_day":31}"#);
+        let feb = r.next_after(local("2027-01-31 09:00"), local("2027-01-31 10:00"), TZ).unwrap();
+        assert_eq!(fmt(feb), "2027-02-28 09:00 Sun");
+        let mar = r.next_after(feb, feb, TZ).unwrap();
+        assert_eq!(fmt(mar), "2027-03-31 09:00 Wed");
+        let apr = r.next_after(mar, mar, TZ).unwrap();
+        assert_eq!(fmt(apr), "2027-04-30 09:00 Fri");
+        let mut bad: Recurrence = serde_json::from_str(r#"{"freq":"daily","month_day":3}"#).unwrap();
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn from_completion_counts_from_today_and_keeps_the_time() {
+        let r = rule(r#"{"freq":"daily","interval":3,"from":"completion"}"#);
+        // Due Mon 08:00, done late on Thu 19:00 -> Sun 08:00 (3 days after Thu).
+        let next = r.next_occurrence(Some(local("2026-11-30 08:00")), local("2026-12-03 19:00"), TZ).unwrap();
+        assert_eq!(fmt(next), "2026-12-06 08:00 Sun");
+        // Counted from the due date instead: Mon + 3 = Thu 08:00, still ahead.
+        let due_based = rule(r#"{"freq":"daily","interval":3}"#);
+        let n2 = due_based.next_occurrence(Some(local("2026-11-30 08:00")), local("2026-12-03 07:00"), TZ).unwrap();
+        assert_eq!(fmt(n2), "2026-12-03 08:00 Thu");
+        let c2 = r.next_occurrence(Some(local("2026-11-30 08:00")), local("2026-12-03 07:00"), TZ).unwrap();
+        assert_eq!(fmt(c2), "2026-12-06 08:00 Sun");
+        // No due date: from now.
+        let n3 = r.next_occurrence(None, local("2026-12-03 19:00"), TZ).unwrap();
+        assert_eq!(fmt(n3), "2026-12-06 19:00 Sun");
     }
 
     #[test]

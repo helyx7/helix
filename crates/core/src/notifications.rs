@@ -31,7 +31,10 @@ pub async fn save_settings(pool: &SqlitePool, settings: &NotificationSettings) -
 
 /// Actions a push button may perform on a task.
 pub const ACTION_COMPLETE: &str = "complete";
+/// Legacy "Reporter d'un jour" (tokens already sent stay valid 7 days).
 pub const ACTION_POSTPONE: &str = "postpone_day";
+pub const ACTION_SNOOZE_HOUR: &str = "snooze_1h";
+pub const ACTION_SNOOZE_TOMORROW: &str = "snooze_tomorrow";
 
 /// How long an action button stays usable.
 pub const ACTION_TTL_DAYS: i64 = 7;
