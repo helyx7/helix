@@ -642,6 +642,9 @@ async fn patch_item(
 struct TaskActionRequest {
     action: String,
     due_at: Option<String>,
+    /// For `snooze`: 1h | evening | tomorrow | monday.
+    #[serde(default)]
+    preset: Option<String>,
 }
 
 async fn task_action(
@@ -708,6 +711,12 @@ async fn task_action(
                     .await?;
                 cancel_pending_task_reminders(&state.pool, id).await?;
             }
+        }
+        "snooze" => {
+            require_active_task(&current)?;
+            let preset = tasks::Snooze::parse(req.preset.as_deref().unwrap_or_default())?;
+            let tz = state.notifier.timezone();
+            tasks::reschedule_to(&state.pool, tz, id, preset.target(Utc::now(), tz)).await?;
         }
         "reopen" => {
             // Done or dismissed → open again. Already-active tasks are a no-op.
@@ -1332,30 +1341,20 @@ async fn notification_action(
             format!("Terminé : {}", task.title)
         }
         notifications::ACTION_POSTPONE => {
-            let next = postponed_due(task.due_at.as_deref(), Utc::now(), state.notifier.timezone());
-            sqlx::query(
-                "UPDATE tasks SET due_at = ?, status = 'open', done_at = NULL,
-                 managed_by_source = 0 WHERE id = ?",
-            )
-            .bind(next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-            .bind(task_id)
-            .execute(&state.pool)
-            .await?;
-            // The user just acted on this task: don't push "Demain : …" a
-            // minute later. Burn the reminder key for the new date, if any.
             let tz = state.notifier.timezone();
-            let days = (next.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())
-                .num_days();
-            sqlx::query(
-                "INSERT OR IGNORE INTO notifications (task_id, kind, title, status, dedupe_key)
-                 VALUES (?, 'reminder', ?, 'skipped', ?)",
-            )
-            .bind(task_id)
-            .bind(format!("Reporté : {}", task.title))
-            .bind(format!("task:{task_id}:{}:{days}", next.date_naive()))
-            .execute(&state.pool)
-            .await?;
+            let next = postponed_due(task.due_at.as_deref(), Utc::now(), tz);
+            tasks::reschedule_to(&state.pool, tz, task_id, next).await?;
             format!("Reporté d'un jour : {}", task.title)
+        }
+        notifications::ACTION_SNOOZE_HOUR | notifications::ACTION_SNOOZE_TOMORROW => {
+            let tz = state.notifier.timezone();
+            let preset = if action == notifications::ACTION_SNOOZE_HOUR {
+                tasks::Snooze::Hour
+            } else {
+                tasks::Snooze::Tomorrow
+            };
+            tasks::reschedule_to(&state.pool, tz, task_id, preset.target(Utc::now(), tz)).await?;
+            format!("Reporté {} : {}", preset.label(), task.title)
         }
         _ => return Err(AppError::bad("action inconnue")),
     };

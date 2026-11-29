@@ -123,7 +123,7 @@ checklist de préparation (`helix doctor`, `/api/readiness`), scripts
 install/update/backup/first-run, guide Android, PWA installable (manifeste,
 icônes, service worker), rappels 7/3/1 avec heures calmes, notifications
 ntfy enrichies (JSON, priorité 3→5 selon l'urgence, tags, lien `?task=<id>`,
-boutons « Ouvrir / Terminer / Reporter d'un jour » à jeton unique), jeton
+boutons « Terminer / +1 h / Demain 8h » à jeton unique), jeton
 ntfy optionnel, digest quotidien groupé, dédup qui survit aux redémarrages,
 réessais, historique (`GET /api/notifications`), réglages à chaud
 (`/api/notifications/settings`), `helix notify test|digest|history`.
@@ -142,7 +142,9 @@ minutes, 15 min à 7 jours, ou chaque jour à HH:MM ; 60 min par défaut),
 `next_sync_at` dans `/api/sources` et `/api/dashboard`. Tâches complètes
 (description Markdown, échéance date ou date+heure, priorité 0–3, catégorie,
 étiquettes, liste de contrôle ordonnée, répétition quotidienne/hebdo/mensuelle
-avec création de l'occurrence suivante, durée estimée, lien vers un
+(depuis l'échéance ou depuis la date de fin, jour du mois ancré) avec
+création de l'occurrence suivante, reports rapides (`snooze` : 1 h, ce soir
+18:00, demain 08:00, lundi 08:00), réouverture (`reopen`), durée estimée, lien vers un
 événement, filtres/tri/recherche, suppression des tâches manuelles
 seulement). Événements manuels (CRUD, journée entière, RRULE simple
 FREQ/INTERVAL/BYDAY/COUNT/UNTIL, couleur, rappel N min avant → notification

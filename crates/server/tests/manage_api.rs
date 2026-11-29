@@ -531,3 +531,77 @@ async fn reopen_restores_source_management_only_when_the_item_exists() {
     let managed: Vec<(i64, i64)> = sqlx::query_as("SELECT id, managed_by_source FROM tasks ORDER BY id").fetch_all(pool).await.unwrap();
     assert_eq!(managed, vec![(1, 1), (2, 0), (3, 0)]);
 }
+
+#[tokio::test]
+async fn snooze_presets_via_api_and_ntfy_buttons() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let tz = app.state.notifier.timezone();
+    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Appeler","due_date":"2026-11-01"}))).await["id"].as_i64().unwrap();
+
+    let before = Utc::now();
+    let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"snooze","preset":"1h"}))).await;
+    let due = chrono::DateTime::parse_from_rfc3339(t["due_at"].as_str().unwrap()).unwrap().with_timezone(&Utc);
+    assert!((due - before - Duration::hours(1)).num_seconds().abs() <= 61, "{due}");
+    assert_eq!((t["status"].as_str(), t["due_all_day"].as_bool()), (Some("open"), Some(false)));
+
+    let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"snooze","preset":"monday"}))).await;
+    let due = chrono::DateTime::parse_from_rfc3339(t["due_at"].as_str().unwrap()).unwrap().with_timezone(&tz);
+    assert_eq!((due.format("%a %H:%M").to_string(), due > Utc::now()), ("Mon 08:00".to_string(), true));
+    app.bad("POST", &format!("/api/tasks/{id}/action"), json!({"action":"snooze","preset":"later"})).await;
+    app.bad("POST", &format!("/api/tasks/{id}/action"), json!({"action":"snooze"})).await;
+
+    // ntfy "Demain 8h" button.
+    let token = helix_core::notifications::create_action_token(pool, id, helix_core::notifications::ACTION_SNOOZE_TOMORROW).await.unwrap();
+    let r = app.raw("POST", "/api/notifications/action", Some(json!({"token": token})), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let t = app.ok("GET", &format!("/api/tasks/{id}"), None).await;
+    let due = chrono::DateTime::parse_from_rfc3339(t["due_at"].as_str().unwrap()).unwrap().with_timezone(&tz);
+    let tomorrow = (Utc::now().with_timezone(&tz) + Duration::days(1)).date_naive();
+    assert_eq!((due.date_naive(), due.format("%H:%M").to_string()), (tomorrow, "08:00".to_string()));
+
+    // Snoozing must not trigger an immediate "Demain : …" reminder.
+    let n = helix_ingest::enqueue_due_reminders(pool, &app.state.notifier, "https://h.test").await.unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn overdue_push_fires_again_after_a_same_day_snooze() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let notifier = &app.state.notifier;
+    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Rendre","due_at":(Utc::now() - Duration::minutes(5)).to_rfc3339()}))).await["id"].as_i64().unwrap();
+    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 1);
+    sqlx::query("UPDATE notifications SET status = 'sent'").execute(pool).await.unwrap();
+    // Snoozed to a time that is already past again (simulates "+1 h" elapsed).
+    sqlx::query("UPDATE tasks SET due_at = ? WHERE id = ?")
+        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 1);
+    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn recurrence_from_completion_counts_from_the_completion_day() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let tz = app.state.notifier.timezone();
+    let due = Utc::now() - Duration::days(10);
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Filtre","due_at":due.to_rfc3339(),"recurrence":{"freq":"daily","interval":3,"from":"completion"},"checklist":[{"text":"a","done":true}]})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+    let next = app.ok("GET", &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()), None).await;
+    let next_due = chrono::DateTime::parse_from_rfc3339(next["due_at"].as_str().unwrap()).unwrap().with_timezone(&tz);
+    let expected_day = (Utc::now().with_timezone(&tz) + Duration::days(3)).date_naive();
+    assert_eq!(next_due.date_naive(), expected_day);
+    assert_eq!(next_due.format("%H:%M").to_string(), due.with_timezone(&tz).format("%H:%M").to_string());
+    assert_eq!((next["checklist_done"].as_i64(), next["recurrence"]["from"].as_str()), (Some(0), Some("completion")));
+}

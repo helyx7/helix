@@ -9,7 +9,7 @@ use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::config::parse_hhmm;
-use helix_core::notifications::{self as store, ACTION_COMPLETE, ACTION_POSTPONE};
+use helix_core::notifications::{self as store, ACTION_COMPLETE, ACTION_SNOOZE_HOUR, ACTION_SNOOZE_TOMORROW};
 use helix_notify::{local_to_utc, Action, Delivery, Notice, Notifier};
 use sqlx::SqlitePool;
 
@@ -128,8 +128,9 @@ pub async fn enqueue_due_reminders_at(
                 due_local.format("%d.%m à %H:%M")
             ))
             .bind(&click)
-            // Key format kept from 0002 so upgrading never re-sends.
-            .bind(format!("task:{task_id}:{}:overdue", due_utc.date_naive()))
+            // Full due time in the key: a task snoozed to later the same
+            // day gets its own push when the new time passes.
+            .bind(format!("task:{task_id}:{}:overdue", due_utc.to_rfc3339()))
             .execute(pool)
             .await?;
             created += result.rows_affected() as usize;
@@ -347,34 +348,37 @@ async fn notice_for_row(
         notice = notice.tag(tag);
     }
     let click = row.click.clone().unwrap_or_else(|| format!("{base}/"));
-    notice = notice
-        .click(click.clone())
-        .action(Action::View { label: "Ouvrir".into(), url: click, clear: true });
+    notice = notice.click(click.clone());
 
+    // ntfy shows 3 buttons max. Task pushes: Terminer, +1 h, Demain 8h (the
+    // notification itself opens Helix). Others: Ouvrir.
     let task_kind = matches!(row.kind.as_str(), "reminder" | "overdue");
+    let mut task_buttons = false;
     if let (true, Some(task_id)) = (task_kind, row.task_id)
         && notifier.config().ntfy_actions
         && notifier.ntfy_configured()
     {
-        {
-            let active: Option<(i64,)> =
-                sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
-                    .bind(task_id)
-                    .fetch_optional(pool)
-                    .await?;
-            if active.is_some() {
-                let url = format!("{base}/api/notifications/action");
-                for (label, action) in [("Terminer", ACTION_COMPLETE), ("Reporter d'un jour", ACTION_POSTPONE)] {
-                    let token = store::create_action_token(pool, task_id, action).await?;
-                    notice = notice.action(Action::Http {
-                        label: label.into(),
-                        url: url.clone(),
-                        body: serde_json::json!({ "token": token }).to_string(),
-                        clear: true,
-                    });
-                }
+        let active: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
+                .bind(task_id)
+                .fetch_optional(pool)
+                .await?;
+        if active.is_some() {
+            let url = format!("{base}/api/notifications/action");
+            for (label, action) in [("Terminer", ACTION_COMPLETE), ("+1 h", ACTION_SNOOZE_HOUR), ("Demain 8h", ACTION_SNOOZE_TOMORROW)] {
+                let token = store::create_action_token(pool, task_id, action).await?;
+                notice = notice.action(Action::Http {
+                    label: label.into(),
+                    url: url.clone(),
+                    body: serde_json::json!({ "token": token }).to_string(),
+                    clear: true,
+                });
             }
+            task_buttons = true;
         }
+    }
+    if !task_buttons {
+        notice = notice.action(Action::View { label: "Ouvrir".into(), url: click, clear: true });
     }
     Ok(notice)
 }
@@ -800,11 +804,11 @@ mod tests {
         assert!(v["priority"].as_i64().unwrap() >= 4);
         assert_eq!(v["click"], format!("{BASE}/?task={id}"));
         let actions = v["actions"].as_array().unwrap();
-        assert_eq!(actions.len(), 3);
-        assert_eq!(actions[0]["label"], "Ouvrir");
-        assert_eq!(actions[1]["label"], "Terminer");
-        assert_eq!(actions[1]["url"], format!("{BASE}/api/notifications/action"));
-        let body: Value = serde_json::from_str(actions[1]["body"].as_str().unwrap()).unwrap();
+        let labels: Vec<&str> = actions.iter().map(|a| a["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["Terminer", "+1 h", "Demain 8h"]);
+        assert!(actions.iter().all(|a| a["action"] == "http"));
+        assert_eq!(actions[0]["url"], format!("{BASE}/api/notifications/action"));
+        let body: Value = serde_json::from_str(actions[0]["body"].as_str().unwrap()).unwrap();
         let token = body["token"].as_str().unwrap();
         assert_eq!(
             store::redeem_action_token(&pool, token).await.unwrap(),
