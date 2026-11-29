@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+pub mod manage;
 pub mod reminders;
 pub mod sources;
 
@@ -130,6 +131,9 @@ impl Engine {
     }
 
     async fn fail(&self, run_id: i64, source: &Source, error: String) -> SyncOutcome {
+        // Error texts may quote a feed URL (and its token): mask before
+        // logging or storing.
+        let error = manage::mask_urls(&error);
         tracing::error!("sync {} failed: {error}", source.name);
         if run_id != 0 {
             let _ = sqlx::query(

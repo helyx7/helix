@@ -15,6 +15,16 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     pub sync: SyncConfig,
     pub calendar: CalendarConfig,
+    pub sources: SourcesConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SourcesConfig {
+    /// Folders the web UI may add as "local" sources (the folder itself or
+    /// any sub-folder). Empty = adding folders from the web UI is disabled.
+    /// The CLI (`helix source add-local`) is not restricted.
+    pub local_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
