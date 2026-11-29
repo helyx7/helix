@@ -186,7 +186,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events/{id}/tasks", get(events::linked_tasks))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/tags", get(tasks::tags))
-        .route("/api/tasks/{id}", patch(tasks::update).delete(tasks::delete))
+        .route("/api/tasks/{id}", get(tasks::get).patch(tasks::update).delete(tasks::delete))
         .route("/api/tasks/{id}/action", post(task_action))
         .route("/api/tasks/{id}/checklist", post(tasks::check_add))
         .route("/api/tasks/{id}/checklist/order", put(tasks::check_order))
@@ -707,6 +707,19 @@ async fn task_action(
                     .execute(&state.pool)
                     .await?;
                 cancel_pending_task_reminders(&state.pool, id).await?;
+            }
+        }
+        "reopen" => {
+            // Done or dismissed → open again. Already-active tasks are a no-op.
+            // A repeating task's next occurrence (if any) is kept.
+            if matches!(current.status.as_str(), "done" | "dismissed") {
+                sqlx::query(
+                    "UPDATE tasks SET status = 'open', done_at = NULL,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+                )
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
             }
         }
         _ => return Err(AppError::bad("action de tâche invalide")),
