@@ -73,6 +73,15 @@ pub struct NotificationsConfig {
     pub quiet_end: String,
     /// Remind this many days before a due date, comma separated.
     pub lead_days: String,
+    /// Master switch for ntfy pushes (the topic must also be set).
+    pub ntfy_enabled: bool,
+    /// Add "Terminer" / "Reporter d'un jour" buttons to task pushes. They use
+    /// single-use tokens that travel through the ntfy server.
+    pub ntfy_actions: bool,
+    /// One grouped morning notification with today's deadlines.
+    pub digest_enabled: bool,
+    /// "HH:MM" local time of the daily digest.
+    pub digest_time: String,
 }
 
 impl Default for NotificationsConfig {
@@ -85,6 +94,10 @@ impl Default for NotificationsConfig {
             quiet_start: "22:30".into(),
             quiet_end: "07:00".into(),
             lead_days: "7,3,1".into(),
+            ntfy_enabled: true,
+            ntfy_actions: true,
+            digest_enabled: true,
+            digest_time: "07:30".into(),
         }
     }
 }
@@ -174,6 +187,9 @@ impl Config {
         if let Ok(v) = std::env::var("HELIX_NTFY_TOPIC") {
             self.notifications.ntfy_topic = v;
         }
+        if let Ok(v) = std::env::var("HELIX_NTFY_TOKEN") {
+            self.notifications.ntfy_token = v;
+        }
         if let Ok(v) = std::env::var("HELIX_SECURE_COOKIES") {
             self.server.secure_cookies = matches!(v.as_str(), "1" | "true" | "yes");
         }
@@ -214,9 +230,189 @@ impl Config {
     }
 }
 
+/// The notification settings that can be changed at runtime from the UI.
+///
+/// `config.toml` provides the defaults; changes made through the API are
+/// stored in the `settings` table (key [`NotificationSettings::KEY`]) and
+/// layered on top at startup. The ntfy URL, topic and token stay file-only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationSettings {
+    pub ntfy_enabled: bool,
+    pub desktop: bool,
+    pub quiet_start: String,
+    pub quiet_end: String,
+    pub lead_days: Vec<i64>,
+    pub digest_enabled: bool,
+    pub digest_time: String,
+    pub ntfy_actions: bool,
+}
+
+/// A partial update, as sent by `PUT /api/notifications/settings`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationSettingsPatch {
+    pub ntfy_enabled: Option<bool>,
+    pub desktop: Option<bool>,
+    pub quiet_start: Option<String>,
+    pub quiet_end: Option<String>,
+    pub lead_days: Option<Vec<i64>>,
+    pub digest_enabled: Option<bool>,
+    pub digest_time: Option<String>,
+    pub ntfy_actions: Option<bool>,
+}
+
+impl NotificationSettings {
+    pub const KEY: &'static str = "notifications";
+
+    pub fn from_config(cfg: &NotificationsConfig) -> Self {
+        Self {
+            ntfy_enabled: cfg.ntfy_enabled,
+            desktop: cfg.desktop,
+            quiet_start: cfg.quiet_start.trim().to_string(),
+            quiet_end: cfg.quiet_end.trim().to_string(),
+            lead_days: parse_lead_days(&cfg.lead_days),
+            digest_enabled: cfg.digest_enabled,
+            digest_time: cfg.digest_time.trim().to_string(),
+            ntfy_actions: cfg.ntfy_actions,
+        }
+    }
+
+    pub fn apply_to(&self, cfg: &mut NotificationsConfig) {
+        cfg.ntfy_enabled = self.ntfy_enabled;
+        cfg.desktop = self.desktop;
+        cfg.quiet_start = self.quiet_start.clone();
+        cfg.quiet_end = self.quiet_end.clone();
+        cfg.lead_days = self
+            .lead_days
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        cfg.digest_enabled = self.digest_enabled;
+        cfg.digest_time = self.digest_time.clone();
+        cfg.ntfy_actions = self.ntfy_actions;
+    }
+
+    /// Apply a patch and validate the result. Errors are French, user-facing.
+    pub fn patched(&self, patch: NotificationSettingsPatch) -> Result<Self, String> {
+        let mut next = self.clone();
+        if let Some(v) = patch.ntfy_enabled {
+            next.ntfy_enabled = v;
+        }
+        if let Some(v) = patch.desktop {
+            next.desktop = v;
+        }
+        if let Some(v) = patch.quiet_start {
+            next.quiet_start = v.trim().to_string();
+        }
+        if let Some(v) = patch.quiet_end {
+            next.quiet_end = v.trim().to_string();
+        }
+        if let Some(mut v) = patch.lead_days {
+            v.sort_unstable_by(|a, b| b.cmp(a));
+            v.dedup();
+            next.lead_days = v;
+        }
+        if let Some(v) = patch.digest_enabled {
+            next.digest_enabled = v;
+        }
+        if let Some(v) = patch.digest_time {
+            next.digest_time = v.trim().to_string();
+        }
+        if let Some(v) = patch.ntfy_actions {
+            next.ntfy_actions = v;
+        }
+        next.validate()?;
+        Ok(next)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let quiet_empty = self.quiet_start.is_empty() && self.quiet_end.is_empty();
+        if !quiet_empty {
+            if parse_hhmm(&self.quiet_start).is_none() {
+                return Err("début des heures calmes invalide (format HH:MM)".into());
+            }
+            if parse_hhmm(&self.quiet_end).is_none() {
+                return Err("fin des heures calmes invalide (format HH:MM)".into());
+            }
+        }
+        if parse_hhmm(&self.digest_time).is_none() {
+            return Err("heure du résumé quotidien invalide (format HH:MM)".into());
+        }
+        if self.lead_days.len() > 10 {
+            return Err("10 rappels au maximum avant une échéance".into());
+        }
+        if self.lead_days.iter().any(|d| !(0..=60).contains(d)) {
+            return Err("les rappels doivent être entre 0 et 60 jours avant".into());
+        }
+        Ok(())
+    }
+}
+
+/// Parse "7, 3,1" into `[7, 3, 1]`, ignoring garbage.
+pub fn parse_lead_days(raw: &str) -> Vec<i64> {
+    raw.split(',').filter_map(|s| s.trim().parse().ok()).collect()
+}
+
+/// Parse a strict-enough "HH:MM" (also accepts "7:00").
+pub fn parse_hhmm(s: &str) -> Option<chrono::NaiveTime> {
+    chrono::NaiveTime::parse_from_str(s.trim(), "%H:%M").ok()
+}
+
 pub fn random_hex(bytes: usize) -> String {
     use rand::RngCore;
     let mut buf = vec![0u8; bytes];
     rand::rngs::OsRng.fill_bytes(&mut buf);
     hex::encode(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_through_config() {
+        let cfg = NotificationsConfig::default();
+        let settings = NotificationSettings::from_config(&cfg);
+        assert_eq!(settings.lead_days, vec![7, 3, 1]);
+        let mut other = NotificationsConfig::default();
+        other.lead_days = "2".into();
+        settings.apply_to(&mut other);
+        assert_eq!(other.lead_days, "7,3,1");
+    }
+
+    #[test]
+    fn patch_validates_times_and_lead_days() {
+        let base = NotificationSettings::from_config(&NotificationsConfig::default());
+        let ok = base
+            .patched(NotificationSettingsPatch {
+                lead_days: Some(vec![1, 3, 3, 7]),
+                digest_time: Some("06:45".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(ok.lead_days, vec![7, 3, 1]);
+        assert_eq!(ok.digest_time, "06:45");
+
+        let bad_time = base.patched(NotificationSettingsPatch {
+            quiet_start: Some("25:00".into()),
+            ..Default::default()
+        });
+        assert!(bad_time.is_err());
+
+        let bad_days = base.patched(NotificationSettingsPatch {
+            lead_days: Some(vec![90]),
+            ..Default::default()
+        });
+        assert!(bad_days.is_err());
+
+        let no_quiet = base
+            .patched(NotificationSettingsPatch {
+                quiet_start: Some(String::new()),
+                quiet_end: Some(String::new()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(no_quiet.quiet_start.is_empty());
+    }
 }

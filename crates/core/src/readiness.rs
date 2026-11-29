@@ -188,14 +188,15 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         },
     ));
 
-    let ntfy = !cfg.notifications.ntfy_topic.is_empty();
+    let ntfy = cfg.notifications.ntfy_enabled && !cfg.notifications.ntfy_topic.is_empty();
+    let token = if cfg.notifications.ntfy_token.trim().is_empty() { "sans jeton" } else { "jeton configuré" };
     checks.push(Check::new(
         "ntfy",
         "Notifications ntfy",
         if ntfy { Status::Ok } else { Status::Missing },
         if ntfy {
             format!(
-                "{} — sujet configuré (afficher avec : helix connect)",
+                "{} — sujet configuré, {token} (tester : helix notify test)",
                 cfg.notifications.ntfy_url.trim_end_matches('/')
             )
         } else {
@@ -208,17 +209,59 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         },
     ));
 
+    // Action buttons carry single-use tokens through the ntfy server. On a
+    // public server without an access token, anyone who knows the topic can
+    // read them. Runtime settings (saved from the UI) override config.toml.
+    let effective = crate::notifications::load_settings(pool, &cfg.notifications)
+        .await
+        .unwrap_or_else(|_| crate::config::NotificationSettings::from_config(&cfg.notifications));
+    if ntfy_actions_exposed(
+        effective.ntfy_enabled && ntfy,
+        effective.ntfy_actions,
+        &cfg.notifications.ntfy_token,
+        &cfg.notifications.ntfy_url,
+    ) {
+        checks.push(Check::new(
+            "ntfy_actions",
+            "Boutons ntfy",
+            Status::Warn,
+            "boutons « Terminer / Reporter » actifs sur ntfy.sh public sans jeton : leurs jetons passent par ce serveur public",
+            Some(
+                "garder le sujet ntfy secret (long et aléatoire) et ne jamais exposer /api/notifications/action \
+                 hors du tailnet Tailscale ; sinon ntfy_token ou ntfy_actions = false",
+            ),
+        ));
+    }
+
     let pending = count(pool, "SELECT count(*) FROM notifications WHERE status = 'pending'").await;
+    let failed = count(
+        pool,
+        "SELECT count(*) FROM notifications WHERE status = 'failed'
+         AND julianday(created_at) > julianday('now', '-7 days')",
+    )
+    .await;
+    let settings = crate::notifications::load_settings(pool, &cfg.notifications)
+        .await
+        .unwrap_or_else(|_| crate::config::NotificationSettings::from_config(&cfg.notifications));
+    let leads = settings.lead_days.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("/");
+    let digest = if settings.digest_enabled {
+        format!("résumé à {}", settings.digest_time)
+    } else {
+        "pas de résumé quotidien".to_string()
+    };
     checks.push(Check::new(
         "scheduler",
         "Rappels planifiés",
-        Status::Ok,
-        if pending == 0 {
-            "planificateur actif (7/3/1 jours), rien en attente".to_string()
-        } else {
-            format!("planificateur actif — {pending} rappel(s) en attente")
+        if failed == 0 { Status::Ok } else { Status::Warn },
+        {
+            let base = format!("rappels {leads} jours, {digest}");
+            match (pending, failed) {
+                (0, 0) => format!("{base}, rien en attente"),
+                (p, 0) => format!("{base} — {p} en attente"),
+                (p, f) => format!("{base} — {p} en attente, {f} échec(s) cette semaine"),
+            }
         },
-        None,
+        if failed == 0 { None } else { Some("voir : helix notify history") },
     ));
 
     let wg = on_path("wg");
@@ -432,6 +475,21 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     }
 }
 
+/// True when ntfy action buttons are on, no ntfy token is set and the ntfy
+/// server is the public `ntfy.sh`.
+fn ntfy_actions_exposed(ntfy_on: bool, actions: bool, token: &str, url: &str) -> bool {
+    let host = url
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let public = host == "ntfy.sh" || host.ends_with(".ntfy.sh");
+    ntfy_on && actions && token.trim().is_empty() && public
+}
+
 fn summarize(kinds: &[&str]) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for kind in kinds {
@@ -531,6 +589,17 @@ mod tests {
         assert_eq!(human_age(0.01), "quelques minutes");
         assert_eq!(human_age(0.5), "12 h");
         assert_eq!(human_age(3.2), "3 j");
+    }
+
+    #[test]
+    fn ntfy_actions_warning_only_for_public_server_without_token() {
+        assert!(ntfy_actions_exposed(true, true, "", "https://ntfy.sh"));
+        assert!(ntfy_actions_exposed(true, true, " ", "https://NTFY.sh/"));
+        assert!(!ntfy_actions_exposed(true, true, "tk_x", "https://ntfy.sh"));
+        assert!(!ntfy_actions_exposed(true, false, "", "https://ntfy.sh"));
+        assert!(!ntfy_actions_exposed(false, true, "", "https://ntfy.sh"));
+        assert!(!ntfy_actions_exposed(true, true, "", "https://ntfy.example.org"));
+        assert!(!ntfy_actions_exposed(true, true, "", "http://pi.tailnet.ts.net:8080"));
     }
 
     #[test]

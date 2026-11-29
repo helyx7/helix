@@ -1,0 +1,866 @@
+//! Reminder generation, daily digest and the notification dispatcher.
+//!
+//! Every row of `notifications` is one push. Generation is idempotent thanks
+//! to the unique `dedupe_key`; dispatch claims a row (`sending`) before the
+//! network call. Together they guarantee a reminder is never sent twice, even
+//! across restarts.
+
+use anyhow::Result;
+use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
+use chrono_tz::Tz;
+use helix_core::config::parse_hhmm;
+use helix_core::notifications::{self as store, ACTION_COMPLETE, ACTION_POSTPONE};
+use helix_notify::{local_to_utc, Action, Delivery, Notice, Notifier};
+use sqlx::SqlitePool;
+
+/// Failed sends are retried this many times in total, then marked `failed`.
+const MAX_ATTEMPTS: i64 = 3;
+/// The digest is only generated this long after `digest_time` (a server that
+/// boots in the evening must not send a "morning" summary).
+const DIGEST_WINDOW_MINUTES: i64 = 240;
+/// Overdue pushes are only generated for deadlines missed recently.
+const OVERDUE_LOOKBACK_DAYS: i64 = 7;
+
+pub fn task_link(base_url: &str, task_id: i64) -> String {
+    format!("{}/?task={task_id}", base_url.trim_end_matches('/'))
+}
+
+pub fn today_link(base_url: &str) -> String {
+    format!("{}/?view=today", base_url.trim_end_matches('/'))
+}
+
+/// True when a task due in `days_until` days should produce a reminder.
+/// Day 0 always reminds, even if the user configured only 7/3/1.
+pub fn reminder_due(days_until: i64, leads: &[i64]) -> bool {
+    days_until == 0 || leads.contains(&days_until)
+}
+
+/// What a reminder looks like: (title, body, priority, tag).
+fn reminder_text(title: &str, days: i64, due_local: DateTime<Tz>) -> (String, String, i64, &'static str) {
+    let hour = due_local.format("%H:%M");
+    let date = due_local.format("%d.%m");
+    match days {
+        0 => (
+            format!("Aujourd'hui : {title}"),
+            format!("Échéance aujourd'hui à {hour}."),
+            4,
+            "alarm_clock",
+        ),
+        1 => (
+            format!("Demain : {title}"),
+            format!("Échéance demain ({date}) à {hour}."),
+            4,
+            "hourglass_flowing_sand",
+        ),
+        n => (
+            format!("Dans {n} jours : {title}"),
+            format!("Échéance le {} {date} à {hour}.", weekday_fr(due_local.weekday())),
+            3,
+            "date",
+        ),
+    }
+}
+
+fn weekday_fr(d: chrono::Weekday) -> &'static str {
+    use chrono::Weekday::*;
+    match d {
+        Mon => "lundi",
+        Tue => "mardi",
+        Wed => "mercredi",
+        Thu => "jeudi",
+        Fri => "vendredi",
+        Sat => "samedi",
+        Sun => "dimanche",
+    }
+}
+
+/// Create upcoming reminders and one overdue push for open tasks.
+///
+/// Idempotent: the due-date-specific dedupe key makes a second run a no-op,
+/// and rescheduling a task produces new keys (new due date) on purpose.
+pub async fn enqueue_due_reminders(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -> Result<usize> {
+    enqueue_due_reminders_at(pool, notifier, base_url, Utc::now()).await
+}
+
+pub async fn enqueue_due_reminders_at(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    let tz = notifier.timezone();
+    let leads = notifier.settings().lead_days;
+    let horizon = leads.iter().copied().max().unwrap_or(0).max(0);
+
+    let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
+        "SELECT id, item_id, title, due_at FROM tasks
+         WHERE status = 'open' AND due_at IS NOT NULL
+           AND julianday(due_at) >= julianday(?)
+           AND julianday(due_at) <= julianday(?)
+         ORDER BY julianday(due_at)",
+    )
+    .bind((now - Duration::days(OVERDUE_LOOKBACK_DAYS)).to_rfc3339())
+    .bind((now + Duration::days(horizon + 2)).to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    let today = now.with_timezone(&tz).date_naive();
+    let mut created = 0usize;
+    for (task_id, item_id, title, due_at) in rows {
+        let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
+            continue;
+        };
+        let due_utc = due.with_timezone(&Utc);
+        let due_local = due.with_timezone(&tz);
+        let click = task_link(base_url, task_id);
+
+        if due_utc < now {
+            let result = sqlx::query(
+                "INSERT OR IGNORE INTO notifications
+                 (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
+                 VALUES (?, ?, 'overdue', ?, ?, 'ntfy', 5, 'rotating_light', ?, ?, 'pending')",
+            )
+            .bind(item_id)
+            .bind(task_id)
+            .bind(format!("En retard : {title}"))
+            .bind(format!(
+                "Échéance dépassée depuis le {}.\nTermine, garde en retard ou reporte cette tâche.",
+                due_local.format("%d.%m à %H:%M")
+            ))
+            .bind(&click)
+            // Key format kept from 0002 so upgrading never re-sends.
+            .bind(format!("task:{task_id}:{}:overdue", due_utc.date_naive()))
+            .execute(pool)
+            .await?;
+            created += result.rows_affected() as usize;
+            continue;
+        }
+
+        let days = (due_local.date_naive() - today).num_days();
+        if !reminder_due(days, &leads) {
+            continue;
+        }
+        let (title, body, priority, tag) = reminder_text(&title, days, due_local);
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO notifications
+             (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
+             VALUES (?, ?, 'reminder', ?, ?, 'ntfy', ?, ?, ?, ?, 'pending')",
+        )
+        .bind(item_id)
+        .bind(task_id)
+        .bind(title)
+        .bind(body)
+        .bind(priority)
+        .bind(tag)
+        .bind(&click)
+        .bind(format!("task:{task_id}:{}:{days}", due.date_naive()))
+        .execute(pool)
+        .await?;
+        created += result.rows_affected() as usize;
+    }
+    Ok(created)
+}
+
+/// A rendered daily digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Digest {
+    pub title: String,
+    pub body: String,
+    pub priority: i64,
+    pub overdue: usize,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n > 1 { many } else { one })
+}
+
+/// Build today's digest (local day in the notifier timezone), or `None` when
+/// there is nothing to say.
+pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Result<Option<Digest>> {
+    // "Today" = from now to local midnight; anything already past is overdue.
+    let today = now.with_timezone(&tz).date_naive();
+    let start = local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now);
+    let end = local_to_utc(tz, (today + Duration::days(1)).and_time(NaiveTime::MIN))
+        .unwrap_or(now + Duration::days(1));
+
+    let due_today: Vec<(String, String)> = sqlx::query_as(
+        "SELECT title, due_at FROM tasks
+         WHERE status IN ('open', 'late') AND due_at IS NOT NULL
+           AND julianday(due_at) >= julianday(?) AND julianday(due_at) < julianday(?)
+         ORDER BY julianday(due_at)",
+    )
+    .bind(now.to_rfc3339())
+    .bind(end.to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    let overdue: Vec<(String,)> = sqlx::query_as(
+        "SELECT title FROM tasks
+         WHERE status IN ('open', 'late') AND due_at IS NOT NULL
+           AND julianday(due_at) < julianday(?)
+         ORDER BY julianday(due_at) DESC",
+    )
+    .bind(now.to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    let events: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT title, start_at, all_day, location FROM events
+         WHERE julianday(start_at) >= julianday(?) AND julianday(start_at) < julianday(?)
+         ORDER BY julianday(start_at)",
+    )
+    .bind(start.to_rfc3339())
+    .bind(end.to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    if due_today.is_empty() && overdue.is_empty() && events.is_empty() {
+        return Ok(None);
+    }
+
+    let mut lines = Vec::new();
+    if !due_today.is_empty() {
+        lines.push("À rendre aujourd'hui :".to_string());
+        for (title, due) in due_today.iter().take(6) {
+            let hour = DateTime::parse_from_rfc3339(due)
+                .map(|d| d.with_timezone(&tz).format("%H:%M").to_string())
+                .unwrap_or_default();
+            lines.push(format!("• {hour} {title}"));
+        }
+        if due_today.len() > 6 {
+            lines.push(format!("… et {} autre(s)", due_today.len() - 6));
+        }
+    }
+    if !overdue.is_empty() {
+        lines.push("En retard :".to_string());
+        for (title,) in overdue.iter().take(3) {
+            lines.push(format!("• {title}"));
+        }
+        if overdue.len() > 3 {
+            lines.push(format!("… et {} autre(s)", overdue.len() - 3));
+        }
+    }
+    if !events.is_empty() {
+        lines.push("Agenda :".to_string());
+        for (title, start_at, all_day, location) in events.iter().take(6) {
+            let when = if *all_day != 0 {
+                "journée".to_string()
+            } else {
+                DateTime::parse_from_rfc3339(start_at)
+                    .map(|d| d.with_timezone(&tz).format("%H:%M").to_string())
+                    .unwrap_or_default()
+            };
+            match location.as_deref().filter(|l| !l.trim().is_empty()) {
+                Some(l) => lines.push(format!("• {when} {title} ({l})")),
+                None => lines.push(format!("• {when} {title}")),
+            }
+        }
+        if events.len() > 6 {
+            lines.push(format!("… et {} autre(s)", events.len() - 6));
+        }
+    }
+
+    let mut parts = Vec::new();
+    if !due_today.is_empty() {
+        parts.push(plural(due_today.len(), "échéance", "échéances"));
+    }
+    if !overdue.is_empty() {
+        parts.push(format!("{} en retard", overdue.len()));
+    }
+    if !events.is_empty() {
+        parts.push(plural(events.len(), "événement", "événements"));
+    }
+    Ok(Some(Digest {
+        title: format!("Ta journée : {}", parts.join(", ")),
+        body: lines.join("\n"),
+        priority: if overdue.is_empty() { 3 } else { 4 },
+        overdue: overdue.len(),
+    }))
+}
+
+/// True when `now` (local) is in `[digest_time, digest_time + window)`.
+pub fn in_digest_window(now_local: NaiveTime, digest_time: &str) -> bool {
+    let Some(at) = parse_hhmm(digest_time) else {
+        return false;
+    };
+    let minutes = (now_local - at).num_minutes().rem_euclid(24 * 60);
+    minutes < DIGEST_WINDOW_MINUTES
+}
+
+/// Queue today's digest once (key `digest:YYYY-MM-DD`). Quiet hours are
+/// enforced by the dispatcher, which holds the row until the window ends.
+pub async fn enqueue_daily_digest(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let settings = notifier.settings();
+    if !settings.digest_enabled {
+        return Ok(false);
+    }
+    let tz = notifier.timezone();
+    let local = now.with_timezone(&tz);
+    if !in_digest_window(local.time(), &settings.digest_time) {
+        return Ok(false);
+    }
+    let key = format!("digest:{}", local.date_naive());
+    let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM notifications WHERE dedupe_key = ?")
+        .bind(&key)
+        .fetch_optional(pool)
+        .await?;
+    if exists.is_some() {
+        return Ok(false);
+    }
+    let Some(digest) = build_digest(pool, tz, now).await? else {
+        return Ok(false);
+    };
+    let tags = if digest.overdue > 0 { "sunny,warning" } else { "sunny" };
+    let result = sqlx::query(
+        "INSERT OR IGNORE INTO notifications
+         (kind, title, body, channel, priority, tags, click, dedupe_key, status)
+         VALUES ('digest', ?, ?, 'ntfy', ?, ?, ?, ?, 'pending')",
+    )
+    .bind(&digest.title)
+    .bind(&digest.body)
+    .bind(digest.priority)
+    .bind(tags)
+    .bind(today_link(base_url))
+    .bind(key)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Turn a stored row into a push: tags, click link, "Ouvrir" and, for tasks,
+/// single-use "Terminer" / "Reporter d'un jour" buttons.
+async fn notice_for_row(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+    row: &PendingRow,
+) -> Result<Notice> {
+    let base = base_url.trim_end_matches('/');
+    let mut notice = Notice::new(row.title.clone(), row.body.clone().unwrap_or_default())
+        .priority(row.priority as i32);
+    for tag in row.tags.as_deref().unwrap_or("").split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        notice = notice.tag(tag);
+    }
+    let click = row.click.clone().unwrap_or_else(|| format!("{base}/"));
+    notice = notice
+        .click(click.clone())
+        .action(Action::View { label: "Ouvrir".into(), url: click, clear: true });
+
+    let task_kind = matches!(row.kind.as_str(), "reminder" | "overdue");
+    if let (true, Some(task_id)) = (task_kind, row.task_id) {
+        if notifier.config().ntfy_actions && notifier.ntfy_configured() {
+            let active: Option<(i64,)> =
+                sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
+                    .bind(task_id)
+                    .fetch_optional(pool)
+                    .await?;
+            if active.is_some() {
+                let url = format!("{base}/api/notifications/action");
+                for (label, action) in [("Terminer", ACTION_COMPLETE), ("Reporter d'un jour", ACTION_POSTPONE)] {
+                    let token = store::create_action_token(pool, task_id, action).await?;
+                    notice = notice.action(Action::Http {
+                        label: label.into(),
+                        url: url.clone(),
+                        body: serde_json::json!({ "token": token }).to_string(),
+                        clear: true,
+                    });
+                }
+            }
+        }
+    }
+    Ok(notice)
+}
+
+#[derive(sqlx::FromRow)]
+struct PendingRow {
+    id: i64,
+    kind: String,
+    task_id: Option<i64>,
+    title: String,
+    body: Option<String>,
+    priority: i64,
+    tags: Option<String>,
+    click: Option<String>,
+    attempts: i64,
+}
+
+/// Send the pending notifications that are due now.
+///
+/// A row is claimed with `status = 'sending'` before the network call so two
+/// concurrent dispatchers cannot send it twice. During quiet hours nothing is
+/// sent; rows stay pending and go out when the window closes. A failed send
+/// is retried later (up to [`MAX_ATTEMPTS`]), never after a success.
+pub async fn dispatch_notifications(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+) -> Result<(usize, usize)> {
+    if notifier.quiet() {
+        return Ok((0, 0));
+    }
+    let now = Utc::now().to_rfc3339();
+    let rows: Vec<PendingRow> = sqlx::query_as(
+        "SELECT id, kind, task_id, title, body, priority, tags, click, attempts FROM notifications
+         WHERE status = 'pending'
+           AND (scheduled_at IS NULL OR julianday(scheduled_at) <= julianday(?))
+         ORDER BY priority DESC, id LIMIT 20",
+    )
+    .bind(&now)
+    .fetch_all(pool)
+    .await?;
+
+    let mut sent = 0usize;
+    let mut failed = 0usize;
+    for row in rows {
+        let claimed = sqlx::query(
+            "UPDATE notifications SET status = 'sending', attempts = attempts + 1
+             WHERE id = ? AND status = 'pending'",
+        )
+        .bind(row.id)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        if claimed == 0 {
+            continue;
+        }
+
+        let result = match notice_for_row(pool, notifier, base_url, &row).await {
+            Ok(notice) => notifier.send(&notice).await,
+            Err(e) => Err(e),
+        };
+        // ntfy is the phone channel: a push that only reached the desktop
+        // is not "sent". Take the retry/failed path instead.
+        let result = match result {
+            Ok(delivery) => match partial_failure(notifier.ntfy_configured(), &delivery) {
+                Some(e) => Err(e),
+                None => Ok(delivery),
+            },
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(delivery) => {
+                mark_sent(pool, row.id, &delivery).await?;
+                sent += 1;
+            }
+            Err(e) => {
+                tracing::warn!("notification {} failed: {e}", row.id);
+                let attempts = row.attempts + 1;
+                if attempts < MAX_ATTEMPTS {
+                    let retry = Utc::now() + Duration::minutes(10 * attempts);
+                    sqlx::query(
+                        "UPDATE notifications SET status = 'pending', scheduled_at = ?, error = ?
+                         WHERE id = ?",
+                    )
+                    .bind(retry.to_rfc3339())
+                    .bind(e.to_string())
+                    .bind(row.id)
+                    .execute(pool)
+                    .await?;
+                } else {
+                    sqlx::query("UPDATE notifications SET status = 'failed', error = ? WHERE id = ?")
+                        .bind(e.to_string())
+                        .bind(row.id)
+                        .execute(pool)
+                        .await?;
+                }
+                failed += 1;
+            }
+        }
+    }
+    Ok((sent, failed))
+}
+
+/// `Some(error)` when ntfy is enabled and configured but failed, even though
+/// another channel (desktop) delivered.
+fn partial_failure(ntfy_configured: bool, delivery: &Delivery) -> Option<anyhow::Error> {
+    (ntfy_configured && delivery.ntfy_failed()).then(|| {
+        anyhow::anyhow!(
+            "envoi partiel (reçu : {}) : {}",
+            delivery.channels.join(","),
+            delivery.errors.join(", ")
+        )
+    })
+}
+
+async fn mark_sent(pool: &SqlitePool, id: i64, delivery: &Delivery) -> Result<()> {
+    let error = (!delivery.errors.is_empty()).then(|| delivery.errors.join(", "));
+    sqlx::query(
+        "UPDATE notifications SET status = 'sent', channel = ?, error = ?,
+         sent_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+    )
+    .bind(delivery.channels.join(","))
+    .bind(error)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Send a notice right now (ignores quiet hours) and record it in the
+/// history. Used by the test button and `helix notify test|digest`.
+pub async fn send_now(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    kind: &str,
+    notice: &Notice,
+) -> Result<(i64, Delivery)> {
+    let id: (i64,) = sqlx::query_as(
+        "INSERT INTO notifications (kind, title, body, channel, priority, tags, click, status, attempts)
+         VALUES (?, ?, ?, 'ntfy', ?, ?, ?, 'sending', 1) RETURNING id",
+    )
+    .bind(kind)
+    .bind(&notice.title)
+    .bind(&notice.body)
+    .bind(notice.priority as i64)
+    .bind(notice.tags.join(","))
+    .bind(&notice.click)
+    .fetch_one(pool)
+    .await?;
+    match notifier.send(notice).await {
+        Ok(delivery) => {
+            mark_sent(pool, id.0, &delivery).await?;
+            Ok((id.0, delivery))
+        }
+        Err(e) => {
+            sqlx::query("UPDATE notifications SET status = 'failed', error = ? WHERE id = ?")
+                .bind(e.to_string())
+                .bind(id.0)
+                .execute(pool)
+                .await?;
+            Err(e)
+        }
+    }
+}
+
+pub fn test_notice(base_url: &str) -> Notice {
+    let base = base_url.trim_end_matches('/');
+    Notice::new(
+        "Helix : notification de test",
+        "Si tu lis ceci, les notifications fonctionnent. Touche pour ouvrir Helix.",
+    )
+    .priority(3)
+    .tag("white_check_mark")
+    .click(today_link(base))
+    .action(Action::View { label: "Ouvrir".into(), url: today_link(base), clear: true })
+}
+
+/// Send today's digest immediately (CLI preview). `Ok(None)` if empty.
+pub async fn send_digest_now(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+) -> Result<Option<(i64, Delivery)>> {
+    let Some(d) = build_digest(pool, notifier.timezone(), Utc::now()).await? else {
+        return Ok(None);
+    };
+    let link = today_link(base_url);
+    let notice = Notice::new(d.title, d.body)
+        .priority(d.priority as i32)
+        .tag("sunny")
+        .click(link.clone())
+        .action(Action::View { label: "Ouvrir".into(), url: link, clear: true });
+    Ok(Some(send_now(pool, notifier, "digest", &notice).await?))
+}
+
+/// One worker tick: generate reminders and the digest, send what is due,
+/// prune old action tokens.
+pub async fn run_cycle(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -> Result<(usize, usize)> {
+    if let Err(e) = enqueue_due_reminders(pool, notifier, base_url).await {
+        tracing::warn!("enqueue reminders failed: {e}");
+    }
+    if let Err(e) = enqueue_daily_digest(pool, notifier, base_url, Utc::now()).await {
+        tracing::warn!("enqueue digest failed: {e}");
+    }
+    let out = dispatch_notifications(pool, notifier, base_url).await?;
+    if let Err(e) = store::prune_action_tokens(pool).await {
+        tracing::warn!("prune action tokens failed: {e}");
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helix_core::config::NotificationsConfig;
+    use serde_json::Value;
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    const BASE: &str = "https://helix.example.test";
+
+    /// Fake ntfy that answers `statuses` in order and records JSON bodies.
+    fn fake_ntfy(statuses: Vec<&'static str>) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for status in statuses {
+                let Ok((mut stream, _)) = listener.accept() else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                let mut len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body).unwrap();
+                log.lock().unwrap().push((head.to_ascii_lowercase(), serde_json::from_slice(&body).unwrap()));
+                let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        (format!("http://{address}"), seen)
+    }
+
+    async fn setup(ntfy_url: String) -> (SqlitePool, Notifier) {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+        let mut cfg = NotificationsConfig::default();
+        cfg.desktop = false;
+        cfg.ntfy_url = ntfy_url;
+        cfg.ntfy_topic = "helix-test".into();
+        cfg.quiet_start.clear();
+        cfg.quiet_end.clear();
+        (pool, Notifier::with_timezone(cfg, "Europe/Zurich"))
+    }
+
+    async fn add_task(pool: &SqlitePool, title: &str, due: DateTime<Utc>) -> i64 {
+        let (id,): (i64,) =
+            sqlx::query_as("INSERT INTO tasks (title, due_at, status) VALUES (?, ?, 'open') RETURNING id")
+                .bind(title)
+                .bind(due.to_rfc3339())
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        id
+    }
+
+    #[test]
+    fn reminder_matches_configured_days_and_the_day_itself() {
+        let leads = [7, 3, 1];
+        assert!(reminder_due(7, &leads));
+        assert!(reminder_due(1, &leads));
+        assert!(reminder_due(0, &leads));
+        assert!(!reminder_due(5, &leads));
+        assert!(!reminder_due(-2, &leads));
+    }
+
+    #[test]
+    fn digest_window_handles_midnight_wrap() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert!(in_digest_window(t(7, 30), "07:30"));
+        assert!(in_digest_window(t(11, 0), "07:30"));
+        assert!(!in_digest_window(t(7, 29), "07:30"));
+        assert!(!in_digest_window(t(18, 0), "07:30"));
+        assert!(in_digest_window(t(0, 30), "23:00"));
+        assert!(!in_digest_window(t(8, 0), "bad"));
+    }
+
+    #[tokio::test]
+    async fn reminders_are_idempotent_and_dispatched_once_with_actions() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let id = add_task(&pool, "Devoir", Utc::now() + Duration::hours(1)).await;
+
+        let created = enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+        assert_eq!(created, 1);
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 0);
+
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (1, 0));
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (0, 0));
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let v = &seen[0].1;
+        assert!(v["priority"].as_i64().unwrap() >= 4);
+        assert_eq!(v["click"], format!("{BASE}/?task={id}"));
+        let actions = v["actions"].as_array().unwrap();
+        assert_eq!(actions.len(), 3);
+        assert_eq!(actions[0]["label"], "Ouvrir");
+        assert_eq!(actions[1]["label"], "Terminer");
+        assert_eq!(actions[1]["url"], format!("{BASE}/api/notifications/action"));
+        let body: Value = serde_json::from_str(actions[1]["body"].as_str().unwrap()).unwrap();
+        let token = body["token"].as_str().unwrap();
+        assert_eq!(
+            store::redeem_action_token(&pool, token).await.unwrap(),
+            Some((id, ACTION_COMPLETE.to_string()))
+        );
+
+        let (status, kind, task_id): (String, String, Option<i64>) =
+            sqlx::query_as("SELECT status, kind, task_id FROM notifications")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((status.as_str(), kind.as_str(), task_id), ("sent", "reminder", Some(id)));
+    }
+
+    #[tokio::test]
+    async fn overdue_task_gets_one_urgent_push() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        add_task(&pool, "Dossier à rendre", Utc::now() - Duration::hours(3)).await;
+
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 1);
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 0);
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (1, 0));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].1["priority"], 5);
+        assert_eq!(seen[0].1["tags"][0], "rotating_light");
+        assert!(seen[0].1["title"].as_str().unwrap().starts_with("En retard"));
+    }
+
+    #[tokio::test]
+    async fn quiet_hours_hold_everything_until_the_window_closes() {
+        let (url, seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let mut s = notifier.settings();
+        // A window that always contains "now".
+        let now = notifier.local_now().time();
+        s.quiet_start = (now - Duration::minutes(5)).format("%H:%M").to_string();
+        s.quiet_end = (now + Duration::minutes(10)).format("%H:%M").to_string();
+        notifier.apply_settings(&s);
+        add_task(&pool, "Urgent", Utc::now() - Duration::hours(1)).await;
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (0, 0));
+        assert!(seen.lock().unwrap().is_empty());
+        let (status,): (String,) =
+            sqlx::query_as("SELECT status FROM notifications").fetch_one(&pool).await.unwrap();
+        assert_eq!(status, "pending");
+    }
+
+    #[tokio::test]
+    async fn failed_send_is_retried_later_then_marked_failed() {
+        let (url, _seen) = fake_ntfy(vec!["500 Internal Server Error"; 3]);
+        let (pool, notifier) = setup(url).await;
+        add_task(&pool, "Devoir", Utc::now() + Duration::hours(2)).await;
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+
+        for attempt in 1..=3 {
+            assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (0, 1));
+            // Make the retry due immediately.
+            sqlx::query("UPDATE notifications SET scheduled_at = NULL").execute(&pool).await.unwrap();
+            let (status, attempts, error): (String, i64, Option<String>) =
+                sqlx::query_as("SELECT status, attempts, error FROM notifications")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(attempts, attempt);
+            assert!(error.unwrap().contains("500"));
+            assert_eq!(status, if attempt < 3 { "pending" } else { "failed" });
+        }
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn partial_delivery_without_ntfy_is_a_failure() {
+        let partial = Delivery { channels: vec!["desktop"], errors: vec!["ntfy : connexion impossible".into()] };
+        let err = partial_failure(true, &partial).unwrap().to_string();
+        assert!(err.contains("envoi partiel"));
+        assert!(err.contains("ntfy : connexion impossible"));
+        // ntfy disabled or not configured: the desktop alone is enough.
+        assert!(partial_failure(false, &partial).is_none());
+        // Desktop failed, ntfy delivered: the phone got it, that is a success.
+        let ok = Delivery { channels: vec!["ntfy"], errors: vec!["bureau : notify-send".into()] };
+        assert!(partial_failure(true, &ok).is_none());
+    }
+
+    #[tokio::test]
+    async fn rescheduled_task_gets_fresh_reminders_but_old_ones_never_repeat() {
+        let (url, _seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let id = add_task(&pool, "Devoir", Utc::now() + Duration::hours(1)).await;
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+        dispatch_notifications(&pool, &notifier, BASE).await.unwrap();
+
+        // Simulate a restart: nothing new for the same due date.
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 0);
+
+        sqlx::query("UPDATE tasks SET due_at = ? WHERE id = ?")
+            .bind((Utc::now() + Duration::days(1) + Duration::hours(1)).to_rfc3339())
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn digest_groups_today_and_overdue_and_is_sent_once_per_day() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        let today = Utc::now().with_timezone(&tz).date_naive();
+        let at = |h| local_to_utc(tz, today.and_hms_opt(h, 0, 0).unwrap()).unwrap();
+        add_task(&pool, "Rendre TP", at(16)).await;
+        add_task(&pool, "Vieux devoir", at(16) - Duration::days(2)).await;
+        sqlx::query("INSERT INTO events (uid, title, start_at, location) VALUES ('e1', 'Cours', ?, 'B12')")
+            .bind(at(9).to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let digest = build_digest(&pool, tz, at(8)).await.unwrap().unwrap();
+        assert_eq!(digest.title, "Ta journée : 1 échéance, 1 en retard, 1 événement");
+        assert!(digest.body.contains("• 16:00 Rendre TP"));
+        assert!(digest.body.contains("• Vieux devoir"));
+        assert!(digest.body.contains("• 09:00 Cours (B12)"));
+        assert_eq!(digest.priority, 4);
+
+        let mut s = notifier.settings();
+        s.digest_time = "07:30".into();
+        notifier.apply_settings(&s);
+        assert!(!enqueue_daily_digest(&pool, &notifier, BASE, at(6)).await.unwrap());
+        assert!(enqueue_daily_digest(&pool, &notifier, BASE, at(8)).await.unwrap());
+        assert!(!enqueue_daily_digest(&pool, &notifier, BASE, at(9)).await.unwrap());
+
+        // Only the digest row is sendable here (no reminders were enqueued).
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (1, 0));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].1["click"], format!("{BASE}/?view=today"));
+        assert!(seen[0].1["actions"].as_array().unwrap().len() == 1);
+    }
+
+    #[tokio::test]
+    async fn empty_day_has_no_digest() {
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        assert!(build_digest(&pool, notifier.timezone(), Utc::now()).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn send_now_records_history_even_on_failure() {
+        let (url, _seen) = fake_ntfy(vec!["200 OK", "502 Bad Gateway"]);
+        let (pool, notifier) = setup(url).await;
+        let (id, delivery) = send_now(&pool, &notifier, "test", &test_notice(BASE)).await.unwrap();
+        assert_eq!(delivery.channels, vec!["ntfy"]);
+        assert!(send_now(&pool, &notifier, "test", &test_notice(BASE)).await.is_err());
+        let rows: Vec<(i64, String, String)> =
+            sqlx::query_as("SELECT id, kind, status FROM notifications ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows[0], (id, "test".into(), "sent".into()));
+        assert_eq!(rows[1].2, "failed");
+    }
+}
