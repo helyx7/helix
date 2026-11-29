@@ -58,7 +58,7 @@ async fn body_json(response: Response<Body>) -> Value {
 }
 
 #[tokio::test]
-async fn overdue_tasks_can_be_triaged_and_kept_out_of_the_review_queue() {
+async fn overdue_tasks_are_auto_late_and_leave_the_review_queue() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
@@ -117,8 +117,20 @@ async fn overdue_tasks_can_be_triaged_and_kept_out_of_the_review_queue() {
         send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
     )
     .await;
-    assert_eq!(review.as_array().expect("review queue").len(), 1);
-    assert_eq!(review[0]["title"], "Rendre le dossier");
+    assert!(review.as_array().expect("review queue").is_empty());
+
+    let late = body_json(
+        send(&app, "GET", "/api/tasks?view=late", Some(&cookie), None).await,
+    )
+    .await;
+    let late_task = late
+        .as_array()
+        .expect("late list")
+        .iter()
+        .find(|task| task["id"] == task_id)
+        .expect("overdue task moved to late");
+    assert_eq!(late_task["title"], "Rendre le dossier");
+    assert_eq!(late_task["status"], "late");
 
     let kept = send(
         &app,
@@ -144,6 +156,38 @@ async fn overdue_tasks_can_be_triaged_and_kept_out_of_the_review_queue() {
     assert_eq!(active.as_array().expect("active tasks").len(), 1);
     assert_eq!(active[0]["status"], "late");
 
+    let reminded = send(
+        &app,
+        "POST",
+        &format!("/api/tasks/{task_id}/action"),
+        Some(&cookie),
+        Some(json!({
+            "action": "snooze",
+            "remind_at": "2099-03-11T09:00:00Z"
+        })),
+    )
+    .await;
+    assert_eq!(reminded.status(), StatusCode::OK);
+    let reminded = body_json(reminded).await;
+    assert_eq!(reminded["status"], "late");
+    assert_eq!(reminded["remind_at"], "2099-03-11T09:00:00Z");
+
+    let review = body_json(
+        send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
+    )
+    .await;
+    assert!(review.as_array().expect("review queue").is_empty());
+    let reminders = body_json(
+        send(&app, "GET", "/api/tasks?view=reminders", Some(&cookie), None).await,
+    )
+    .await;
+    assert_eq!(reminders.as_array().expect("scheduled reminders").len(), 1);
+    let active = body_json(
+        send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await,
+    )
+    .await;
+    assert!(active.as_array().expect("active tasks").is_empty());
+
     let rescheduled = send(
         &app,
         "POST",
@@ -159,6 +203,7 @@ async fn overdue_tasks_can_be_triaged_and_kept_out_of_the_review_queue() {
     let rescheduled = body_json(rescheduled).await;
     assert_eq!(rescheduled["status"], "open");
     assert_eq!(rescheduled["due_at"], "2099-03-12T15:30:00Z");
+    assert!(rescheduled["remind_at"].is_null());
 
     let completed = send(
         &app,
