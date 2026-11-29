@@ -188,7 +188,7 @@ pub async fn linked_tasks(State(state): State<AppState>, Path(id): Path<i64>) ->
         .await?;
     let mut out = Vec::new();
     for (task_id,) in ids {
-        out.push(crate::tasks::load(&state.pool, task_id).await?);
+        out.push(crate::tasks::load(&state.pool, state.notifier.timezone(), task_id).await?);
     }
     Ok(Json(out))
 }

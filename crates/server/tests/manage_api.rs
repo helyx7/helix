@@ -605,3 +605,37 @@ async fn recurrence_from_completion_counts_from_the_completion_day() {
     assert_eq!(next_due.format("%H:%M").to_string(), due.with_timezone(&tz).format("%H:%M").to_string());
     assert_eq!((next["checklist_done"].as_i64(), next["recurrence"]["from"].as_str()), (Some(0), Some("completion")));
 }
+
+#[tokio::test]
+async fn monthly_anchor_follows_due_changes_and_old_rows_are_backfilled() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Facture","due_at":"2027-01-31T09:00:00+01:00","recurrence":{"freq":"monthly"}})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    // New due date without resending the rule: anchor moves to the 15th.
+    let t = app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"due_at":"2027-02-15T09:00:00+01:00"}))).await;
+    assert_eq!(t["recurrence"]["month_day"], 15);
+    let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+    let next = app.ok("GET", &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()), None).await;
+    assert_eq!(next["due_at"], "2027-03-15T08:00:00Z");
+
+    // Row saved before month_day existed: backfilled from due_at on read.
+    sqlx::query(
+        "INSERT INTO tasks (id, title, due_at, recurrence, origin) VALUES
+         (77, 'Ancienne', '2027-01-31T08:00:00Z', '{\"freq\":\"monthly\",\"interval\":1}', 'manual')",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(app.ok("GET", "/api/tasks/77", None).await["recurrence"]["month_day"], 31);
+    let done = app.ok("POST", "/api/tasks/77/action", Some(json!({"action":"complete"}))).await;
+    let feb_id = done["next_task_id"].as_i64().unwrap();
+    let feb = app.ok("GET", &format!("/api/tasks/{feb_id}"), None).await;
+    assert_eq!(feb["due_at"], "2027-02-28T08:00:00Z");
+    let done = app.ok("POST", &format!("/api/tasks/{feb_id}/action"), Some(json!({"action":"complete"}))).await;
+    let mar = app.ok("GET", &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()), None).await;
+    assert_eq!(mar["due_at"], "2027-03-31T07:00:00Z", "the 31st comes back after February");
+}
