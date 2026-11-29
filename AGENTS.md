@@ -13,7 +13,15 @@ calendrier, des documents annotables, des notes et des notifications.
 - **Frontend actuel** : shell HTML (`crates/server/src/dashboard.html`), CSS/JS
   séparés dans `crates/server/assets/`, intégrés dans le binaire Rust.
   PWA Android/iOS installable ; APK natif pas encore construit.
-- **Cible** : Raspberry Pi 4 8 Go, Debian, WireGuard + Tailscale, Caddy.
+- **Cible** : déployé sur Proxmox VE (portable HP ZBook Power G8), conteneur
+  LXC CT 101 Debian 13, service système (`./scripts/install.sh system`,
+  `/usr/local/bin/helix`, `helix.service`, `/srv/helix`). HTTPS par
+  `tailscale serve` sur l'hôte Proxmox (`https://pve.<tailnet>.ts.net`), pas
+  de WireGuard pour l'instant. Le Raspberry Pi 4 reste l'alternative documentée
+  (`docs/HARDWARE.md`). Mise à jour : snapshot du CT, `git pull`,
+  `./scripts/install.sh system`, `systemctl restart helix` (voir `MAP.md`).
+- **Design** : `.claude/skills/impeccable/` est un skill de design local,
+  exclu de Git (`.git/info/exclude`) ; ne pas le committer.
 - **Langue** : interface et messages d'erreur en français ; code et identifiants
   en anglais.
 

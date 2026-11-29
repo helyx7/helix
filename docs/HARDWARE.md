@@ -1,6 +1,30 @@
 # Matériel
 
-## Décision
+## Déploiement actuel
+
+Helix tourne aujourd'hui sur un **hôte Proxmox VE**, pas sur un Raspberry Pi :
+
+| Élément | Valeur |
+|---|---|
+| Machine | portable HP ZBook Power 15.6" G8, allumé 24/7, couvercle fermé, sur secteur |
+| CPU / RAM | Intel Core i7-11850H (8 cœurs / 16 threads), 32 Go |
+| Disque | NVMe Samsung 512 Go, ext4 + LVM-thin |
+| Hyperviseur | Proxmox VE 9.3 (Debian 13 « trixie »), hôte `pve` |
+| Conteneur | CT 101 `helix` : LXC Debian 13 non privilégié, 4 cœurs, 4 Go RAM + 1 Go swap, 16 Go |
+| Helix | `./scripts/install.sh system` : `/usr/local/bin/helix`, `helix.service`, `/srv/helix` |
+| Accès | HTTPS par `tailscale serve` sur l'hôte (voir `docs/REMOTE-ACCESS.md`) |
+
+Pourquoi : le portable était déjà là, il a beaucoup plus de RAM et un vrai SSD
+(pas de microSD qui s'use), et Proxmox permet des snapshots avant chaque mise à
+jour (`pct snapshot 101 <nom>`). La doc de l'hôte est dans le dépôt
+`helyx7/proxmox-homelab`.
+
+Le plan Raspberry Pi ci-dessous reste valable comme historique et comme
+alternative basse consommation.
+
+## Plan initial : Raspberry Pi (historique / alternative)
+
+### Décision
 
 Raspberry Pi 4, 8 Go. C'est le meilleur rapport puissance/prix/consommation
 pour ce projet (10–15 W, ARM64, Debian stable, SQLite sans souci).
@@ -15,7 +39,7 @@ Les deux appareils déjà possédés ne conviennent pas :
 L'iPhone 12 ne peut pas être le serveur non plus (iOS tue les démons), mais il
 fait un excellent client PWA + récepteur ntfy.
 
-## Liste d'achat
+### Liste d'achat
 
 | Article | Prix | Où | Pourquoi |
 |---|---:|---|---|
@@ -28,7 +52,7 @@ fait un excellent client PWA + récepteur ntfy.
 
 Sans le hub et l'alim de secours : ~251.–.
 
-### Les critiques du kit HutoPi, et quoi en faire
+#### Les critiques du kit HutoPi, et quoi en faire
 
 - **« Le boîtier ne s'ajuste pas »** : c'est cosmétique. Le PCB reste maintenu
   par les entretoises ; au pire un coup de lime sur les ergots. Un boîtier officiel
@@ -43,7 +67,7 @@ Sans le hub et l'alim de secours : ~251.–.
   problème. Une alim sous-dimensionnée est la première cause de corruption de
   carte SD : ne pas économiser ici.
 
-### Pourquoi pas moins cher
+#### Pourquoi pas moins cher
 
 - **Pi 4 8 Go nu** : 165.– + alim 12.– + boîtier 10.– = 187.–, sans carte. Le
   kit est moins cher.
@@ -52,7 +76,7 @@ Sans le hub et l'alim de secours : ~251.–.
 - **Thin client x86 d'occasion** : 120–150.–, plus gros, plus de conso, mais
   SATA natif. Seulement si tu veux éviter ARM.
 
-## Stockage : les règles qui évitent la corruption
+### Stockage : les règles qui évitent la corruption
 
 1. **OS sur microSD** (ta SanDisk 512 Go fait très bien l'affaire ; la 32 Go du
    kit devient une carte de secours).
@@ -70,7 +94,7 @@ décrocher au spin-up si l'alim est limite. D'où le hub alimenté. Variante
 silencieuse et plus fiable pour ~10.– de plus : un SSD 1 To externe (Crucial
 X9/X6), qui supprime le hub et le bruit.
 
-## Assemblage
+### Assemblage
 
 1. Flasher Raspberry Pi OS Lite 64-bit sur la microSD, activer SSH, hostname
    `helix`.
