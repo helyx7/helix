@@ -65,7 +65,9 @@ fi
 
 echo "==> install user service"
 mkdir -p "$HOME/.config/systemd/user"
-sed "s|@HOME@|$HOME|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
+# Escape sed replacement specials (& | \) in $HOME.
+esc=$(printf '%s' "$HOME" | sed 's/[&|\\]/\\&/g')
+sed "s|@HOME@|$esc|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
 systemctl --user daemon-reload
 # enable + restart (not enable --now), so a running old binary is replaced.
 systemctl --user enable helix

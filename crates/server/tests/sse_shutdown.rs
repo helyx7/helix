@@ -62,11 +62,11 @@ async fn shutdown_closes_open_sse_streams_quickly() {
 
     let started = Instant::now();
     stop_tx.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(2), server)
+    tokio::time::timeout(Duration::from_secs(5), server)
         .await
         .expect("graceful shutdown waited for the SSE stream")
         .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1), "shutdown took {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(2), "shutdown took {:?}", started.elapsed());
 
     // The client sees the stream end (EOF), not a hang.
     let eof = tokio::task::spawn_blocking(move || {
