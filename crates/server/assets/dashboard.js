@@ -19,6 +19,8 @@
     focusTask: null,
     quietRefresh: false,
     pendingAction: null,
+    refreshSeq: 0,
+    refreshPending: false,
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
@@ -154,7 +156,8 @@
     const view = document.getElementById("pageView");
     if (!view) return false;
     const active = document.activeElement;
-    if (active && view.contains(active) && active.matches("input, textarea, select")) return true;
+    // A field hidden with its form keeps focus for a moment: only a visible field counts.
+    if (active && view.contains(active) && active.matches("input, textarea, select") && active.getClientRects().length) return true;
     if (view.querySelector(".reschedule-form:not([hidden]), form[data-dirty]")) return true;
     return Boolean(document.querySelector("dialog[open]:not(#overdueDialog)"));
   }
@@ -368,6 +371,8 @@
     });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
+      document.addEventListener("focusout", flushPendingRefresh);
+      document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
       // Never lose a decision that is still inside its "Annuler" window.
       window.addEventListener("pagehide", () => commitPendingAction({ keepalive: true }));
       document.addEventListener("visibilitychange", () => {
@@ -379,6 +384,7 @@
     }
 
     navigate(state.view || "today");
+    checkUnsentAction();
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -417,7 +423,13 @@
   // quiet: background refresh (timer, SSE, after an action). No skeleton, scroll kept,
   // and skipped entirely while the user is typing or has a form open.
   async function refresh({ quiet = false } = {}) {
-    if (quiet && (!LIVE_VIEWS.includes(state.view) || userIsEditing())) return;
+    if (quiet && !LIVE_VIEWS.includes(state.view)) return;
+    if (quiet && userIsEditing()) {
+      state.refreshPending = true; // run once the user is done (see flushPendingRefresh)
+      return;
+    }
+    state.refreshPending = false;
+    const seq = ++state.refreshSeq;
     const main = root.querySelector(".app-main");
     const scrollTop = main ? main.scrollTop : 0;
     state.quietRefresh = quiet;
@@ -431,14 +443,28 @@
       settings: viewSettings,
     };
     try {
-      await (loaders[state.view] || viewToday)();
+      await (loaders[state.view] || viewToday)(seq);
+      if (seq !== state.refreshSeq) return;
       hidePendingRows();
       if (quiet && main) main.scrollTop = scrollTop;
     } catch (failure) {
-      if (!(quiet && failure.offline)) renderError(failure);
+      if (seq !== state.refreshSeq) return;
+      // A failed background update keeps what is on screen; only a view the user opened shows the error page.
+      if (quiet) {
+        if (!failure.offline && !failure.unauthorized) toast(`Mise à jour impossible : ${failure.message}`);
+      } else {
+        renderError(failure);
+      }
     } finally {
-      state.quietRefresh = false;
+      if (seq === state.refreshSeq) state.quietRefresh = false;
     }
+  }
+
+  // Runs a background refresh that was skipped while the user was editing.
+  function flushPendingRefresh() {
+    setTimeout(() => {
+      if (state.refreshPending && !userIsEditing()) refresh({ quiet: true });
+    }, 0);
   }
 
   function pageHeader(title, description, actions = "") {
@@ -596,7 +622,7 @@
     </article>`;
   }
 
-  async function viewToday() {
+  async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour");
     const [dashboard, tasks, events, sources, notices, notifyStatus] = await Promise.all([
@@ -638,6 +664,7 @@
       ...todayEvents.map((event) => ({ type: "event", date: new Date(event.start_at), event })),
     ].sort((a, b) => a.date - b.date);
 
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `
       <header class="today-intro">
         <div class="today-intro-copy">
@@ -737,7 +764,7 @@
     navigate("tasks");
   }
 
-  async function viewTasks() {
+  async function viewTasks(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des tâches");
     const [tasks, categories] = await Promise.all([
@@ -747,6 +774,7 @@
     state.categories = categories;
     state.allTasks = tasks;
     const actions = `<button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Tâches", "Une liste claire, avec une décision explicite quand une échéance est dépassée.", actions)}
       <section class="panel">
         <div class="task-filters" role="group" aria-label="Filtrer les tâches">
@@ -869,7 +897,12 @@
     state.pendingAction = null;
     const body = JSON.stringify({ action: pending.action });
     if (keepalive) {
-      fetch(`/api/tasks/${pending.id}/action`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+      // The page may die before the reply: remember the action, clear it on success,
+      // and check it against the server on the next start (checkUnsentAction).
+      storeUnsentAction(pending);
+      fetch(`/api/tasks/${pending.id}/action`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body })
+        .then((response) => { if (response.ok) storeUnsentAction(null); })
+        .catch(() => {});
       return null;
     }
     return api(`/api/tasks/${pending.id}/action`, { method: "POST", body })
@@ -880,6 +913,31 @@
       });
   }
 
+  const UNSENT_KEY = "helix-unsent-action";
+  const ACTION_RESULT = { complete: "done", keep_overdue: "late", dismiss: "dismissed" };
+
+  function storeUnsentAction(pending) {
+    try {
+      if (pending) localStorage.setItem(UNSENT_KEY, JSON.stringify({ id: pending.id, action: pending.action }));
+      else localStorage.removeItem(UNSENT_KEY);
+    } catch { /* storage unavailable: nothing to remember */ }
+  }
+
+  // After boot: if a decision sent while the app was closing never reached the server, say so.
+  async function checkUnsentAction() {
+    let unsent = null;
+    try { unsent = JSON.parse(localStorage.getItem(UNSENT_KEY) || "null"); } catch { return; }
+    if (!unsent) return;
+    try {
+      const tasks = await api("/api/tasks?view=all");
+      const task = tasks.find((item) => Number(item.id) === Number(unsent.id));
+      storeUnsentAction(null);
+      if (task && task.status !== ACTION_RESULT[unsent.action]) {
+        toast(`Une action sur « ${task.title} » n’a pas été enregistrée à la fermeture. Refais-la si besoin.`);
+      }
+    } catch { /* offline: keep the flag for the next start */ }
+  }
+
   // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
   function deferTaskAction(id, action) {
     commitPendingAction();
@@ -888,7 +946,10 @@
     toast(TASK_MESSAGES[action], {
       label: "Annuler",
       run: () => {
-        if (state.pendingAction?.id !== id) return;
+        if (state.pendingAction?.id !== id) {
+          toast("Trop tard : l’action est déjà envoyée.");
+          return;
+        }
         clearTimeout(state.pendingAction.timer);
         state.pendingAction = null;
         hidePendingRows();
@@ -939,6 +1000,7 @@
     if (!form) return;
     form.hidden = !form.hidden;
     if (!form.hidden) document.getElementById(`reschedule-date-${prefix}-${id}`)?.focus();
+    else flushPendingRefresh();
   }
 
   async function saveReschedule(id, prefix, button) {
@@ -1034,7 +1096,7 @@
     }
   }
 
-  async function viewCalendar() {
+  async function viewCalendar(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement du calendrier");
     const [events, tasks] = await Promise.all([
@@ -1052,6 +1114,7 @@
     const content = [...groups.entries()].map(([day, items]) =>
       `<section><h2 class="calendar-day">${esc(day)}</h2><div class="calendar-list">${items.map((event) => eventRow(event, linkedItems)).join("")}</div></section>`,
     ).join("");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Calendrier", "Cours, rendez-vous et échéances. Transforme un événement en tâche quand une action est nécessaire.")}<div class="calendar-groups">${content || '<section class="panel"><div class="empty-state"><strong>Aucun événement à afficher.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur prochaine synchronisation.</p></div></section>'}</div>`;
   }
 
@@ -1112,11 +1175,12 @@
     }
   }
 
-  async function viewInbox() {
+  async function viewInbox(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la boîte de réception");
     const categories = state.categories || await api("/api/categories");
     state.categories = categories;
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Boîte de réception", "Tout ce qui arrive de tes sources, recherchable et classable.")}
       <section class="panel">
         <div class="search-bar">${icons.search}<label class="visually-hidden" for="inboxSearch">Rechercher</label><input id="inboxSearch" type="search" placeholder="Titre, contenu ou expéditeur…"></div>
@@ -1162,10 +1226,11 @@
     await load(true);
   }
 
-  async function viewDocuments() {
+  async function viewDocuments(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des documents");
     const docs = await api("/api/documents");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Documents", "Tes fichiers importés, consultables sans perdre leur format d’origine.")}
       <section class="panel"><label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher des documents</span><input id="documentSearch" type="search" placeholder="Nom de fichier ou type…"></label><div id="documentList" class="activity-list"></div></section>`;
     const render = () => {
@@ -1178,10 +1243,11 @@
     render();
   }
 
-  async function viewNotes() {
+  async function viewNotes(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des notes");
     const notes = await api("/api/notes");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Notes", "Capture tes idées et garde-les près des cours et documents.")}
       <div class="settings-grid">
         <section class="settings-panel"><h2>Écrire une note</h2><p>Tu peux utiliser le Markdown simple.</p>
@@ -1204,7 +1270,7 @@
     });
   }
 
-  async function viewSettings() {
+  async function viewSettings(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des réglages");
     const [config, sources, settings, readiness, notices, notifyStatus] = await Promise.all([
@@ -1219,16 +1285,12 @@
     const readinessRow = (check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" ? "" : "is-warn"}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${readinessLabel[check.status] || "État"} : </span>${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`;
     const problems = readiness.checks.filter((check) => check.status !== "ok");
     const passing = readiness.checks.filter((check) => check.status === "ok");
-    const sourceErrorCount = sources.filter((source) => source.last_status === "error").length;
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Réglages", "Rappels, calendrier, sources et état du hub.")}
       <div class="settings-grid">
         ${notificationsPanel(notices || [], notifyStatus, { limit: 3, settings: true })}
         <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"></label><p class="field-hint" id="calendarHint">Lien privé : il donne accès à ton agenda, ne le partage pas.</p><div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div><p class="settings-source-detail settings-note">Fuseau : ${esc(config.timezone)} · Synchronisation toutes les ${Number(config.sync_interval_hours)} h</p></section>
-        <section class="settings-panel"><h2>${icons.inbox}Sources de données</h2><p>Dernier état de chaque connexion et synchronisation manuelle.</p>
-          <div class="activity-list">${sources.map((source) => `<div class="settings-source"><span class="source-dot ${source.last_status === "error" ? "is-error" : ""}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${source.last_status === "error" ? "Erreur" : "OK"} : </span>${esc(source.name)}</span><span class="settings-source-detail">${esc(source.kind)} · ${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"} · ${source.enabled ? "actif" : "désactivé"}</span>${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}</span><button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button></div>`).join("") || '<div class="empty-state"><strong>Aucune source.</strong><p>Ajoute Moodle, Outlook ou un dossier depuis le terminal.</p></div>'}</div>
-          <div class="stats-line"><span><strong>${sources.length}</strong> ${sources.length > 1 ? "sources" : "source"}</span><span><strong>${sourceErrorCount}</strong> ${sourceErrorCount > 1 ? "erreurs" : "erreur"}</span></div>
-          <div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button></div>
-        </section>
+        ${renderSourcesPanel(sources)}
         <section class="settings-panel"><h2>${icons.check}État du hub</h2><p>${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
           <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
           ${passing.length ? `<details class="disclosure"><summary>Voir ${plural(passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="activity-list">${passing.map(readinessRow).join("")}</div></details>` : ""}
@@ -1236,6 +1298,18 @@
         </section>
       </div>`;
     bindNotifyForm();
+  }
+
+  // Réglages slot 3 of 4 (after Notifications and Calendrier, before État du hub).
+  // The feature/sources-ui branch replaces this function's body; keep the
+  // signature and the outer <section class="settings-panel" id="sourcesPanel">.
+  function renderSourcesPanel(sources) {
+    const errorCount = sources.filter((source) => source.last_status === "error").length;
+    return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2><p>Dernier état de chaque connexion et synchronisation manuelle.</p>
+          <div class="activity-list">${sources.map((source) => `<div class="settings-source"><span class="source-dot ${source.last_status === "error" ? "is-error" : ""}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${source.last_status === "error" ? "Erreur" : "OK"} : </span>${esc(source.name)}</span><span class="settings-source-detail">${esc(source.kind)} · ${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"} · ${source.enabled ? "actif" : "désactivé"}</span>${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}</span><button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button></div>`).join("") || '<div class="empty-state"><strong>Aucune source.</strong><p>Ajoute Moodle, Outlook ou un dossier depuis le terminal.</p></div>'}</div>
+          <div class="stats-line"><span><strong>${sources.length}</strong> ${sources.length > 1 ? "sources" : "source"}</span><span><strong>${errorCount}</strong> ${errorCount > 1 ? "erreurs" : "erreur"}</span></div>
+          <div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button></div>
+        </section>`;
   }
 
   function copyCalendarUrl() {
