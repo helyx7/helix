@@ -25,7 +25,7 @@
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v14";
+  const PWA_CACHE_VERSION = "helix-shell-v15";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -151,13 +151,15 @@
     page.innerHTML = `<div class="skeleton" aria-label="${label}"></div>`;
   }
 
+  const TEXT_FIELDS = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select';
+
   // True while the user is in the middle of something a re-render would destroy.
   function userIsEditing() {
     const view = document.getElementById("pageView");
     if (!view) return false;
     const active = document.activeElement;
     // A field hidden with its form keeps focus for a moment: only a visible field counts.
-    if (active && view.contains(active) && active.matches("input, textarea, select") && active.getClientRects().length) return true;
+    if (active && view.contains(active) && active.matches(TEXT_FIELDS) && active.getClientRects().length) return true;
     if (view.querySelector(".reschedule-form:not([hidden]), form[data-dirty]")) return true;
     return Boolean(document.querySelector("dialog[open]:not(#overdueDialog)"));
   }
@@ -582,9 +584,11 @@
         <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
     return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
-      ${active
-        ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
-        : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
+      ${review
+        ? '<span class="task-mark is-decide" aria-hidden="true"></span>'
+        : active
+          ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
+          : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
       <div class="task-copy">
         <div class="task-title">${esc(task.title)}</div>
         <div class="task-meta">${taskTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}</div>
@@ -681,7 +685,7 @@
           <span class="overview-label"><strong>À décider</strong><span>Échéances dépassées</span></span>
           <span class="overview-value">${needsDecision.length}</span>
         </button>
-        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.openTasks('active')">
+        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.openTasks('today')">
           <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
           <span class="overview-value">${dueToday.length}</span>
         </button>
@@ -731,17 +735,17 @@
 
           ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}
 
-          <section class="panel" aria-labelledby="lateHeading">
+          <section class="panel ${late.length ? "" : "panel-compact"}" aria-labelledby="lateHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="lateHeading">En retard · conservées</h2><p class="panel-description">Tu as choisi de les garder dans ta liste.</p></div>
+              <div><h2 class="panel-title" id="lateHeading">En retard · conservées</h2><p class="panel-description">${late.length ? "Tu as choisi de les garder dans ta liste." : "Aucune tâche gardée en retard."}</p></div>
               <span class="panel-count ${late.length ? "is-alert" : ""}">${late.length}</span>
             </header>
-            <div class="list">${late.map((task) => taskRow(task)).join("") || '<div class="empty-state"><strong>Aucune tâche conservée en retard.</strong><p>Les tâches que tu gardes apparaîtront ici, jusqu’à ce que tu les termines ou les reportes.</p></div>'}</div>
+            ${late.length ? `<div class="list">${late.map((task) => taskRow(task)).join("")}</div>` : ""}
           </section>
 
-          <section class="panel" aria-labelledby="unscheduledHeading">
-            <header class="panel-header"><div><h2 class="panel-title" id="unscheduledHeading">Sans échéance</h2><p class="panel-description">À placer quand tu auras choisi le bon moment.</p></div><span class="panel-count">${unscheduled.length}</span></header>
-            <div class="list">${unscheduled.slice(0, 4).map((task) => taskRow(task)).join("") || '<div class="empty-state"><strong>Tout est planifié.</strong><p>Les tâches sans date resteront disponibles dans Tâches.</p></div>'}</div>
+          <section class="panel ${unscheduled.length ? "" : "panel-compact"}" aria-labelledby="unscheduledHeading">
+            <header class="panel-header"><div><h2 class="panel-title" id="unscheduledHeading">Sans échéance</h2><p class="panel-description">${unscheduled.length ? "À placer quand tu auras choisi le bon moment." : "Tout est planifié."}</p></div><span class="panel-count">${unscheduled.length}</span></header>
+            ${unscheduled.length ? `<div class="list">${unscheduled.slice(0, 4).map((task) => taskRow(task)).join("")}</div>` : ""}
           </section>
 
           <section class="panel" aria-labelledby="recentHeading">
@@ -755,7 +759,7 @@
   }
 
   function taskRowAction(task) {
-    return `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir « ${esc(task.title)} » dans Tâches" onclick="HelixUI.openTasks('active')">Voir</button>`;
+    return `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir « ${esc(task.title)} » dans Tâches" onclick="HelixUI.openTask(${Number(task.id)})">Voir</button>`;
   }
 
   function openTasks(filter) {
@@ -773,6 +777,8 @@
     ]);
     state.categories = categories;
     state.allTasks = tasks;
+    const focusTarget = state.focusTask ? tasks.find((task) => Number(task.id) === state.focusTask) : null;
+    if (focusTarget) state.taskFilter = filterForTask(focusTarget);
     const actions = `<button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Tâches", "Une liste claire, avec une décision explicite quand une échéance est dépassée.", actions)}
@@ -780,6 +786,7 @@
         <div class="task-filters" role="group" aria-label="Filtrer les tâches">
           ${[
             ["active", "À faire"],
+            ["today", "Aujourd’hui"],
             ["review", "À décider"],
             ["late", "En retard"],
             ["done", "Terminées"],
@@ -794,10 +801,16 @@
       renderTaskList();
     });
     renderTaskList();
+    if (state.focusTask) {
+      const row = document.querySelector(`#taskList [data-task-id="${state.focusTask}"]`);
+      state.focusTask = null;
+      if (row) highlightRow(row);
+    }
   }
 
   function taskMatchesFilter(task, filter) {
     if (filter === "active") return task.status === "open" || task.status === "late";
+    if (filter === "today") return task.status === "open" && task.due_at && sameDay(task.due_at, new Date()) && !isOverdue(task);
     if (filter === "review") return isOverdue(task);
     return task.status === filter;
   }
@@ -811,7 +824,9 @@
       && (!query || `${task.title} ${task.category || ""}`.toLocaleLowerCase("fr").includes(query)),
     );
     if (!tasks.length) {
-      const emptyText = state.taskFilter === "review"
+      const emptyText = state.taskFilter === "today"
+        ? ["Rien d’autre prévu aujourd’hui.", "Les tâches avec une échéance aujourd’hui apparaissent ici."]
+        : state.taskFilter === "review"
         ? ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture."]
         : state.taskFilter === "done"
           ? ["Aucune tâche terminée pour l’instant.", "Les tâches que tu marques comme terminées resteront consultables ici."]
@@ -1308,7 +1323,7 @@
     const errors = sources.filter((source) => source.enabled && source.last_status === "error").length;
     return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2>
       <p>Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
-      <div class="stats-line"><span><strong>${sources.length}</strong> source(s)</span><span><strong>${errors}</strong> erreur(s)</span></div>
+      ${sources.length > 1 || errors ? `<div class="stats-line"><span><strong>${sources.length}</strong> ${sources.length > 1 ? "sources" : "source"}</span><span><strong>${errors}</strong> ${errors > 1 ? "erreurs" : "erreur"}</span></div>` : ""}
       <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
       <div class="settings-actions">
         <button class="btn" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
@@ -1333,7 +1348,7 @@
     try {
       const result = await api(`/api/sources/${id}/sync`, { method: "POST" });
       toast(sourceSyncText(result.source?.name || "Source", result.sync));
-      await refresh();
+      await refresh({ quiet: true });
     } catch (failure) {
       toast(failure.message);
     } finally {
@@ -1356,7 +1371,7 @@
         const t = result.totals || {};
         toast(`${result.sources} source${result.sources === 1 ? "" : "s"} : ${t.new || 0} nouveau${t.new === 1 ? "" : "x"}, ${t.updated || 0} mis à jour${t.errors ? `, ${t.errors} en erreur` : ""}.`);
       }
-      await refresh();
+      await refresh({ quiet: true });
     } catch (failure) {
       toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
@@ -1450,7 +1465,9 @@
   function notificationsPanel(notices, status, { limit = 5, compact = false, settings = false, exclude = new Set() } = {}) {
     // Skipped reminders (superseded by "Reporter d'un jour") are noise on Today; Réglages shows them muted.
     // On Today, reminders about tasks already listed in "À décider" would repeat them.
-    const shown = settings ? notices : notices.filter((notice) => notice.status !== "skipped" && !exclude.has(Number(notice.task_id)));
+    const shown = settings ? notices : notices.filter((notice) =>
+      notice.status !== "skipped" && notice.status !== "failed" && notice.kind !== "test" && !exclude.has(Number(notice.task_id)));
+    const failed = settings ? 0 : notices.filter((notice) => notice.status === "failed").length;
     const recent = shown.slice(0, limit);
     const older = settings ? shown.slice(limit) : [];
     const pending = typeof status?.pending === "number"
@@ -1471,7 +1488,7 @@
           <h3 class="notify-form-title notify-history-title">Derniers rappels</h3>
           <div class="list">${list}</div>
           ${older.length ? `<details class="disclosure"><summary>Voir ${plural(older.length, "rappel précédent", "rappels précédents")}</summary><div class="list">${older.map((notice) => noticeRow(notice)).join("")}</div></details>` : ""}`
-        : `<div class="list">${list}</div>`}
+        : `${failed ? `<div class="notice-alert"><span class="source-dot is-error" aria-hidden="true"></span><span>${plural(failed, "envoi en échec", "envois en échec")}</span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('settings')">Voir dans Réglages</button></div>` : ""}<div class="list">${list}</div>`}
     </section>`;
   }
 
@@ -1503,9 +1520,9 @@
         </label>
       </div>
       <p class="field-hint" id="quietHint">Laisse les deux heures vides pour désactiver les heures calmes.</p>
-      <p class="field-hint">Les interrupteurs s’appliquent tout de suite ; les heures et les jours, avec le bouton.</p>
+      <p class="field-hint">Chaque réglage s’enregistre dès que tu le modifies.</p>
       <div class="form-error" id="notifyFormError" role="alert"></div>
-      <div class="form-actions"><button class="btn btn-primary" type="submit">${icons.check}<span>Enregistrer les rappels</span></button></div>
+      <p class="save-status" id="notifySaveStatus" role="status" aria-live="polite"></p>
     </form>`;
   }
 
@@ -1513,52 +1530,73 @@
     const form = document.getElementById("notifyForm");
     if (!form) return;
     // Unsaved edits pause background refreshes (see userIsEditing).
-    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const error = document.getElementById("notifyFormError");
-      const submit = form.querySelector('[type="submit"]');
+    form.addEventListener("input", (event) => { if (event.target.matches(TEXT_FIELDS)) form.dataset.dirty = "1"; });
+    let saving = Promise.resolve();
+    const status = document.getElementById("notifySaveStatus");
+    const error = document.getElementById("notifyFormError");
+    // Validates the whole form and saves it; called on every committed change.
+    const save = () => {
       const values = new FormData(form);
       error.textContent = "";
       const rawDays = String(values.get("lead_days") || "").trim();
       const parts = rawDays ? rawDays.split(/[\s,;/]+/).filter(Boolean) : [];
       if (parts.some((part) => !/^\d+$/.test(part))) {
         error.textContent = "Jours de rappel : écris des nombres entiers séparés par des virgules, par exemple 7, 3, 1.";
-        form.elements.lead_days.focus();
+        return;
+      }
+      if (parts.length > 10 || parts.some((part) => Number(part) > 60)) {
+        error.textContent = "Jours de rappel : 10 valeurs au maximum, chacune entre 0 et 60.";
         return;
       }
       const quietStart = String(values.get("quiet_start") || "");
       const quietEnd = String(values.get("quiet_end") || "");
       if (Boolean(quietStart) !== Boolean(quietEnd)) {
-        error.textContent = "Heures calmes : remplis le début et la fin, ou laisse les deux vides.";
-        form.elements[quietStart ? "quiet_end" : "quiet_start"].focus();
+        // Wait for the second time instead of saving half a range.
+        status.textContent = "Heures calmes : remplis aussi " + (quietStart ? "la fin." : "le début.");
         return;
       }
-      const body = {
-        lead_days: parts.map(Number),
-        quiet_start: quietStart,
-        quiet_end: quietEnd,
-      };
+      const body = { lead_days: parts.map(Number), quiet_start: quietStart, quiet_end: quietEnd };
       if (!form.elements.digest_time.disabled && values.get("digest_time")) body.digest_time = String(values.get("digest_time"));
-      const previous = submit.innerHTML;
-      submit.disabled = true;
-      submit.textContent = "Enregistrement…";
-      try {
-        await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify(body) });
-        toast("Réglages des rappels enregistrés.");
-        delete form.dataset.dirty;
-        await refresh({ quiet: true });
-      } catch (failure) {
-        error.textContent = failure.message;
-        submit.disabled = false;
-        submit.innerHTML = previous;
-      }
+      status.textContent = "Enregistrement…";
+      saving = saving.then(async () => {
+        try {
+          await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify(body) });
+          delete form.dataset.dirty;
+          status.textContent = "Enregistré.";
+        } catch (failure) {
+          status.textContent = "";
+          error.textContent = failure.message;
+        }
+      });
+    };
+    form.addEventListener("change", (event) => {
+      if (event.target.matches(TEXT_FIELDS)) save();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      save();
     });
   }
 
+  // Every "Voir" opens the task the same way: Tâches, on the filter that contains it, row highlighted.
   function openTask(id) {
     state.focusTask = Number(id);
-    navigate("today");
+    state.taskQuery = "";
+    navigate("tasks");
+  }
+
+  function filterForTask(task) {
+    if (isOverdue(task)) return "review";
+    if (task.status === "done" || task.status === "dismissed") return task.status;
+    return "active";
+  }
+
+  function highlightRow(row) {
+    row.classList.add("is-focused");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    row.querySelector("button")?.focus({ preventScroll: true });
+    setTimeout(() => row.classList.remove("is-focused"), 4000);
   }
 
   async function toggleNotify(input, key) {
@@ -1653,17 +1691,14 @@
     history.replaceState(null, "", location.pathname + location.hash);
   }
 
+  // Deep link /?task=<id> lands on Today; a task that is not on Today opens in Tâches.
   function focusTaskRow() {
     const id = state.focusTask;
     if (!id || state.view !== "today") return;
-    state.focusTask = null;
     const row = document.querySelector(`#pageView [data-task-id="${id}"]`);
-    if (!row) return;
-    row.classList.add("is-focused");
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    row.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
-    row.querySelector("button")?.focus({ preventScroll: true });
-    setTimeout(() => row.classList.remove("is-focused"), 4000);
+    if (!row) return openTask(id);
+    state.focusTask = null;
+    highlightRow(row);
   }
 
   async function boot() {
@@ -1700,15 +1735,15 @@
     const synced = source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé";
     const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : "";
     return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
-      <span class="source-dot ${dot}"></span>
+      <span class="source-dot ${dot}" aria-hidden="true"></span>
       <span class="settings-source-copy">
-        <span class="settings-source-name">${dot === "is-error" ? '<span class="visually-hidden">Erreur : </span>' : ""}${esc(source.name)}</span>
+        <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
         <span class="settings-source-detail">${esc(source.kind_label || source.kind)} · ${esc(source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
         ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
       </span>
       <span class="source-admin-actions">
-        <label class="source-switch" title="Inclure dans la synchro automatique"><input type="checkbox" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
+        <label class="switch" title="Inclure dans la synchro automatique"><input type="checkbox" role="switch" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
         <button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button>
         <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.removeSource(${Number(source.id)})">Retirer</button>
       </span>
@@ -1757,7 +1792,7 @@
           <span class="secret-input"><input name="url" type="password" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://… ou webcal://…">
           <button class="btn btn-small btn-quiet" type="button" data-reveal aria-pressed="false">Afficher</button></span>
         </label>
-        <details class="source-help"><summary>Où trouver ce lien ?</summary>
+        <details class="source-help disclosure"><summary>Où trouver ce lien ?</summary>
           <p><strong>Moodle</strong> : Calendrier → « Exporter le calendrier » → choisis les événements et la période → « Obtenir l'URL du calendrier », puis copie le lien.</p>
           <p><strong>Outlook</strong> : Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier » → copie le lien <em>ICS</em>.</p>
           <p>Ce lien est secret (il contient une clé d'accès) : Helix le garde sur le serveur et n'affiche ensuite que le nom du site.</p>
@@ -1823,7 +1858,7 @@
         delete form.dataset.dirty;
         dialog.close();
         toast(sourceSyncText(result.source?.name || body.name, result.sync));
-        await refresh();
+        await refresh({ quiet: true });
       } catch (failure) {
         showError(failure.message);
         submit.disabled = false;
@@ -1865,7 +1900,7 @@
     try {
       const result = await api(`/api/sources/${id}`, { method: "DELETE" });
       toast(`${result.name || name} retirée.`);
-      await refresh();
+      await refresh({ quiet: true });
     } catch (failure) {
       toast(failure.message);
     }
@@ -1876,7 +1911,7 @@
     try {
       const source = await api(`/api/sources/${id}`, { method: "PATCH", body: JSON.stringify({ enabled: input.checked }) });
       toast(source.enabled ? `${source.name} réactivée.` : `${source.name} ne sera plus synchronisée.`);
-      await refresh();
+      await refresh({ quiet: true });
     } catch (failure) {
       input.checked = !input.checked;
       toast(failure.message);
