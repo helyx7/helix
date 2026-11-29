@@ -1,0 +1,277 @@
+---
+name: Helix
+description: Self-hosted personal hub, a dark red/black Today-first PWA for desktop and Android.
+colors:
+  ink-black: "#0e0a0c"
+  surface: "#181115"
+  surface-raised: "#21171b"
+  surface-soft: "#140e11"
+  surface-sunken: "#0b0709"
+  surface-hover: "#2a1b21"
+  surface-active: "#3a1a22"
+  line: "#3d2a30"
+  line-strong: "#5a3a43"
+  line-active: "#8d3748"
+  control-line: "#806069"
+  text: "#f8eef0"
+  text-soft: "#e3d3d7"
+  muted: "#bba7ad"
+  faint: "#9d878e"
+  signal-red: "#ff5268"
+  signal-red-hover: "#ff8292"
+  accent-ink: "#2a080f"
+  rose: "#f2aab4"
+  ember: "#ff875e"
+  warn: "#ffd166"
+  danger: "#ff8585"
+  good: "#82dfad"
+  focus: "#ff8c9b"
+typography:
+  display:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Noto Sans, sans-serif"
+    fontSize: "clamp(26px, 1.6vw + 19px, 42px)"
+    fontWeight: 740
+    lineHeight: 1.1
+    letterSpacing: "-0.04em"
+  headline:
+    fontFamily: "ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(19px, 0.5vw + 17px, 24px)"
+    fontWeight: 720
+    lineHeight: 1.2
+    letterSpacing: "-0.025em"
+  title:
+    fontFamily: "ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(15.5px, 0.25vw + 14.6px, 18.5px)"
+    fontWeight: 690
+    lineHeight: 1.3
+    letterSpacing: "-0.015em"
+  body:
+    fontFamily: "ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(14px, 0.18vw + 13.4px, 16px)"
+    fontWeight: 400
+    lineHeight: 1.5
+  label:
+    fontFamily: "ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(11px, 0.1vw + 10.6px, 12px)"
+    fontWeight: 750
+    letterSpacing: "0.12em"
+  stat:
+    fontFamily: "ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(20px, 1vw + 16px, 32px)"
+    fontWeight: 760
+    lineHeight: 1
+    letterSpacing: "-0.045em"
+    fontFeature: "tnum"
+  mono:
+    fontFamily: "ui-monospace, SF Mono, JetBrains Mono, Menlo, Consolas, monospace"
+    fontSize: "clamp(11.5px, 0.14vw + 11px, 13px)"
+rounded:
+  xs: "6px"
+  sm: "10px"
+  md: "14px"
+  lg: "20px"
+  pill: "999px"
+spacing:
+  "1": "4px"
+  "2": "8px"
+  "3": "12px"
+  "4": "16px"
+  "5": "20px"
+  "6": "24px"
+  "7": "32px"
+  "8": "48px"
+  tap: "44px"
+components:
+  button-primary:
+    backgroundColor: "{colors.signal-red}"
+    textColor: "{colors.accent-ink}"
+    rounded: "{rounded.sm}"
+    padding: "9px 16px"
+    height: "44px"
+  button-primary-hover:
+    backgroundColor: "{colors.signal-red-hover}"
+    textColor: "{colors.accent-ink}"
+  button-secondary:
+    backgroundColor: "{colors.surface-raised}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.sm}"
+    padding: "9px 16px"
+    height: "44px"
+  button-secondary-hover:
+    backgroundColor: "{colors.surface-hover}"
+  button-quiet:
+    backgroundColor: "transparent"
+    textColor: "{colors.text-soft}"
+    rounded: "{rounded.sm}"
+  input:
+    backgroundColor: "{colors.surface-sunken}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.sm}"
+    padding: "10px 12px"
+    height: "44px"
+  panel:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.md}"
+    padding: "clamp(16px, 1.3vw, 26px)"
+  tag:
+    backgroundColor: "{colors.surface-soft}"
+    textColor: "{colors.text-soft}"
+    rounded: "{rounded.pill}"
+    padding: "2px 9px"
+  nav-item-active:
+    backgroundColor: "{colors.surface-active}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.sm}"
+    height: "44px"
+---
+
+<!-- Documented in scan mode from crates/server/assets/dashboard.css. The user was not interviewed for the North Star or the color names, as the team lead instructed; those names are proposals to confirm. -->
+
+# Design System: Helix
+
+## Overview
+
+**Creative North Star: "The Night Desk"**
+
+Helix is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
+
+The mood is calm, private and direct. Its blacks are tinted toward wine rather than neutral grey, so the red belongs to the room rather than sitting on top of it. Depth comes from tonal steps between surfaces and hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
+
+**Key Characteristics:**
+- Warm wine-black surfaces in five tonal steps; one red accent.
+- System UI type with tight negative tracking on headings and tabular numbers on every count.
+- Hairline borders: 1px everywhere, 0.5px row dividers on 2x screens.
+- Fixed shell: side rail on desktop, top bar plus bottom tab bar on phone.
+- Status color is semantic only: amber for late, salmon for overdue or error, mint for done or healthy.
+
+## Colors
+
+A monochrome wine-black ground with a single signal red. Amber, salmon and mint are reserved for status.
+
+### Primary
+- **Signal Red** (#ff5268): the primary button, the active nav icon and its accent bar, the checked switch, the focus glow on inputs, section icons in panel titles, and the selection highlight. It is the only saturated hue that is not a status color.
+- **Signal Red Hover** (#ff8292): the hover state of the primary button and of links.
+- **Accent Ink** (#2a080f): text on red fills. It is dark, not white, so contrast clears AA on the bright red.
+
+### Secondary
+- **Rose** (#f2aab4): soft emphasis on dates and times (the today date, event times, week dates, calendar day headings) and on the account avatar letter.
+- **Ember** (#ff875e): the second upright of the brand mark only.
+
+### Neutral
+- **Ink Black** (#0e0a0c): the page background, under two soft red radial glows (top right, bottom left).
+- **Surface** (#181115), **Surface Raised** (#21171b), **Surface Soft** (#140e11), **Surface Sunken** (#0b0709): panels, secondary buttons, tags and counters, and input wells, from mid to darkest.
+- **Surface Hover** (#2a1b21) and **Surface Active** (#3a1a22): hover and the selected nav item or filter.
+- **Line** (#3d2a30), **Line Strong** (#5a3a43), **Line Active** (#8d3748): panel borders, button borders, and selected-state borders.
+- **Control Line** (#806069): the outline of inputs, selects, switches and the task checkbox. It is at least 3:1 on every surface (WCAG 1.4.11).
+- **Text** (#f8eef0), **Text Soft** (#e3d3d7), **Muted** (#bba7ad), **Faint** (#9d878e): four text levels. Faint is the lowest level allowed for readable text (at least 4.5:1 on Surface).
+
+### Status
+- **Warn** (#ffd166): late or kept tasks, scheduled reminders, readiness warnings.
+- **Danger** (#ff8585): overdue counts, errors, failed sends.
+- **Good** (#82dfad): done tasks, healthy sources, sent reminders.
+
+### Named Rules
+**The One Red Rule.** Signal Red marks the single most important action or place on a screen. If two reds compete, one becomes a quiet button.
+
+**The Status-Only Rule.** Amber, salmon and mint carry state. They never decorate.
+
+## Typography
+
+**Display Font:** the system UI stack (ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans).
+**Label/Mono Font:** ui-monospace stack, for the ICS link, inline commands and technical details.
+
+**Character:** a native, no-download sans. Weight and negative tracking give the headings their voice, not the typeface. No external fonts, ever.
+
+### Hierarchy
+- **Display** (740, clamp 26–42px, 1.1): one per page, the greeting on Today or the page title.
+- **Headline** (720, clamp 19–24px): dialog and form titles.
+- **Title** (690, clamp 15.5–18.5px, 1.3): panel titles, sometimes with an 18px red icon.
+- **Body** (400–640, clamp 14–16px, 1.5): task titles at 640, descriptions at 400 in Muted. Keep to 68ch.
+- **Stat** (760, clamp 20–32px, tabular): the overview counters.
+- **Label** (750, 11–12px, 0.12em, uppercase): nav section labels and phone tab captions only.
+- **Small** (12–13px): the floor for every other text (tags, times, hints, meta). Nothing readable goes below 12px.
+
+At 2560px and wider, every step is fixed one size up, for example body 19px and display 50px, so native 4K at 100% scale stays readable.
+
+### Named Rules
+**The Tabular Count Rule.** Every number that can change (counts, times, dates in rows) uses tabular figures.
+
+## Layout
+
+- **Desktop:** a fixed side rail with a fluid width (clamp 232–292px, 340–360px on 4K), and a scrolling main column. Content max width is 1560px, then 2240px from 1600px wide, 2880px from 2200px wide, and 3400px from 3200px wide. The side gutter is clamp(16px, 3.2vw, 56px).
+- **Today grid:** a primary column and a secondary column (1.42fr / 0.88fr). From 1600px the secondary column splits into 2 sub-columns, and from 2200px into 3. Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
+- **Phone (800px and narrower):** a sticky top bar and a fixed 5-tab bottom bar. Both are blurred and inset for safe areas. A single column with 16px gutters (12px at 480px and narrower).
+- **Rhythm:** a 4px spacing scale. Panel and grid gaps are clamp(12px, 1.1vw, 22px).
+
+## Elevation & Depth
+
+The system is mostly flat with tonal layering. Panels are separated from the ground by a lighter wine gradient, a 1px Line border and a faint inset top highlight. Real shadows are rare and have a purpose:
+- **Lifted** (`0 16px 38px rgba(0,0,0,.32)`): the login and offline panels.
+- **Dialog** (`0 24px 60px rgba(0,0,0,.5)`) with a blurred backdrop at 74% wine-black.
+- **Glow** (`0 4px 14px rgba(255,82,104,.22)`): only under the primary red button. The brand mark has no glow.
+
+### Named Rules
+**The Tonal Step Rule.** Show hierarchy with a lighter surface first, a border second, and a shadow last.
+
+## Shapes
+
+Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs and the login panel, and fully round pills for tags, counters and filters. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
+
+## Components
+
+### Buttons
+- **Shape:** gently rounded (10px). The minimum height is 44px, or 36px for small buttons (44px on touch screens).
+- **Primary:** a Signal Red fill, Accent Ink text, and a soft red glow.
+- **Secondary:** a Surface Raised fill with a Line Strong border. Hover moves to Surface Hover.
+- **Quiet:** no fill and no border. Hover shows the fill.
+- **States:** pressing nudges the button down 1px; a disabled button drops to 58% opacity with a wait cursor. Focus shows a 2px Focus outline offset by 2px.
+
+### Panels
+- **Corner style:** 14px. **Background:** a vertical gradient from #22161b to #170f13. **Border:** 1px Line.
+- **Header:** a title and a Muted description on the left, a round counter pill on the right. The counter turns salmon or amber when it carries status.
+
+### Rows (tasks, events, reminders)
+- Hairline dividers between rows and none above the first.
+- A task row has a check box on the left; its title is bold; tags and the time follow in Muted, then the action buttons.
+- A reminder row has a status icon, the title, the body, tags for status, urgency, type and channel, and a right-aligned time. Skipped reminders are muted to 62%.
+
+### Tags and Counters
+- Pill shape, 11–12px text, a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
+
+### Inputs
+- A Surface Sunken well, a Line Strong border and a 10px radius. Text is at least 16px so iOS does not zoom.
+- Focus: the border turns Signal Red with a 3px red glow at 22% opacity.
+- Selects use an inline SVG chevron. Time and date inputs follow the dark color scheme.
+
+### Switches
+- A 44×26px track. When on, the track is Signal Red with a white knob. When off, the track is Surface Raised with a Muted knob.
+
+### Toast
+- Bottom-right on desktop, above the tab bar on phone. A task decision (Terminée, Garder en retard, Retirer de Helix) shows the toast with an "Annuler" button for 5 seconds before it is sent.
+
+### Disclosure
+- Secondary detail (passed checks, older reminders, technical diagnostics) sits behind a full-width disclosure row with a chevron, under a hairline.
+
+### Navigation
+- **Rail:** 44px items with a 20px stroke icon and the label. The active item has a Surface Active fill, a Line Active border and a 3px Signal Red bar on its left edge. Section labels are uppercase in Faint.
+- **Bottom tabs (phone):** 54px tall, a 22px icon above a small label. The active tab has a Surface Active fill and a red icon.
+
+### Overview strip (signature)
+- One bordered band split into three cells: À décider, Aujourd'hui, Agenda. Each cell has a label on the left and a big tabular count on the right. Counts turn salmon for overdue and amber for today. On a phone, the count sits above the label.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** use SVG stroke icons (24-unit viewBox, 1.7 stroke, currentColor). Never use emoji or bitmaps in the UI.
+- **Do** keep every interactive target 44px or larger on touch screens.
+- **Do** respect safe-area insets on every fixed edge.
+- **Do** keep motion under 220ms and remove it under `prefers-reduced-motion`.
+- **Do** write all UI text in French and address the user as "tu".
+
+### Don't:
+- **Don't** add web fonts, CDNs or icon fonts. Everything is embedded in the binary.
+- **Don't** introduce a light theme or a second accent hue. The identity is red/black.
+- **Don't** use blue or teal neutrals. The greys are wine-tinted.
+- **Don't** hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.
+- **Don't** put a red bar down one side of a row or card. Only the active rail nav item carries the 3px red bar; other highlights use a tint plus a full 1px border.
+- **Don't** show more than one red primary button in the same view of a screen.

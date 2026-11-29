@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T18:44:51.908709+00:00",
+  "title": "Design System: Helix",
+  "extensions": {
+    "colorMeta": {
+      "signal-red": {
+        "role": "primary",
+        "displayName": "Signal Red",
+        "tonalRamp": [
+          "#3a0710",
+          "#5e0d1b",
+          "#8a1428",
+          "#b81d37",
+          "#e3344f",
+          "#ff5268",
+          "#ff8292",
+          "#ffc2cb"
+        ]
+      },
+      "ink-black": {
+        "role": "neutral",
+        "displayName": "Ink Black",
+        "tonalRamp": [
+          "#0b0709",
+          "#0e0a0c",
+          "#140e11",
+          "#181115",
+          "#21171b",
+          "#2a1b21",
+          "#3a1a22",
+          "#5a3a43"
+        ]
+      },
+      "rose": {
+        "role": "secondary",
+        "displayName": "Rose",
+        "tonalRamp": [
+          "#5a2a32",
+          "#7d3a45",
+          "#a1505d",
+          "#c46c79",
+          "#e08e9a",
+          "#f2aab4",
+          "#f8cdd3",
+          "#fde9ec"
+        ]
+      },
+      "control-line": {
+        "role": "neutral",
+        "displayName": "Control Line",
+        "canonical": "#806069"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "One page title or greeting per view."
+      },
+      "stat": {
+        "displayName": "Stat",
+        "purpose": "Overview counters, tabular figures."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase nav section labels only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "lifted",
+        "value": "0 16px 38px rgba(0,0,0,.32)",
+        "purpose": "Login and offline panels."
+      },
+      {
+        "name": "dialog",
+        "value": "0 24px 60px rgba(0,0,0,.5)",
+        "purpose": "Modal dialogs, over a blurred backdrop."
+      },
+      {
+        "name": "glow",
+        "value": "0 4px 14px rgba(255,82,104,.22)",
+        "purpose": "Under the primary red button only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.2,.7,.2,1)",
+        "purpose": "All state transitions."
+      },
+      {
+        "name": "dur",
+        "value": "160ms",
+        "purpose": "Hover, focus, toggle."
+      },
+      {
+        "name": "enter",
+        "value": "200-220ms",
+        "purpose": "View and dialog entrance; removed under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone-sm",
+        "value": "480px"
+      },
+      {
+        "name": "phone",
+        "value": "800px"
+      },
+      {
+        "name": "tablet",
+        "value": "1080px"
+      },
+      {
+        "name": "wide",
+        "value": "1600px"
+      },
+      {
+        "name": "ultra",
+        "value": "2200px"
+      },
+      {
+        "name": "4k",
+        "value": "2560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action on a screen.",
+      "html": "<button class=\"ds-btn-primary\">Nouvelle tâche</button>",
+      "css": ".ds-btn-primary{min-height:44px;padding:9px 16px;border:0;border-radius:10px;background:#ff5268;color:#2a080f;font:640 14px/1.2 system-ui,sans-serif;box-shadow:0 4px 14px rgba(255,82,104,.22);transition:background-color .16s}.ds-btn-primary:hover{background:#ff8292}.ds-btn-primary:focus-visible{outline:2px solid #ff8c9b;outline-offset:2px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Neutral actions.",
+      "html": "<button class=\"ds-btn\">Synchroniser</button>",
+      "css": ".ds-btn{min-height:44px;padding:9px 16px;border:1px solid #5a3a43;border-radius:10px;background:#21171b;color:#f8eef0;font:640 14px/1.2 system-ui,sans-serif;transition:background-color .16s,border-color .16s}.ds-btn:hover{background:#2a1b21;border-color:#7a4c57}.ds-btn:focus-visible{outline:2px solid #ff8c9b;outline-offset:2px}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text and time fields.",
+      "html": "<input class=\"ds-input\" placeholder=\"Rechercher une tâche…\">",
+      "css": ".ds-input{min-height:44px;padding:10px 12px;border:1px solid #5a3a43;border-radius:10px;background:#0b0709;color:#f8eef0;font:16px system-ui,sans-serif}.ds-input::placeholder{color:#9d878e}.ds-input:focus{outline:none;border-color:#ff5268;box-shadow:0 0 0 3px rgba(255,82,104,.22)}"
+    },
+    {
+      "name": "Tag",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "Status and metadata pills.",
+      "html": "<span class=\"ds-tag\">Aujourd’hui</span> <span class=\"ds-tag ds-tag-bad\">À décider</span>",
+      "css": ".ds-tag{display:inline-flex;padding:2px 9px;border:1px solid #5a3a43;border-radius:999px;background:#140e11;color:#e3d3d7;font:560 12px/1.35 system-ui,sans-serif}.ds-tag-bad{border-color:#6b4147;background:#321f24;color:#ffc6c6}"
+    },
+    {
+      "name": "Nav Item",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Side rail entry, active state with red bar.",
+      "html": "<button class=\"ds-nav\" aria-current=\"page\">Aujourd'hui</button>",
+      "css": ".ds-nav{position:relative;display:flex;width:240px;min-height:44px;padding:9px 12px;border:1px solid rgba(141,55,72,.75);border-radius:10px;background:#3a1a22;color:#fff2f4;font:560 14px system-ui,sans-serif;text-align:left}.ds-nav::before{content:\"\";position:absolute;inset-block:10px;left:-1px;width:3px;border-radius:0 3px 3px 0;background:#ff5268}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Container for a list section.",
+      "html": "<section class=\"ds-panel\"><h2>À décider</h2><p>Choisis quoi faire des tâches dont la date est passée.</p></section>",
+      "css": ".ds-panel{padding:20px;border:1px solid #3d2a30;border-radius:14px;background:linear-gradient(180deg,rgba(34,22,27,.97),rgba(23,15,19,.97));color:#f8eef0;font-family:system-ui,sans-serif}.ds-panel h2{margin:0;font-size:17px;font-weight:690}.ds-panel p{margin:4px 0 0;color:#bba7ad;font-size:13px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Night Desk",
+    "overview": "Helix is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision.",
+    "keyCharacteristics": [
+      "Warm wine-black surfaces in five tonal steps; one red accent.",
+      "System UI type with tight negative tracking on headings and tabular numbers on every count.",
+      "Hairline borders: 1px everywhere, 0.5px row dividers on 2x screens.",
+      "Fixed shell: side rail on desktop, top bar plus bottom tab bar on phone.",
+      "Status color is semantic only: amber for late, salmon for overdue or error, mint for done or healthy."
+    ],
+    "rules": [
+      {
+        "name": "The One Red Rule",
+        "body": "Signal Red marks the single most important action or place on a screen. If two reds compete, one becomes a quiet button.",
+        "section": "colors"
+      },
+      {
+        "name": "The Status-Only Rule",
+        "body": "Amber, salmon and mint carry state. They never decorate.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Count Rule",
+        "body": "Every number that can change (counts, times, dates in rows) uses tabular figures.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tonal Step Rule",
+        "body": "Show hierarchy with a lighter surface first, a border second, and a shadow last.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use SVG stroke icons (24-unit viewBox, 1.7 stroke, currentColor). Never use emoji or bitmaps in the UI.",
+      "Do keep every interactive target 44px or larger on touch screens.",
+      "Do respect safe-area insets on every fixed edge.",
+      "Do keep motion under 220ms and remove it under prefers-reduced-motion.",
+      "Do write all UI text in French and address the user as \"tu\"."
+    ],
+    "donts": [
+      "Don't add web fonts, CDNs or icon fonts. Everything is embedded in the binary.",
+      "Don't introduce a light theme or a second accent hue. The identity is red/black.",
+      "Don't use blue or teal neutrals. The greys are wine-tinted.",
+      "Don't hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.",
+      "Don't put a red bar down one side of a row or card. Only the active rail nav item carries the 3px red bar; other highlights use a tint plus a full 1px border.",
+      "Don't show more than one red primary button in the same view of a screen."
+    ]
+  }
+}
