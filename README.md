@@ -17,9 +17,9 @@ contenu, sans défilement global de la page.
 | Ingestion dossier local + flux ICS | fonctionnel |
 | Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
-| Notifications bureau + ntfy | rappels 7/3/1 + push si retard + heures calmes |
+| Notifications ntfy + bureau | ntfy JSON avec priorité selon l'urgence (3→5), appui = ouvre l'élément, boutons « Terminer » / « Reporter d'un jour », résumé quotidien, aucun doublon (même après redémarrage), heures calmes dans le fuseau `calendar.timezone`, réglages et historique dans Réglages |
 | Tâches | créer, filtrer, reporter, terminer, garder en retard ou retirer de Helix |
-| Interface PWA responsive | Today-first, thème rouge/noir, shell fixe, vue hors ligne |
+| Interface PWA responsive | Today-first, thème rouge/noir, shell fixe, vue hors ligne ; interface UHD (jetons de design, icônes SVG nettes, contraste WCAG AA, mises en page larges jusqu'à 4K) |
 | Rappel d’échéance dépassée | notification ntfy verrouillage Android (serveur allumé requis) |
 | Ingestion Microsoft Graph (Outlook/Teams/SharePoint) | à faire (plan B ICS déjà là) |
 | Ingestion Moodle (token/ICS) | ICS prêt, à brancher |
@@ -30,8 +30,15 @@ contenu, sans défilement global de la page.
 
 ```bash
 ./scripts/install.sh          # poste de bureau : binaire + service utilisateur
-./scripts/install.sh system   # Raspberry Pi : service système (sudo)
+./scripts/install.sh system   # serveur (Proxmox LXC, Pi) : service système (sudo)
 ```
+
+Déploiement actuel : conteneur LXC Debian 13 (CT 101) sur un hôte Proxmox VE,
+installé avec `./scripts/install.sh system` (binaire `/usr/local/bin/helix`,
+service `helix.service`, données + config dans `/srv/helix`). HTTPS par
+`tailscale serve` sur l'hôte Proxmox : `https://pve.<tailnet>.ts.net`
+(tailnet uniquement). Détails : `docs/HARDWARE.md`, `docs/REMOTE-ACCESS.md`
+et `MAP.md` (section « Live deployment »).
 
 Le script compile en release, installe le binaire, crée la config et la base,
 démarre le service et affiche l'état. Ensuite :
@@ -104,6 +111,9 @@ helix source remove 2        # supprime la source et ses éléments importés
 helix source kinds          # types de sources supportés
 helix source add-ics "Moodle 1251" "https://…/calendar.ics" --category École
 helix sync [--source ID] [--quiet]
+helix notify test            # notification de test (ntfy + bureau)
+helix notify digest          # envoie le résumé du jour maintenant
+helix notify history         # 20 dernières notifications
 ```
 
 ## Tests
@@ -114,6 +124,7 @@ cargo test --workspace
 
 ## Documentation
 
+- `MAP.md` — carte courte du dépôt, commandes, déploiement en cours
 - `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
 - `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
 - `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
@@ -121,6 +132,6 @@ cargo test --workspace
 - `docs/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
 - `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
 - `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
-- `docs/HARDWARE.md` — liste d'achat et montage du mini-serveur
-- `docs/REMOTE-ACCESS.md` — WireGuard + Tailscale + HTTPS pour la PWA
+- `docs/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
+- `docs/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
 - `deploy/` — unité systemd, Caddyfile, modèle WireGuard
