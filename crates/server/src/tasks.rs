@@ -126,6 +126,10 @@ pub async fn load(pool: &SqlitePool, id: i64) -> Result<TaskView, AppError> {
     Ok(views(pool, vec![task]).await?.remove(0))
 }
 
+pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<TaskView>, AppError> {
+    Ok(Json(load(&state.pool, id).await?))
+}
+
 // ---------- validation ----------
 
 fn clean_title(raw: &str) -> Result<String, AppError> {

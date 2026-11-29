@@ -449,3 +449,25 @@ async fn notes_create_and_delete() {
     let list = app.ok("GET", "/api/notes", None).await;
     assert!(list.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn get_one_task_and_reopen() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Rapport","checklist":[{"text":"Plan"}]}))).await["id"].as_i64().unwrap();
+    let one = app.ok("GET", &format!("/api/tasks/{id}"), None).await;
+    assert_eq!((one["title"].as_str(), one["checklist_total"].as_i64()), (Some("Rapport"), Some(1)));
+    assert_eq!(app.call("GET", "/api/tasks/9999", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.raw("GET", &format!("/api/tasks/{id}"), None, false).await.status(), StatusCode::UNAUTHORIZED);
+
+    for action in ["complete", "dismiss"] {
+        let closed = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action": action}))).await;
+        assert_ne!(closed["status"], "open");
+        let open = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"reopen"}))).await;
+        assert_eq!((open["status"].as_str(), open["done_at"].clone()), (Some("open"), Value::Null));
+    }
+    // Reopening an open task is a no-op, and the task is editable again.
+    let again = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"reopen"}))).await;
+    assert_eq!(again["status"], "open");
+    app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"title":"Rapport final"}))).await;
+}
