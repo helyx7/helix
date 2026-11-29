@@ -80,7 +80,8 @@ Propriétés importantes :
 | `annotations` | surlignage/note par page de document (schéma prêt, UI à faire) |
 | `notes` | notes personnelles Markdown, liées à un item ou un document |
 | `events` | calendrier, UID stable pour l'export ICS |
-| `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`) et `managed_by_source` ; `dismissed` masque la tâche sans effacer la source |
+| `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`), `remind_at`, `managed_by_source` ; `dismissed` masque la tâche sans effacer la source |
+| `events` | titre, horaires, lieu, catégorie et `description` ICS conservée |
 | `notifications` | file d'envoi (canal, priorité, planification, `dedupe_key`, essais, erreur) |
 | `notification_actions` | jetons des boutons ntfy (SHA-256 seulement, usage unique) |
 | `sync_runs` | historique de synchro par source |

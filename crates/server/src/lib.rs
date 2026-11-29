@@ -1,3 +1,5 @@
+mod enrichment;
+
 use anyhow::Context;
 use axum::body::Body;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
@@ -43,6 +45,7 @@ pub struct AppState {
     /// Set to true on shutdown. SSE streams end on it, so graceful shutdown
     /// does not wait for open `/api/stream` connections (they never end).
     pub shutdown: Arc<watch::Sender<bool>>,
+    pub enrichment: Arc<enrichment::Enrichment>,
 }
 
 impl AppState {
@@ -183,6 +186,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/me", get(me))
         .route("/api/logout", post(logout))
         .route("/api/config", get(config_info))
+        .route("/api/config/ntfy", post(save_ntfy_topic))
         .route("/api/readiness", get(readiness_report))
         .route("/api/dashboard", get(dashboard))
         .route("/api/stats", get(stats))
@@ -361,6 +365,52 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {    Json(jso
     }))
 }
 
+/// Auto-setup of ntfy: the Settings page calls this to generate a
+/// `helix-<hex>` topic when none is configured, then saves it to the config
+/// file so the server sends push notifications on the next start.
+async fn save_ntfy_topic(
+    State(_state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let requested = body
+        .get("topic")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|topic| !topic.is_empty())
+        .map(str::to_owned);
+
+    let path = Config::config_path();
+    let mut file_cfg = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| toml::from_str::<Config>(&text).ok())
+        .unwrap_or_default();
+    // Keep the existing topic when there is one so re-runs are idempotent;
+    // otherwise generate a long, unpredictable one (like `helix connect`).
+    let topic = requested.unwrap_or_else(|| {
+        let existing = file_cfg.notifications.ntfy_topic.trim().to_owned();
+        if existing.is_empty() {
+            format!("helix-{}", helix_core::config::random_hex(12))
+        } else {
+            existing
+        }
+    });
+    file_cfg.notifications.ntfy_topic = topic.clone();
+    file_cfg.save(&path).map_err(AppError::internal)?;
+
+    let mut ntfy_url = file_cfg.notifications.ntfy_url.trim().trim_end_matches('/').to_string();
+    if ntfy_url.is_empty() {
+        ntfy_url = "https://ntfy.sh".into();
+        file_cfg.notifications.ntfy_url = ntfy_url.clone();
+        file_cfg.save(&path).map_err(AppError::internal)?;
+    }
+    Ok(Json(json!({
+        "topic": topic,
+        "ntfy_url": ntfy_url,
+        "url": format!("{}/{}", ntfy_url, topic),
+        "configured": true,
+    })))
+}
+
 async fn readiness_report(
     State(state): State<AppState>,
 ) -> Result<Json<helix_core::readiness::Readiness>, AppError> {
@@ -379,8 +429,11 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Dashboard>, App
            (SELECT count(*) FROM notes) AS notes,
            (SELECT count(*) FROM events WHERE start_at >= ?) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')) AS tasks_open,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)) AS tasks_overdue",
+           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
+             AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
+             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue",
     )
+    .bind(&now)
     .bind(&now)
     .bind(&now)
     .fetch_one(&state.pool)
@@ -482,8 +535,11 @@ async fn stats(State(state): State<AppState>, Query(q): Query<StatsQuery>) -> Re
            (SELECT count(*) FROM notes) AS notes,
            (SELECT count(*) FROM events WHERE start_at >= ?) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')) AS tasks_open,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)) AS tasks_overdue",
+           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
+             AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
+             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue",
     )
+    .bind(&now)
     .bind(&now)
     .bind(&now)
     .fetch_one(&state.pool)
@@ -637,7 +693,7 @@ struct RangeQuery {
 async fn list_events(
     State(state): State<AppState>,
     Query(q): Query<RangeQuery>,
-) -> Result<Json<Vec<Event>>, AppError> {
+) -> Result<Json<Vec<Value>>, AppError> {
     let from = q.from.unwrap_or_else(|| (Utc::now() - Duration::days(30)).to_rfc3339());
     let to = q.to.unwrap_or_else(|| (Utc::now() + Duration::days(120)).to_rfc3339());
     let rows: Vec<Event> = sqlx::query_as(
@@ -647,7 +703,22 @@ async fn list_events(
     .bind(to)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    let library = state.enrichment.library();
+    let events = rows
+        .into_iter()
+        .map(|event| {
+            let extra = library.event(&event.title, event.description.as_deref());
+            let mut value = serde_json::to_value(&event).unwrap_or_else(|_| json!({}));
+            if let Value::Object(map) = &mut value {
+                map.insert("note_title".into(), json!(extra.note_title));
+                map.insert("note_excerpt".into(), json!(extra.note_excerpt));
+                map.insert("module".into(), json!(extra.module));
+                map.insert("module_label".into(), json!(extra.module_label));
+            }
+            value
+        })
+        .collect();
+    Ok(Json(events))
 }
 
 #[derive(Deserialize)]
@@ -660,17 +731,35 @@ async fn list_tasks(
     Query(q): Query<TaskListQuery>,
 ) -> Result<Json<Vec<Task>>, AppError> {
     let filter = match q.view.as_deref().unwrap_or("active") {
-        "active" => "status IN ('open', 'late')",
-        "review" => {
-            "status = 'open' AND due_at IS NOT NULL AND julianday(due_at) < julianday('now')"
+        "active" => {
+            "status IN ('open', 'late') AND (remind_at IS NULL OR julianday(remind_at) <= julianday('now'))"
         }
-        "late" => "status = 'late'",
+        "review" => {
+            "status = 'open' AND due_at IS NOT NULL AND julianday(due_at) < julianday('now')
+             AND (remind_at IS NULL OR julianday(remind_at) <= julianday('now'))"
+        }
+        "late" => {
+            "status = 'late' AND (remind_at IS NULL OR julianday(remind_at) <= julianday('now'))"
+        }
+        "reminders" => {
+            "status IN ('open', 'late') AND remind_at IS NOT NULL AND julianday(remind_at) > julianday('now')"
+        }
         "done" => "status = 'done'",
         "dismissed" => "status = 'dismissed'",
         "history" => "status IN ('done', 'dismissed')",
         "all" => "1 = 1",
         _ => return Err(AppError::bad("filtre de tâches invalide")),
     };
+    // A due date that has passed moves the task out of the "À décider" queue:
+    // overdue tasks become "late" ("En retard · conservées") so the review
+    // view stays clear while the task stays visible and remindable.
+    sqlx::query(
+        "UPDATE tasks SET status = 'late'
+         WHERE status = 'open' AND due_at IS NOT NULL
+           AND julianday(due_at) < julianday('now')",
+    )
+    .execute(&state.pool)
+    .await?;
     let sql = format!(
         "SELECT * FROM tasks WHERE {filter}
          ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, julianday(due_at), id
@@ -799,6 +888,7 @@ async fn update_task(
            priority = coalesce(?, priority),
            status = CASE WHEN ? THEN 'open' ELSE status END,
            done_at = CASE WHEN ? THEN NULL ELSE done_at END,
+           remind_at = CASE WHEN ? THEN NULL ELSE remind_at END,
            managed_by_source = CASE WHEN ? THEN 0 ELSE managed_by_source END
          WHERE id = ?",
     )
@@ -808,6 +898,7 @@ async fn update_task(
     .bind(category_changed)
     .bind(category)
     .bind(p.priority)
+    .bind(due_changed)
     .bind(due_changed)
     .bind(due_changed)
     .bind(user_edited)
@@ -830,6 +921,7 @@ async fn update_task(
 struct TaskActionRequest {
     action: String,
     due_at: Option<String>,
+    remind_at: Option<String>,
 }
 
 async fn task_action(
@@ -863,7 +955,7 @@ async fn task_action(
                 if !task_is_overdue(current.due_at.as_deref()) {
                     return Err(AppError::bad("cette tâche n'est pas encore en retard"));
                 }
-                sqlx::query("UPDATE tasks SET status = 'late' WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = 'late', remind_at = NULL WHERE id = ?")
                     .bind(id)
                     .execute(&state.pool)
                     .await?;
@@ -885,7 +977,7 @@ async fn task_action(
             }
             sqlx::query(
                 "UPDATE tasks SET due_at = ?, status = 'open', done_at = NULL,
-                 managed_by_source = 0 WHERE id = ?",
+                 remind_at = NULL, managed_by_source = 0 WHERE id = ?",
             )
             .bind(due_at)
             .bind(id)
@@ -896,12 +988,48 @@ async fn task_action(
         "dismiss" => {
             if current.status != "dismissed" {
                 require_active_task(&current)?;
-                sqlx::query("UPDATE tasks SET status = 'dismissed' WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = 'dismissed', remind_at = NULL WHERE id = ?")
                     .bind(id)
                     .execute(&state.pool)
                     .await?;
                 cancel_pending_task_reminders(&state.pool, id).await?;
             }
+        }
+        "snooze" => {
+            require_active_task(&current)?;
+            let raw = req
+                .remind_at
+                .as_deref()
+                .ok_or_else(|| AppError::bad("choisis quand te le rappeler"))?;
+            let remind_at = parse_task_due(raw)?;
+            let remind = DateTime::parse_from_rfc3339(&remind_at)
+                .map_err(|_| AppError::bad("date de rappel invalide"))?
+                .with_timezone(&Utc);
+            if remind <= Utc::now() {
+                return Err(AppError::bad("le rappel doit être dans le futur"));
+            }
+            let next_status = if current.status == "open"
+                && task_is_overdue(current.due_at.as_deref())
+            {
+                "late"
+            } else {
+                current.status.as_str()
+            };
+            sqlx::query("UPDATE tasks SET status = ?, remind_at = ? WHERE id = ?")
+                .bind(next_status)
+                .bind(remind_at)
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
+            cancel_pending_task_reminders(&state.pool, id).await?;
+        }
+        "cancel_reminder" => {
+            require_active_task(&current)?;
+            sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = ?")
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
+            cancel_pending_task_reminders(&state.pool, id).await?;
         }
         _ => return Err(AppError::bad("action de tâche invalide")),
     }
@@ -949,12 +1077,27 @@ async fn cancel_pending_task_reminders(
     Ok(())
 }
 
-async fn list_documents(State(state): State<AppState>) -> Result<Json<Vec<Document>>, AppError> {
+async fn list_documents(State(state): State<AppState>) -> Result<Json<Vec<Value>>, AppError> {
     let rows: Vec<Document> =
         sqlx::query_as("SELECT * FROM documents ORDER BY created_at DESC LIMIT 300")
             .fetch_all(&state.pool)
             .await?;
-    Ok(Json(rows))
+    let library = state.enrichment.library();
+    let documents = rows
+        .into_iter()
+        .map(|document| {
+            let extra = library.document(&document.title, document.mime.as_deref());
+            let mut value = serde_json::to_value(&document).unwrap_or_else(|_| json!({}));
+            if let Value::Object(map) = &mut value {
+                map.insert("description".into(), json!(extra.description));
+                map.insert("module".into(), json!(extra.module));
+                map.insert("module_label".into(), json!(extra.module_label));
+                map.insert("related".into(), json!(extra.related));
+            }
+            value
+        })
+        .collect();
+    Ok(Json(documents))
 }
 
 async fn document_file(
@@ -1620,7 +1763,8 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     let action_limiter =
         Arc::new(RateLimiter::new(ACTION_RATE_PER_MINUTE, std::time::Duration::from_secs(60)));
     let (shutdown, _) = watch::channel(false);
-    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter, shutdown: Arc::new(shutdown) })
+    let enrichment = Arc::new(enrichment::Enrichment::new(&cfg));
+    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter, shutdown: Arc::new(shutdown), enrichment })
 }
 
 #[allow(dead_code)]

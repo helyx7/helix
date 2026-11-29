@@ -256,7 +256,7 @@ Le token du calendrier est un secret de lecture : ne le partage pas.
 | Besoin | Solution | Statut |
 |---|---|---|
 | Utiliser Helix tous les jours | **PWA installée** (icône, plein écran, hors ligne) | prêt |
-| Recevoir les rappels, écran verrouillé inclus | **app ntfy** | prêt |
+| Recevoir les rappels, écran verrouillé inclus | **app ntfy** | prêt ; active « Afficher sur l’écran verrouillé » |
 | Joindre le serveur hors de la maison | **app Tailscale** | prêt |
 | Terminal, diagnostic, SSH | **Termux** (optionnel) | prêt, non requis |
 | APK autonome dans le Play Store | TWA/Bubblewrap | pas encore |

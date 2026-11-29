@@ -888,9 +888,11 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
+ "toml",
  "tower",
  "tower-http",
  "tracing",
+ "walkdir",
 ]
 
 [[package]]
