@@ -170,6 +170,9 @@ A monochrome wine-black ground with a single signal red. Amber, salmon and mint 
 - **Danger** (#ff8585): overdue counts, errors, failed sends.
 - **Good** (#82dfad): done tasks, healthy sources, sent reminders.
 
+### Data palette (events)
+- Six muted hues (350, 22, 42, 285, 205, 150) tint event cards by category, or the event's own colour when it has one. Cards use the hue at low saturation for the fill (12% lightness) and border (34%), and a light tint (82%) for the time. They are data, never decoration, and never replace a status colour.
+
 ### Named Rules
 **The One Red Rule.** Signal Red marks the single most important action or place on a screen. If two reds compete, one becomes a quiet button.
 
@@ -256,6 +259,16 @@ Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs 
 - **Rail:** 44px items with a 20px stroke icon and the label. The active item has a Surface Active fill, a Line Active border and a 3px Signal Red bar on its left edge. Section labels are uppercase in Faint.
 - **Bottom tabs (phone):** 54px tall, a 22px icon above a small label. The active tab has a Surface Active fill and a red icon.
 
+### Task cards and board
+- Five columns: À décider, Aujourd’hui, Cette semaine, Plus tard, Fait. The "À décider" heading is salmon, and the Aujourd’hui column carries the Line Active border.
+- A card shows its title, then one meta line: priority marks (!!! / !! / ↓), the date in Rose, tags in Rose pills, and checklist progress as "2/5". A compact "⋯" button opens the move menu, which also works by touch and keyboard. Drag and drop works on desktop.
+
+### Detail sheet
+- A right-hand drawer on desktop and a bottom sheet on phone. The title is editable in place. Every field saves on change, and an inline status reads "Enregistré.". Overdue tasks keep their decision buttons in the sheet footer.
+
+### Command palette
+- Ctrl+K or "/" opens it from anywhere, and "n" opens a new task. It searches views, actions and tasks. The selected row uses the active-nav treatment: Surface Active fill and a Line Active ring.
+
 ### Overview strip (signature)
 - One bordered band split into three cells: À décider, Aujourd'hui, Agenda. Each cell has a label on the left and a big tabular count on the right. Counts turn salmon for overdue and amber for today. On a phone, the count sits above the label.
 
@@ -275,3 +288,4 @@ Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs 
 - **Don't** hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.
 - **Don't** put a red bar down one side of a row or card. Only the active rail nav item carries the 3px red bar; other highlights use a tint plus a full 1px border.
 - **Don't** show more than one red primary button in the same view of a screen.
+- **Don't** let a decorative shape look like a control. Status marks (the overdue clock) must not look like checkboxes.
