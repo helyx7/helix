@@ -131,6 +131,13 @@ pub struct Notification {
     pub status: String,
     pub actions: Option<String>,
     pub created_at: String,
+    pub dedupe_key: Option<String>,
+    pub kind: String,
+    pub task_id: Option<i64>,
+    pub tags: Option<String>,
+    pub click: Option<String>,
+    pub error: Option<String>,
+    pub attempts: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

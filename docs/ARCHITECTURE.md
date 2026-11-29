@@ -153,16 +153,36 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 - **ntfy** : POST sur `{ntfy_url}/{topic}` avec `Title`, `Priority`, `Tags`,
   `Click`, `Actions` ; supporte un token bearer et un serveur auto-hébergé.
 - **bureau** : `notify-send` (Linux). Ne fonctionne pas en service système.
-- **heures calmes** : fenêtre `HH:MM` qui peut traverser minuit ; une
-  notification de priorité ≥ 4 passe quand même.
+- **heures calmes** : fenêtre `HH:MM` (fuseau `calendar.timezone`) qui peut
+  traverser minuit ; **rien** ne part pendant la fenêtre, tout part à la fin.
+  Seul le test manuel passe outre.
 
-Le worker tourne toutes les 5 minutes dans `helix serve`. Il crée les rappels
-7/3/1 jours avant chaque tâche ouverte et envoie une notification ntfy
-prioritaire à la première échéance dépassée (dédupliquée par tâche + date).
-Elle peut s'afficher sur l'écran verrouillé Android même si la PWA est fermée;
-son lien ouvre Helix sur `base_url`. Les heures calmes laissent les rappels de
-priorité < 4 en attente au lieu de les perdre. Pas encore de digest quotidien
-groupé ni de préférence par catégorie.
+Le worker (`helix_ingest::reminders::run_cycle`) tourne chaque minute dans
+`helix serve` :
+
+1. rappels `lead_days` (7/3/1 par défaut) + le jour même, et une notification
+   urgente (priorité 5) à la première échéance dépassée ;
+2. résumé quotidien groupé (`digest_time`, 07:30 par défaut) : échéances du
+   jour, retards, agenda. Généré au plus 4 h après l'heure prévue ;
+3. envoi des lignes `pending` dues, en JSON vers ntfy (`POST ntfy_url`,
+   jeton `Authorization: Bearer` optionnel), avec `click` vers
+   `base_url/?task=<id>` ou `base_url/?view=today` et des boutons
+   « Ouvrir », « Terminer », « Reporter d'un jour » ;
+4. purge des jetons d'action expirés.
+
+Dédup : chaque ligne a une `dedupe_key` unique (`task:<id>:<date>:<j>`,
+`task:<id>:<date>:overdue`, `digest:<AAAA-MM-JJ>`) et elle est réservée
+(`sending`) avant l'appel réseau. Un redémarrage ne renvoie donc rien. Un
+échec réseau est retenté 3 fois (10 puis 20 min), jamais après un succès.
+
+Boutons : jetons aléatoires à usage unique (7 jours), seul leur SHA-256 est en
+base (`notification_actions`). Utiliser un bouton invalide les autres boutons
+de la même tâche. Route publique `POST /api/notifications/action`
+`{"token": "…"}` (jeton dans le corps, jamais dans l'URL ni les logs).
+
+Réglages modifiables à chaud (`GET/PUT /api/notifications/settings`) :
+stockés dans `settings` (clé `notifications`) par-dessus `config.toml`.
+L'URL, le sujet et le jeton ntfy restent dans le fichier.
 
 ## PWA et indisponibilité du serveur
 
@@ -223,9 +243,11 @@ et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
 
 - PWA en HTML/CSS/JS embarqués; SvelteKit reste une option future, APK Android
   natif non construit.
-- Pas de digest quotidien groupé.
+- Pas de préférence de notification par catégorie.
 - Pas d'export Obsidian.
 - `resolve_path` et `default_lead_days` sont inutilisés.
+- Une ligne restée `sending` après un crash pendant l'envoi n'est jamais
+  renvoyée (choix : pas de doublon plutôt que pas de perte).
 - L'API des tâches a un test HTTP de cycle de vie; les autres routes n'ont pas
   encore de tests d'intégration dédiés.
 - `secrets` n'est pas encore branché.

@@ -1,14 +1,20 @@
 use anyhow::Result;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use helix_core::{config::Config, models::Source};
-use helix_notify::{Notice, Notifier};
+use helix_notify::Notifier;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+pub mod reminders;
 pub mod sources;
+
+pub use reminders::{
+    build_digest, dispatch_notifications, enqueue_daily_digest, enqueue_due_reminders, run_cycle,
+    send_digest_now, send_now, test_notice,
+};
 
 pub use sources::{fetcher, IncomingDoc, IncomingItem, SourceFetcher, KINDS};
 
@@ -113,10 +119,7 @@ impl Engine {
             .await;
         }
 
-        if let Err(e) = enqueue_due_reminders(&self.cfg, &self.pool).await {
-            tracing::warn!("enqueue reminders failed: {e}");
-        }
-        match dispatch_notifications(&self.pool, &self.notifier, &self.cfg.server.base_url).await {
+        match reminders::run_cycle(&self.pool, &self.notifier, &self.cfg.server.base_url).await {
             Ok((sent, failed)) if sent + failed > 0 => {
                 tracing::info!("notifications: {sent} envoyée(s), {failed} échec(s)");
             }
@@ -401,284 +404,10 @@ fn content_hash(item: &IncomingItem) -> String {
 }
 
 pub fn default_lead_days(cfg: &Config) -> Vec<i64> {
-    cfg.notifications
-        .lead_days
-        .split(',')
-        .filter_map(|s| s.trim().parse().ok())
-        .collect()
-}
-
-/// True when a task due in `days_until` days should produce a reminder.
-/// Day 0 always reminds, even if the user configured only 7/3/1.
-fn reminder_due(days_until: i64, leads: &[i64]) -> bool {
-    days_until == 0 || leads.contains(&days_until)
-}
-
-/// Create upcoming reminders and one overdue push for open tasks.
-///
-/// Idempotent: the due-date-specific dedupe key makes a second run a no-op.
-/// Overdue tasks receive one high-priority ntfy push so Android can show it on
-/// the lock screen even when the PWA is closed.
-pub async fn enqueue_due_reminders(cfg: &Config, pool: &SqlitePool) -> Result<usize> {
-    let leads = default_lead_days(cfg);
-    let horizon = leads.iter().copied().max().unwrap_or(7).max(0);
-    let now = Utc::now();
-
-    let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
-        "SELECT id, item_id, title, due_at FROM tasks
-         WHERE status = 'open' AND due_at IS NOT NULL
-           AND julianday(due_at) >= julianday(?)
-           AND julianday(due_at) <= julianday(?)
-         ORDER BY julianday(due_at)",
-    )
-    .bind((now - Duration::days(7)).to_rfc3339())
-    .bind((now + Duration::days(horizon + 1)).to_rfc3339())
-    .fetch_all(pool)
-    .await?;
-
-    let mut created = 0usize;
-    for (task_id, item_id, title, due_at) in rows {
-        let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
-            continue;
-        };
-        let due_utc = due.with_timezone(&Utc);
-        if due_utc < now {
-            let result = sqlx::query(
-                "INSERT OR IGNORE INTO notifications
-                 (item_id, title, body, channel, priority, dedupe_key, status)
-                 VALUES (?, ?, ?, 'ntfy', 4, ?, 'pending')",
-            )
-            .bind(item_id)
-            .bind(format!("Échéance dépassée : {title}"))
-            .bind("Ouvre Helix pour terminer, garder en retard ou reporter cette tâche.")
-            .bind(format!("task:{task_id}:{}:overdue", due_utc.date_naive()))
-            .execute(pool)
-            .await?;
-            created += result.rows_affected() as usize;
-            continue;
-        }
-        let days = (due_utc.date_naive() - now.date_naive()).num_days();
-        if !reminder_due(days, &leads) {
-            continue;
-        }
-        let body = format!(
-            "Échéance {}",
-            due.with_timezone(&chrono::Local).format("%d.%m %H:%M")
-        );
-        let result = sqlx::query(
-            "INSERT OR IGNORE INTO notifications
-             (item_id, title, body, channel, priority, dedupe_key, status)
-             VALUES (?, ?, ?, 'ntfy', 4, ?, 'pending')",
-        )
-        .bind(item_id)
-        .bind(format!("Rappel : {title}"))
-        .bind(body)
-        .bind(format!("task:{task_id}:{}:{days}", due.date_naive()))
-        .execute(pool)
-        .await?;
-        created += result.rows_affected() as usize;
-    }
-    Ok(created)
-}
-
-/// Send the pending notifications that are due now.
-///
-/// A row is claimed with `status = 'sending'` before the network call so two
-/// concurrent dispatchers cannot send it twice. Quiet hours leave low-priority
-/// rows pending; they go out once the window closes.
-pub async fn dispatch_notifications(
-    pool: &SqlitePool,
-    notifier: &Notifier,
-    base_url: &str,
-) -> Result<(usize, usize)> {
-    let rows: Vec<(i64, String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT id, title, body, priority FROM notifications
-         WHERE status = 'pending'
-           AND (scheduled_at IS NULL OR scheduled_at <= ?)
-         ORDER BY id LIMIT 20",
-    )
-    .bind(Utc::now().to_rfc3339())
-    .fetch_all(pool)
-    .await?;
-
-    let mut sent = 0usize;
-    let mut failed = 0usize;
-    for (id, title, body, priority) in rows {
-        if priority < 4 && notifier.quiet() {
-            continue;
-        }
-        let claimed = sqlx::query(
-            "UPDATE notifications SET status = 'sending' WHERE id = ? AND status = 'pending'",
-        )
-        .bind(id)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        if claimed == 0 {
-            continue;
-        }
-
-        let mut notice = Notice::new(title, body.unwrap_or_default()).priority(priority as i32);
-        notice = notice.click(base_url.trim_end_matches('/').to_string());
-
-        match notifier.send(&notice).await {
-            Ok(()) => {
-                sqlx::query(
-                    "UPDATE notifications SET status = 'sent',
-                     sent_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
-                )
-                .bind(id)
-                .execute(pool)
-                .await?;
-                sent += 1;
-            }
-            Err(e) => {
-                tracing::warn!("notification {id} failed: {e}");
-                sqlx::query("UPDATE notifications SET status = 'failed' WHERE id = ?")
-                    .bind(id)
-                    .execute(pool)
-                    .await?;
-                failed += 1;
-            }
-        }
-    }
-    Ok((sent, failed))
+    helix_core::config::parse_lead_days(&cfg.notifications.lead_days)
 }
 
 pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
-    fn fake_ntfy() -> (String, std::thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut request = String::new();
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" || line.is_empty() {
-                    break;
-                }
-                request.push_str(&line);
-            }
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .unwrap();
-            request
-        });
-        (format!("http://{address}"), server)
-    }
-
-    #[test]
-    fn reminder_matches_configured_days_and_the_day_itself() {
-        let leads = [7, 3, 1];
-        assert!(reminder_due(7, &leads));
-        assert!(reminder_due(3, &leads));
-        assert!(reminder_due(1, &leads));
-        assert!(reminder_due(0, &leads));
-        assert!(!reminder_due(5, &leads));
-        assert!(!reminder_due(-2, &leads));
-    }
-
-    #[test]
-    fn lead_days_parses_and_ignores_garbage() {
-        let mut cfg = Config::default();
-        cfg.notifications.lead_days = "7, 3,1, x".into();
-        assert_eq!(default_lead_days(&cfg), vec![7, 3, 1]);
-    }
-
-    #[tokio::test]
-    async fn reminders_are_idempotent_and_dispatched_once() {
-        use sqlx::sqlite::SqlitePoolOptions;
-
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
-
-        let mut cfg = Config::default();
-        cfg.notifications.desktop = false;
-        let (ntfy_url, server) = fake_ntfy();
-        cfg.notifications.ntfy_url = ntfy_url;
-        cfg.notifications.ntfy_topic = "helix-test".into();
-        cfg.notifications.quiet_start.clear();
-        cfg.notifications.quiet_end.clear();
-
-        sqlx::query("INSERT INTO tasks (title, due_at, status) VALUES ('Devoir', ?, 'open')")
-            .bind(Utc::now().to_rfc3339())
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 1);
-        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 0);
-
-        let notifier = Notifier::new(cfg.notifications.clone());
-        let (sent, failed) =
-            dispatch_notifications(&pool, &notifier, &cfg.server.base_url).await.unwrap();
-        assert_eq!((sent, failed), (1, 0));
-        let request = server.join().unwrap().to_ascii_lowercase();
-        assert!(request.contains("priority: 4"));
-        assert!(request.contains("click: http://127.0.0.1:8787"));
-
-        let (status,): (String,) =
-            sqlx::query_as("SELECT status FROM notifications").fetch_one(&pool).await.unwrap();
-        assert_eq!(status, "sent");
-    }
-
-    #[tokio::test]
-    async fn newly_overdue_task_sends_one_push_even_when_the_app_is_closed() {
-        use sqlx::sqlite::SqlitePoolOptions;
-
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
-
-        let mut cfg = Config::default();
-        cfg.notifications.desktop = false;
-        let (ntfy_url, server) = fake_ntfy();
-        cfg.notifications.ntfy_url = ntfy_url;
-        cfg.notifications.ntfy_topic = "helix-test".into();
-        cfg.notifications.quiet_start.clear();
-        cfg.notifications.quiet_end.clear();
-        let yesterday_late = Utc::now()
-            .date_naive()
-            .pred_opt()
-            .unwrap()
-            .and_hms_opt(23, 59, 0)
-            .unwrap()
-            .and_utc()
-            .to_rfc3339();
-        sqlx::query("INSERT INTO tasks (title, due_at, status) VALUES ('Dossier à rendre', ?, 'open')")
-            .bind(yesterday_late)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 1);
-        assert_eq!(enqueue_due_reminders(&cfg, &pool).await.unwrap(), 0);
-
-        let notifier = Notifier::new(cfg.notifications.clone());
-        let (sent, failed) =
-            dispatch_notifications(&pool, &notifier, &cfg.server.base_url).await.unwrap();
-        assert_eq!((sent, failed), (1, 0));
-        let request = server.join().unwrap().to_ascii_lowercase();
-        assert!(request.starts_with("post /helix-test "));
-        assert!(request.contains("priority: 4"));
-        assert!(request.contains("click: http://127.0.0.1:8787"));
-    }
-}
