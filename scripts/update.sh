@@ -35,8 +35,12 @@ else
   install -Dm755 target/release/helix "$HOME/.local/bin/helix"
   # Reinstall the unit too (same @HOME@ substitution as install.sh).
   mkdir -p "$HOME/.config/systemd/user"
-  sed "s|@HOME@|$HOME|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
-  systemctl --user daemon-reload 2>/dev/null || true
+  # Escape sed replacement specials (& | \) in $HOME.
+  esc=$(printf '%s' "$HOME" | sed 's/[&|\\]/\\&/g')
+  sed "s|@HOME@|$esc|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
+  if ! systemctl --user daemon-reload; then
+    echo "!! systemctl --user daemon-reload failed: the new unit file may not be active"
+  fi
   systemctl --user restart helix 2>/dev/null || true
   echo "==> done"
   systemctl --user --no-pager --lines=5 status helix 2>/dev/null || true
