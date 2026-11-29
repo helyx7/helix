@@ -22,6 +22,12 @@ défilent dans la zone de travail.
 
 ## Partie 1 — sur l'ordinateur (ou le Raspberry Pi)
 
+> Déploiement actuel (Proxmox, CT 101) : Tailscale tourne sur l'**hôte
+> Proxmox**, pas dans le conteneur, et l'URL est `https://pve.<tailnet>.ts.net`.
+> La commande `serve` et la config sont dans `docs/REMOTE-ACCESS.md`
+> (« Configuration actuelle »). Les étapes 1.1 ci-dessous valent quand Helix et
+> Tailscale sont sur la même machine.
+
 ### 1.1 Obtenir HTTPS avec Tailscale (recommandé, gratuit, 5 minutes)
 
 ```bash
