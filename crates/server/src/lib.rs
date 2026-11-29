@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::trace::TraceLayer;
 
@@ -39,6 +39,17 @@ pub struct AppState {
     pub engine: Arc<Engine>,
     /// Limits the public `POST /api/notifications/action` route.
     pub action_limiter: Arc<RateLimiter>,
+    /// Set to true on shutdown. SSE streams end on it, so graceful shutdown
+    /// does not wait for open `/api/stream` connections (they never end).
+    pub shutdown: Arc<watch::Sender<bool>>,
+}
+
+impl AppState {
+    /// End every open SSE stream. Call it when the shutdown signal arrives,
+    /// before (or while) axum's graceful shutdown waits for connections.
+    pub fn begin_shutdown(&self) {
+        self.shutdown.send_replace(true);
+    }
 }
 
 /// Small in-memory fixed-window limiter (no extra dependency). It is global,
@@ -1313,12 +1324,19 @@ async fn stream(
     State(state): State<AppState>,
 ) -> Sse<impl futures::Stream<Item = Result<SseEvent, Infallible>>> {
     let rx = state.tx.subscribe();
-    let stream = BroadcastStream::new(rx).filter_map(|msg| async move {
-        match msg {
-            Ok(m) => Some(Ok(SseEvent::default().event("refresh").data(m))),
-            Err(_) => None,
-        }
-    });
+    // Ends the stream on shutdown (also when it already started).
+    let mut stop = state.shutdown.subscribe();
+    let stopped = async move {
+        let _ = stop.wait_for(|down| *down).await;
+    };
+    let stream = BroadcastStream::new(rx)
+        .filter_map(|msg| async move {
+            match msg {
+                Ok(m) => Some(Ok(SseEvent::default().event("refresh").data(m))),
+                Err(_) => None,
+            }
+        })
+        .take_until(stopped);
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -1385,7 +1403,8 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     ));
     let action_limiter =
         Arc::new(RateLimiter::new(ACTION_RATE_PER_MINUTE, std::time::Duration::from_secs(60)));
-    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter })
+    let (shutdown, _) = watch::channel(false);
+    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter, shutdown: Arc::new(shutdown) })
 }
 
 #[allow(dead_code)]

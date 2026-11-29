@@ -12,6 +12,8 @@ Environment=RUST_LOG=helix=info,tower_http=warn
 ExecStart=@HOME@/.local/bin/helix serve
 Restart=on-failure
 RestartSec=5
+# Stop fast: never wait systemd's default 90 s for a stuck shutdown.
+TimeoutStopSec=15
 # Keep the desktop session alive while logged out (optional):
 # loginctl enable-linger $USER
 

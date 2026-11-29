@@ -24,12 +24,19 @@ cargo build --release -p helix-cli
 if [ -f /etc/systemd/system/helix.service ] && systemctl list-unit-files helix.service >/dev/null 2>&1; then
   echo "==> system install"
   sudo install -Dm755 target/release/helix /usr/local/bin/helix
+  # Reinstall the unit too, so changes in deploy/helix.service apply.
+  sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
+  sudo systemctl daemon-reload
   sudo systemctl restart helix
   echo "==> done"
   sudo systemctl --no-pager --lines=5 status helix || true
 else
   echo "==> user install"
   install -Dm755 target/release/helix "$HOME/.local/bin/helix"
+  # Reinstall the unit too (same @HOME@ substitution as install.sh).
+  mkdir -p "$HOME/.config/systemd/user"
+  sed "s|@HOME@|$HOME|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
+  systemctl --user daemon-reload 2>/dev/null || true
   systemctl --user restart helix 2>/dev/null || true
   echo "==> done"
   systemctl --user --no-pager --lines=5 status helix 2>/dev/null || true
