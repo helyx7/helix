@@ -495,11 +495,33 @@ fn url_host(url: &str) -> String {
     host.to_ascii_lowercase()
 }
 
+/// True for hosts only reachable on this machine or the local network:
+/// loopback, private and link-local IPs, and local-only DNS suffixes.
+fn is_local_host(host: &str) -> bool {
+    use std::net::IpAddr;
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
+            IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (first & 0xfe00) == 0xfc00 // fc00::/7 unique local
+                    || (first & 0xffc0) == 0xfe80 // fe80::/10 link-local
+            }
+        };
+    }
+    host == "localhost"
+        || [".localhost", ".lan", ".local", ".internal", ".home.arpa"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+}
+
 fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> RemoteChecks {
     let url = base_url.trim();
     let host = url_host(url);
     let is_https = url.to_ascii_lowercase().starts_with("https://") && !host.is_empty();
-    let local_only = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost");
+    let local_only = is_local_host(&host);
     let https_ok = is_https && !local_only;
     let ts_net = https_ok && host.ends_with(".ts.net");
 
@@ -520,7 +542,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "https",
             "HTTPS / PWA",
             Status::Warn,
-            format!("{url} — HTTPS local seulement : le téléphone ne peut pas l'ouvrir"),
+            format!("{url} — adresse locale seulement : pas joignable hors du réseau local"),
             Some("mettre server.base_url sur l'adresse https publique ou *.ts.net"),
         )
     } else {
@@ -752,6 +774,22 @@ mod tests {
         assert!(!r.https_ok);
         assert_eq!(r.https.status, Status::Warn);
         assert_eq!(r.remote.status, Status::Missing);
+    }
+
+    #[test]
+    fn private_lan_addresses_are_local_only() {
+        for url in ["https://192.0.2.x", "https://helix.home.lan", "https://10.0.0.5:8443", "https://[fd00::5]"] {
+            let r = remote_checks(url, false, false, false);
+            assert!(!r.https_ok, "{url}");
+            assert_eq!(r.https.status, Status::Warn, "{url}");
+            assert_eq!(r.remote.status, Status::Missing, "{url}");
+        }
+        for host in ["172.16.0.1", "172.31.255.1", "169.254.1.1", "fe80::1", "pve.local", "x.internal", "h.home.arpa"] {
+            assert!(is_local_host(host), "{host}");
+        }
+        for host in ["172.32.0.1", "8.8.8.8", "helix.example.ch", "helix.tail1234.ts.net", "2001:db8::1"] {
+            assert!(!is_local_host(host), "{host}");
+        }
     }
 
     #[test]
