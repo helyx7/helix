@@ -713,8 +713,14 @@ async fn task_action(
             // Done or dismissed → open again. Already-active tasks are a no-op.
             // A repeating task's next occurrence (if any) is kept.
             if matches!(current.status.as_str(), "done" | "dismissed") {
+                // A source task whose item still exists follows its source
+                // again (title/date updates), like before it was closed.
                 sqlx::query(
                     "UPDATE tasks SET status = 'open', done_at = NULL,
+                     managed_by_source = CASE
+                         WHEN origin = 'source' AND item_id IS NOT NULL
+                              AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
+                         THEN 1 ELSE managed_by_source END,
                      updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
                 )
                 .bind(id)
