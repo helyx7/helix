@@ -39,17 +39,25 @@ secure_cookies = true
 
 [sync]
 run_on_start = true
-interval_hours = 1          # rafraîchissement toutes les heures (à 72 h par défaut)
+interval_minutes = 15       # synchro toutes les 15 min (valeur ramenée entre 15 et 30)
 source_timeout_secs = 180
 
 [notifications]
 desktop = false             # pas de bureau sur un serveur
 ```
 
-`interval_hours` passe de 72 à 1 : la synchro ICS est légère et tu veux des
-données fraîches sur tous tes appareils. Changement à faire **sur le serveur**.
+La synchro tourne toutes les 15 à 30 min. L'ancienne clé `interval_hours` est
+ignorée (elle ne casse pas le chargement). Le réglage se change à chaud depuis
+Réglages, ou par `PUT /api/settings {"sync_interval_minutes": 20}`. Changement à
+faire **sur le serveur**.
 
 ## Mise à jour (depuis le serveur, pas le PC)
+
+Automatique : chaque nuit à 04:00, `helix-update.timer` installe ce qui est
+fusionné dans `main` (`scripts/self-update.sh`), avec retour en arrière si le
+service ne répond plus. Journal : `journalctl -u helix-update`. Sauvegarde
+quotidienne : `helix-backup.timer` (même disque : ne protège pas d'une panne).
+Les paquets Debian restent à mettre à jour à la main. Mise à jour manuelle :
 
 ```bash
 pct enter 101                                  # sur l'hôte pve
