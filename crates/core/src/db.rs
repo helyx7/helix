@@ -84,3 +84,15 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<()
     .await?;
     Ok(())
 }
+
+/// Effective sync cadence in minutes: the `sync_interval_minutes` setting if
+/// it is readable, else the config value. Always clamped to 15..=30.
+pub async fn effective_sync_interval(pool: &SqlitePool, sync: &crate::config::SyncConfig) -> i64 {
+    let stored = get_setting(pool, "sync_interval_minutes")
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.as_i64());
+    crate::config::clamp_sync_interval(stored.unwrap_or(sync.interval_minutes))
+}

@@ -262,3 +262,140 @@ async fn overdue_tasks_are_auto_late_and_leave_the_review_queue() {
     assert_eq!(removed.as_array().expect("dismissed tasks").len(), 1);
     assert_eq!(removed[0]["id"], another_id);
 }
+
+async fn app_with_login(temp: &TestDir) -> (axum::Router, sqlx::SqlitePool, String) {
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "test-calendar-token".into();
+    let state = build_state(cfg).await.expect("build isolated app state");
+    auth::create_user(&state.pool, "test-user", "test-password-123")
+        .await
+        .expect("create test account");
+    let pool = state.pool.clone();
+    let app = router(state);
+    let login = send(
+        &app,
+        "POST",
+        "/api/login",
+        None,
+        Some(json!({ "username": "test-user", "password": "test-password-123" })),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::OK);
+    let cookie = login
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("login cookie")
+        .to_str()
+        .expect("cookie header")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string();
+    (app, pool, cookie)
+}
+
+#[tokio::test]
+async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
+    let temp = TestDir::new();
+    let (app, pool, cookie) = app_with_login(&temp).await;
+    let item_id = sqlx::query(
+        "INSERT INTO items (external_id, title, body_md) VALUES ('t-1', 'Devoir', 'Corps de l''élément')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert item")
+    .last_insert_rowid();
+    let task_id = sqlx::query(
+        "INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES (?, 'Devoir', 'open', 1)",
+    )
+    .bind(item_id)
+    .execute(&pool)
+    .await
+    .expect("insert linked task")
+    .last_insert_rowid();
+
+    let list = |view: &'static str| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move { body_json(send(&app, "GET", &format!("/api/tasks?view={view}"), Some(&cookie), None).await).await }
+    };
+    let row = list("active").await[0].clone();
+    assert_eq!(row["description"], "Corps de l'élément");
+
+    // Own description wins; a description-only PATCH keeps the source link.
+    let patched = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
+        Some(json!({ "description": "  Ma note  " }))).await;
+    assert_eq!(patched.status(), StatusCode::OK);
+    let row = body_json(patched).await;
+    assert_eq!(row["description"], "Ma note");
+    assert_eq!(row["managed_by_source"], 1);
+
+    // Title edit still detaches the task from its source, as before.
+    let patched = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
+        Some(json!({ "title": "Devoir modifié" }))).await;
+    assert_eq!(body_json(patched).await["managed_by_source"], 0);
+
+    // null clears the own description: the item body shows again.
+    let cleared = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
+        Some(json!({ "description": null }))).await;
+    assert_eq!(body_json(cleared).await["description"], "Corps de l'élément");
+
+    // Length is bounded on create and patch.
+    let long = "x".repeat(4001);
+    let too_long = send(&app, "POST", "/api/tasks", Some(&cookie),
+        Some(json!({ "title": "Long", "description": long }))).await;
+    assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
+    let too_long = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
+        Some(json!({ "description": long }))).await;
+    assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn sync_interval_setting_is_validated_clamped_and_reported() {
+    let temp = TestDir::new();
+    let (app, _pool, cookie) = app_with_login(&temp).await;
+
+    // One bad key rejects the whole request: nothing is written.
+    let bad = send(&app, "PUT", "/api/settings", Some(&cookie),
+        Some(json!({ "sync_interval_minutes": 20.5, "other_key": 1 }))).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let settings = body_json(send(&app, "GET", "/api/settings", Some(&cookie), None).await).await;
+    assert!(settings.get("other_key").is_none());
+    assert!(settings.get("sync_interval_minutes").is_none());
+
+    let ok = send(&app, "PUT", "/api/settings", Some(&cookie),
+        Some(json!({ "sync_interval_minutes": 99 }))).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let config = body_json(send(&app, "GET", "/api/config", Some(&cookie), None).await).await;
+    assert_eq!(config["sync_interval_minutes"], 30);
+    assert!(config.get("sync_interval_hours").is_none());
+}
+
+#[tokio::test]
+async fn event_description_falls_back_to_linked_item_body() {
+    let temp = TestDir::new();
+    let (app, pool, cookie) = app_with_login(&temp).await;
+    let item_id = sqlx::query(
+        "INSERT INTO items (external_id, title, body_md) VALUES ('e-1', 'Cours', 'Salle B12')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert item")
+    .last_insert_rowid();
+    sqlx::query(
+        "INSERT INTO events (item_id, uid, title, start_at) VALUES (?, 'uid-1', 'Cours', '2026-01-15T10:00:00Z')",
+    )
+    .bind(item_id)
+    .execute(&pool)
+    .await
+    .expect("insert event");
+    let events = body_json(
+        send(&app, "GET", "/api/events?from=2026-01-01T00:00:00Z&to=2026-12-31T00:00:00Z", Some(&cookie), None)
+            .await,
+    )
+    .await;
+    assert_eq!(events[0]["description"], "Salle B12");
+}

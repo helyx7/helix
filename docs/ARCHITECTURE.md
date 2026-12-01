@@ -24,8 +24,9 @@ Contraintes qui expliquent la plupart des choix :
 ```
 
 Le serveur et le planificateur tournent dans le même processus (`helix serve`).
-La synchro est une boucle tokio toutes les `sync.interval_hours` (72 h par
-défaut), plus un déclenchement manuel par source depuis l'UI ou la CLI.
+La synchro tourne toutes les `sync.interval_minutes` (15 min par défaut, toujours
+ramenée entre 15 et 30 min) ; le réglage `sync_interval_minutes` (`PUT /api/settings`)
+la remplace à chaud, sans redémarrage. Déclenchement manuel par source depuis l'UI ou la CLI.
 
 ## Crates
 
@@ -128,15 +129,15 @@ Authentifiées (cookie) :
 | Route | Rôle |
 |---|---|
 | `GET /api/me`, `POST /api/logout` | identité, déconnexion |
-| `GET /api/config` | URL du calendrier, timezone, état ntfy |
+| `GET /api/config` | URL du calendrier, timezone, état ntfy, `sync_interval_minutes` (effectif) |
 | `GET /api/readiness` | checklist prêt / à vérifier / manquant + actions |
 | `GET /api/dashboard`, `GET /api/stats?days=` | agrégats et séries |
 | `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
 | `GET /api/events?from=&to=` | calendrier |
 | `GET /api/tasks?view=active|review|late|done|dismissed|history|all` | listes et files de décision |
-| `POST /api/tasks` | créer une tâche manuelle ou liée à un élément |
-| `PATCH /api/tasks/{id}` | modifier une tâche active |
+| `POST /api/tasks` | créer une tâche manuelle ou liée à un élément (`description` acceptée) |
+| `PATCH /api/tasks/{id}` | modifier une tâche active (`description` : `null` efface, 4000 caractères max) |
 | `POST /api/tasks/{id}/action` | `complete`, `keep_overdue`, `reschedule`, `dismiss` |
 | `GET /api/documents` | liste des documents |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |

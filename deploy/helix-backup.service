@@ -1,0 +1,17 @@
+[Unit]
+Description=Helix : sauvegarde locale (SQLite + blobs)
+Documentation=https://github.com/helyx7/helix
+
+[Service]
+Type=oneshot
+User=helix
+Group=helix
+Environment=HELIX_DATA_DIR=/srv/helix/data
+# Fichiers créés en 600/700 : la base et les blobs ne sont pas lisibles par les autres.
+UMask=0077
+ExecStart=/bin/bash /usr/local/lib/helix/backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/helix/data
+PrivateTmp=true

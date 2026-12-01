@@ -155,8 +155,9 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         )),
         Some((finished, status)) => {
             let age = age_days(&finished);
-            let due = cfg.sync.interval_hours * 2;
-            let ok = age.is_some_and(|d| d <= due as f64) && status == "ok";
+            // Stale after twice the cadence, with a 1 h floor (the cadence is minutes).
+            let due_minutes = (crate::db::effective_sync_interval(pool, &cfg.sync).await * 2).max(60);
+            let ok = age.is_some_and(|d| d <= due_minutes as f64 / 1440.0) && status == "ok";
             checks.push(Check::new(
                 "sync",
                 "Dernière synchro",
