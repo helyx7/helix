@@ -361,7 +361,7 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {    Json(jso
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
         "ntfy_configured": state.notifier.ntfy_configured(),
-        "sync_interval_hours": state.cfg.sync.interval_hours,
+        "sync_interval_minutes": db::effective_sync_interval(&state.pool, &state.cfg.sync).await,
     }))
 }
 
@@ -648,7 +648,7 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<i64>) -> Result<
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
-    let tasks: Vec<Task> = sqlx::query_as("SELECT * FROM tasks WHERE item_id = ? ORDER BY id")
+    let tasks: Vec<Task> = sqlx::query_as(&format!("{TASK_SELECT} WHERE item_id = ? ORDER BY id"))
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
@@ -697,7 +697,10 @@ async fn list_events(
     let from = q.from.unwrap_or_else(|| (Utc::now() - Duration::days(30)).to_rfc3339());
     let to = q.to.unwrap_or_else(|| (Utc::now() + Duration::days(120)).to_rfc3339());
     let rows: Vec<Event> = sqlx::query_as(
-        "SELECT * FROM events WHERE start_at >= ? AND start_at <= ? ORDER BY start_at",
+        "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, category, labels,
+         created_at,
+         coalesce(description, (SELECT body_md FROM items WHERE items.id = events.item_id)) AS description
+         FROM events WHERE start_at >= ? AND start_at <= ? ORDER BY start_at",
     )
     .bind(from)
     .bind(to)
@@ -724,6 +727,25 @@ async fn list_events(
 #[derive(Deserialize)]
 struct TaskListQuery {
     view: Option<String>,
+}
+
+/// Task columns with the description fallback: the user's own description,
+/// else the linked item's body. Explicit list so `description` is not doubled.
+const TASK_SELECT: &str = "SELECT id, item_id, title, due_at, remind_at, done_at, priority,
+    category, labels, status, created_at, managed_by_source,
+    coalesce(description, (SELECT body_md FROM items WHERE items.id = tasks.item_id)) AS description
+    FROM tasks";
+
+const DESCRIPTION_MAX: usize = 4000;
+
+/// Trims a description; blank means "no description".
+fn clean_description(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) if s.chars().count() > DESCRIPTION_MAX => {
+            Err(AppError::bad("la description ne peut pas dépasser 4000 caractères"))
+        }
+        other => Ok(other.map(str::to_string)),
+    }
 }
 
 async fn list_tasks(
@@ -761,7 +783,7 @@ async fn list_tasks(
     .execute(&state.pool)
     .await?;
     let sql = format!(
-        "SELECT * FROM tasks WHERE {filter}
+        "{TASK_SELECT} WHERE {filter}
          ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, julianday(due_at), id
          LIMIT 300"
     );
@@ -776,6 +798,7 @@ struct TaskCreate {
     item_id: Option<i64>,
     category: Option<String>,
     priority: Option<i64>,
+    description: Option<String>,
 }
 
 async fn create_task(
@@ -792,6 +815,7 @@ async fn create_task(
     }
     let due_at = req.due_at.as_deref().map(parse_task_due).transpose()?;
     let category = req.category.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let description = clean_description(req.description.as_deref())?;
 
     if let Some(item_id) = req.item_id {
         let exists: Option<(i64,)> =
@@ -814,19 +838,20 @@ async fn create_task(
 
     let id = sqlx::query(
         "INSERT INTO tasks
-         (item_id, title, due_at, priority, category, status, managed_by_source)
-         VALUES (?, ?, ?, ?, ?, 'open', 0)",
+         (item_id, title, due_at, priority, category, description, status, managed_by_source)
+         VALUES (?, ?, ?, ?, ?, ?, 'open', 0)",
     )
     .bind(req.item_id)
     .bind(title)
     .bind(due_at)
     .bind(priority)
     .bind(category)
+    .bind(description)
     .execute(&state.pool)
     .await?
     .last_insert_rowid();
 
-    let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
         .bind(id)
         .fetch_one(&state.pool)
         .await?;
@@ -840,6 +865,16 @@ struct TaskPatch {
     due_at: Option<Option<String>>,
     category: Option<Option<String>>,
     priority: Option<i64>,
+    // Plain Option<Option<_>> reads `null` as "absent"; this keeps it as "clear".
+    #[serde(default, deserialize_with = "double_option")]
+    description: Option<Option<String>>,
+}
+
+fn double_option<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(d).map(Some)
 }
 
 async fn update_task(
@@ -847,7 +882,7 @@ async fn update_task(
     Path(id): Path<i64>,
     Json(p): Json<TaskPatch>,
 ) -> Result<Json<Task>, AppError> {
-    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let current: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -875,6 +910,12 @@ async fn update_task(
         .transpose()?;
     let category_changed = p.category.is_some();
     let category = p.category.flatten();
+    // A description edit alone keeps the task managed by its source.
+    let description_changed = p.description.is_some();
+    let description = match p.description {
+        Some(raw) => clean_description(raw.as_deref())?,
+        None => None,
+    };
     let user_edited = title.is_some()
         || due_changed
         || category_changed
@@ -885,6 +926,7 @@ async fn update_task(
            title = coalesce(?, title),
            due_at = CASE WHEN ? THEN ? ELSE due_at END,
            category = CASE WHEN ? THEN ? ELSE category END,
+           description = CASE WHEN ? THEN ? ELSE description END,
            priority = coalesce(?, priority),
            status = CASE WHEN ? THEN 'open' ELSE status END,
            done_at = CASE WHEN ? THEN NULL ELSE done_at END,
@@ -897,6 +939,8 @@ async fn update_task(
     .bind(due_at)
     .bind(category_changed)
     .bind(category)
+    .bind(description_changed)
+    .bind(description)
     .bind(p.priority)
     .bind(due_changed)
     .bind(due_changed)
@@ -909,7 +953,7 @@ async fn update_task(
         cancel_pending_task_reminders(&state.pool, id).await?;
     }
 
-    let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
         .bind(id)
         .fetch_one(&state.pool)
         .await?;
@@ -929,7 +973,7 @@ async fn task_action(
     Path(id): Path<i64>,
     Json(req): Json<TaskActionRequest>,
 ) -> Result<Json<Task>, AppError> {
-    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let current: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1034,7 +1078,7 @@ async fn task_action(
         _ => return Err(AppError::bad("action de tâche invalide")),
     }
 
-    let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
         .bind(id)
         .fetch_one(&state.pool)
         .await?;
@@ -1603,7 +1647,7 @@ async fn notification_action(
             message: "lien expiré ou déjà utilisé : ouvre Helix".into(),
         });
     };
-    let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let task: Option<Task> = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
         .bind(task_id)
         .fetch_optional(&state.pool)
         .await?;
@@ -1672,8 +1716,20 @@ async fn put_settings(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Map<String, Value>>,
 ) -> Result<Json<Value>, AppError> {
+    // Validate every key before writing any of them.
+    let mut writes = Vec::with_capacity(body.len());
     for (k, v) in body {
-        let text = serde_json::to_string(&v).unwrap_or_else(|_| "null".into());
+        let v = if k == "sync_interval_minutes" {
+            let minutes = v
+                .as_i64()
+                .ok_or_else(|| AppError::bad("la fréquence de synchro doit être un nombre entier de minutes"))?;
+            json!(helix_core::config::clamp_sync_interval(minutes))
+        } else {
+            v
+        };
+        writes.push((k, serde_json::to_string(&v).unwrap_or_else(|_| "null".into())));
+    }
+    for (k, text) in writes {
         db::set_setting(&state.pool, &k, &text).await?;
     }
     Ok(Json(json!({ "ok": true })))

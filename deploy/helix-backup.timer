@@ -1,0 +1,10 @@
+[Unit]
+Description=Helix : sauvegarde quotidienne
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=helix-backup.service
+
+[Install]
+WantedBy=timers.target

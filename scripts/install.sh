@@ -24,10 +24,15 @@ if [ "$MODE" = "system" ]; then
   if ! id helix >/dev/null 2>&1; then
     sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helix
   fi
-  sudo install -d -o helix -g helix "$DATA" "$DATA/data"
+  sudo install -d -o helix -g helix "$DATA"
+  sudo install -d -o helix -g helix -m 750 "$DATA/data"
   sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
+  sudo install -Dm755 scripts/backup.sh /usr/local/lib/helix/backup.sh
+  sudo install -m644 deploy/helix-backup.service deploy/helix-backup.timer \
+    deploy/helix-update.service deploy/helix-update.timer /etc/systemd/system/
   sudo systemctl daemon-reload
+  sudo systemctl enable --now helix-backup.timer helix-update.timer
   # enable --now does not restart a running service: after an update the old
   # binary would keep running. restart starts it, or replaces the old process.
   sudo systemctl enable helix

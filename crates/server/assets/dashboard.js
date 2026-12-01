@@ -23,11 +23,13 @@
     pendingAction: null,
     refreshSeq: 0,
     refreshPending: false,
+    taskIndex: new Map(), // tasks as last rendered, read by the edit form
+    ptrBusy: false,
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v15";
+  const PWA_CACHE_VERSION = "helix-shell-v16";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -360,6 +362,7 @@
         <dialog id="overdueDialog" aria-labelledby="overdueTitle"></dialog>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
+        <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
         <div class="toast" id="helixToast" role="status" aria-live="polite"></div>
       </div>`;
 
@@ -367,6 +370,7 @@
       button.addEventListener("click", () => navigate(button.dataset.view));
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
+    setupPullToRefresh(root.querySelector(".app-main"));
     document.getElementById("overdueDialog").addEventListener("cancel", (event) => {
       event.preventDefault();
       deferOverdueReview();
@@ -406,6 +410,78 @@
       checkOverdueTasks();
     });
     checkOverdueTasks();
+  }
+
+  // Pull down at the top of the page: sync, then refresh. Passive listeners, so normal scrolling is never blocked.
+  function setupPullToRefresh(main) {
+    const indicator = document.getElementById("ptr");
+    const threshold = 48; // px of indicator travel; the finger moves twice as far
+    let startX = null;
+    let startY = null;
+    let distance = 0;
+    const show = (px) => {
+      indicator.style.setProperty("--pull", `${px}px`);
+      indicator.style.setProperty("--ratio", String(Math.min(1, px / threshold)));
+    };
+    // A scrollable element under the finger (textarea, code block, list) keeps its own gesture.
+    const insideInnerScroller = (target) => {
+      for (let el = target; el && el !== main; el = el.parentElement) {
+        if (el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) return true;
+      }
+      return false;
+    };
+    main.addEventListener("touchstart", (event) => {
+      const blocked = state.ptrBusy || event.touches.length !== 1 || main.scrollTop > 0
+        || document.querySelector("dialog[open]") || document.activeElement?.matches?.("input, textarea, select")
+        || insideInnerScroller(event.target);
+      startX = blocked ? null : event.touches[0].clientX;
+      startY = blocked ? null : event.touches[0].clientY;
+      distance = 0;
+    }, { passive: true });
+    main.addEventListener("touchmove", (event) => {
+      if (startY === null) return;
+      const dx = event.touches[0].clientX - startX;
+      const dy = event.touches[0].clientY - startY;
+      // Abandon on a sideways or upward gesture, or once the page has scrolled.
+      if (main.scrollTop > 0 || dy <= 0 || Math.abs(dx) > dy) {
+        startY = null;
+        show(0);
+        return;
+      }
+      distance = Math.min(dy / 2, threshold * 2);
+      show(distance);
+    }, { passive: true });
+    const end = () => {
+      const ready = startY !== null && distance >= threshold;
+      startY = null;
+      if (ready) pullToRefresh(indicator);
+      else show(0);
+    };
+    main.addEventListener("touchend", end, { passive: true });
+    main.addEventListener("touchcancel", end, { passive: true });
+  }
+
+  async function pullToRefresh(indicator) {
+    state.ptrBusy = true;
+    indicator.classList.add("is-loading");
+    indicator.style.setProperty("--pull", "48px"); // parks the indicator where a completed pull left it
+    indicator.style.setProperty("--ratio", "1");
+    try {
+      if (!state.serverOnline) throw new Error("Serveur inaccessible : impossible d’actualiser pour le moment.");
+      try {
+        await api("/api/sync", { method: "POST" });
+      } catch (failure) {
+        if (failure.status !== 409) throw failure; // 409 : une synchro tourne déjà, on affiche ce qui est là
+      }
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    } finally {
+      state.ptrBusy = false;
+      indicator.classList.remove("is-loading");
+      indicator.style.setProperty("--pull", "0px");
+      indicator.style.setProperty("--ratio", "0");
+    }
   }
 
   function navigate(view) {
@@ -561,6 +637,31 @@
     return '<span class="tag">À faire</span>';
   }
 
+  // Description of a task or event. Blank runs are collapsed; long text is clamped to 2 lines behind a native
+  // <details> until expanded. With no text, a quiet one-line fallback built from fields the row already has.
+  function descriptionBlock(text, fallback = "") {
+    const value = String(text ?? "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (!value) return fallback ? `<p class="desc is-fallback">${esc(fallback)}</p>` : "";
+    if (value.length <= 140 && !value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
+    const preview = value.replace(/\s+/g, " ");
+    return `<details class="desc"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><p>${esc(value)}</p></details>`;
+  }
+
+  // Fallback for a task: only the category and due date the row already shows.
+  function taskFallback(task) {
+    const category = task.category ? `Catégorie ${task.category}` : "Sans catégorie";
+    return `${category} · ${task.due_at ? `échéance le ${formatDate(task.due_at)}` : "sans échéance"}`;
+  }
+
+  // Fallback for an event: built from its own fields only (time, location, module, linked note).
+  function eventFallback(event, time) {
+    const parts = [event.all_day ? "Journée entière" : `Dès ${time}`];
+    if (event.location) parts.push(`à ${event.location}`);
+    if (event.module) parts.push(`module ${event.module}`);
+    if (event.note_title) parts.push(`note liée : ${event.note_title}`);
+    return parts.join(" · ");
+  }
+
   function taskRow(task, context = "list") {
     const id = Number(task.id);
     // "dialog" rows live in the overdue dialog while the same task is also on Today:
@@ -568,14 +669,16 @@
     const review = context === "review" || context === "dialog";
     const prefix = context === "dialog" ? "dialog" : review ? "review" : "list";
     const active = task.status === "open" || task.status === "late";
+    state.taskIndex.set(id, task);
     const due = task.due_at
       ? `<time datetime="${esc(task.due_at)}">${formatDate(task.due_at)}</time>`
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
-        <button class="btn btn-small ${context === "dialog" ? "btn-primary" : ""}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
+        <button class="btn btn-small ${context === "dialog" ? "btn-primary" : "btn-complete"}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
         ${review ? `<button class="btn btn-small" type="button" onclick="HelixUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
-        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
+        <button class="btn btn-small" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
+        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openTaskEditor(${id})">Modifier</button>
         <button class="btn btn-small btn-quiet task-dismiss" type="button" onclick="HelixUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helix, sans supprimer l’élément source">Retirer de Helix</button>
       </div>
       <div class="reschedule-form" id="reschedule-${prefix}-${id}" hidden>
@@ -590,6 +693,7 @@
         : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
       <div class="task-copy">
         <div class="task-title">${esc(task.title)}</div>
+        ${descriptionBlock(task.description, taskFallback(task))}
         <div class="task-meta">${taskTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}</div>
         ${actions}
       </div>
@@ -605,6 +709,7 @@
       <time class="event-time" datetime="${esc(event.start_at)}">${time}</time>
       <div class="event-copy">
         <div class="event-title">${esc(event.title)}</div>
+        ${descriptionBlock(event.description, eventFallback(event, time))}
         <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}${event.module ? ` · Module ${esc(event.module)}` : ""}</div>
         ${event.note_excerpt ? `<div class="event-note"><span class="event-note-label">${esc(event.note_title || "Note liée")}</span><span>${esc(event.note_excerpt)}</span></div>` : ""}
       </div>
@@ -1020,21 +1125,36 @@
       const categoryOptions = categories.map((category) =>
         `<option value="${esc(category.name)}" ${seed.category === category.name ? "selected" : ""}>${esc(category.name)}</option>`,
       ).join("");
+      // Edit mode (seed.task): the form remembers what it showed, so save sends only what changed.
+      const task = seed.task || null;
+      const initial = task ? {
+        title: String(task.title || "").trim(),
+        description: String(task.description || "").trim(),
+        due_at: localDateTimeValue(task.due_at),
+        priority: String(task.priority ?? 0),
+      } : null;
+      const priorities = [["0", "Normale"], ["1", "Basse"], ["2", "Importante"], ["3", "Très importante"]];
+      if (initial && !priorities.some(([value]) => value === initial.priority)) priorities.push([initial.priority, `Priorité ${initial.priority}`]);
+      const priorityValue = task ? initial.priority : "0";
+      const heading = task ? "Modifier la tâche" : seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche";
       dialog.innerHTML = `<form class="task-form" id="taskForm">
-        <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Ajoute une action, avec ou sans échéance.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('taskComposer').close()">${icons.close}<span>Fermer</span></button></header>
+        <header class="task-form-head"><div><h2 id="taskComposerTitle">${heading}</h2><p>${task ? "Change seulement ce qui doit l’être." : "Ajoute une action, avec ou sans échéance."}</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('taskComposer').close()">${icons.close}<span>Fermer</span></button></header>
         <label class="form-field">Tâche
-          <input name="title" maxlength="240" required autofocus value="${esc(seed.title || "")}" placeholder="Ex. terminer le dossier de formation">
+          <input name="title" maxlength="240" required autofocus value="${esc(task ? task.title : seed.title || "")}" placeholder="Ex. terminer le dossier de formation">
+        </label>
+        <label class="form-field">Description (facultative)
+          <textarea name="description" maxlength="4000" rows="3" placeholder="Détails, consignes, lieu…">${esc(task ? task.description || "" : "")}</textarea>
         </label>
         <div class="form-grid">
           <label class="form-field">Échéance (facultative)
-            <input name="due_at" type="datetime-local" value="${localDateTimeValue(seed.due_at)}">
+            <input name="due_at" type="datetime-local" value="${localDateTimeValue(task ? task.due_at : seed.due_at)}">
           </label>
-          <label class="form-field">Catégorie
+          ${task ? "" : `<label class="form-field">Catégorie
             <select name="category"><option value="">Sans catégorie</option>${categoryOptions}</select>
-          </label>
+          </label>`}
         </div>
         <label class="form-field">Priorité
-          <select name="priority"><option value="0">Normale</option><option value="1">Basse</option><option value="2">Importante</option><option value="3">Très importante</option></select>
+          <select name="priority">${priorities.map(([value, label]) => `<option value="${esc(value)}" ${value === priorityValue ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
         </label>
         <input name="item_id" type="hidden" value="${seed.item_id ? Number(seed.item_id) : ""}">
         <div class="form-actions"><button class="btn" type="button" onclick="document.getElementById('taskComposer').close()">Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Enregistrer la tâche</span></button></div>
@@ -1045,20 +1165,44 @@
         event.preventDefault();
         const submit = form.querySelector('[type="submit"]');
         const values = new FormData(form);
-        const body = {
-          title: String(values.get("title") || "").trim(),
-          due_at: values.get("due_at") ? dateValueToIso(values.get("due_at")) : null,
-          category: values.get("category") || null,
-          priority: Number(values.get("priority") || 0),
-          ...(values.get("item_id") ? { item_id: Number(values.get("item_id")) } : {}),
-        };
+        const title = String(values.get("title") || "").trim();
+        const description = String(values.get("description") || "").trim();
+        const dueValue = values.get("due_at") || "";
+        const priority = String(values.get("priority") || "0");
+        if (!title) return toast("Donne un titre à la tâche.");
+        let url = "/api/tasks";
+        let method = "POST";
+        let body;
+        if (task) {
+          // Only changed fields go out: an untouched description or date is not turned into a user edit.
+          body = {};
+          if (title !== initial.title) body.title = title;
+          if (description !== initial.description) body.description = description || null;
+          if (dueValue !== initial.due_at) body.due_at = dueValue ? dateValueToIso(dueValue) : null;
+          if (priority !== initial.priority) body.priority = Number(priority);
+          url = `/api/tasks/${Number(task.id)}`;
+          method = "PATCH";
+          if (!Object.keys(body).length) {
+            dialog.close();
+            return toast("Aucune modification à enregistrer.");
+          }
+        } else {
+          body = {
+            title,
+            description: description || null,
+            due_at: dueValue ? dateValueToIso(dueValue) : null,
+            category: values.get("category") || null,
+            priority: Number(priority),
+            ...(values.get("item_id") ? { item_id: Number(values.get("item_id")) } : {}),
+          };
+        }
         submit.disabled = true;
         submit.textContent = "Enregistrement…";
         try {
-          await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
+          await api(url, { method, body: JSON.stringify(body) });
           dialog.close();
           await refresh({ quiet: true });
-          toast("Tâche ajoutée.");
+          toast(task ? "Tâche modifiée." : "Tâche ajoutée.");
         } catch (failure) {
           toast(failure.message);
           submit.disabled = false;
@@ -1068,6 +1212,12 @@
     } catch (failure) {
       toast(`Le formulaire n’a pas pu s’ouvrir : ${failure.message}`);
     }
+  }
+
+  function openTaskEditor(id) {
+    const task = state.taskIndex.get(Number(id));
+    if (!task) return toast("Tâche introuvable. Actualise la page.");
+    openTaskComposer({ task });
   }
 
   async function createTaskFromEvent(eventId) {
@@ -1462,7 +1612,8 @@
     page.innerHTML = `${pageHeader("Réglages", "Rappels, calendrier, sources et état du hub.")}
       <div class="settings-grid">
         ${notificationsPanel(notices || [], notifyStatus, { limit: 3, settings: true })}
-        <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"></label><p class="field-hint" id="calendarHint">Lien privé : il donne accès à ton agenda, ne le partage pas.</p><div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div><p class="settings-source-detail settings-note">Fuseau : ${esc(config.timezone)} · Synchronisation toutes les ${Number(config.sync_interval_hours)} h</p></section>
+        <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"></label><p class="field-hint" id="calendarHint">Lien privé : il donne accès à ton agenda, ne le partage pas.</p><div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div><p class="settings-source-detail settings-note">Fuseau : ${esc(config.timezone)}</p></section>
+        ${syncPanel(config)}
         ${renderSourcesPanel(sources)}
         <section class="settings-panel"><h2>${icons.check}État du hub</h2><p>${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
           <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
@@ -1471,6 +1622,30 @@
         </section>
       </div>`;
     bindNotifyForm();
+  }
+
+  // Sync frequency (GET /api/config → sync_interval_minutes). Each choice saves on change.
+  function syncPanel(config) {
+    const current = Number(config.sync_interval_minutes);
+    const choices = [...new Set([15, 20, 30, current].filter(Number.isFinite))].sort((a, b) => a - b);
+    return `<section class="settings-panel" id="syncPanel">
+      <h2>${icons.sync}Synchronisation</h2>
+      <p>Helix va chercher les nouveautés de tes sources à cette fréquence, tant que le serveur tourne.</p>
+      <fieldset class="sync-choices"><legend class="visually-hidden">Fréquence de synchronisation</legend>
+        ${choices.map((minutes) => `<label class="sync-choice"><input type="radio" name="syncInterval" value="${minutes}" ${minutes === current ? "checked" : ""} onchange="HelixUI.saveSyncInterval(this)"><span>${minutes} min</span></label>`).join("")}
+      </fieldset>
+      <div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser maintenant</span></button></div>
+    </section>`;
+  }
+
+  async function saveSyncInterval(input) {
+    try {
+      await api("/api/settings", { method: "PUT", body: JSON.stringify({ sync_interval_minutes: Number(input.value) }) });
+      toast(`Synchronisation toutes les ${input.value} min.`);
+    } catch (failure) {
+      toast(failure.message);
+      refresh({ quiet: true }); // redessine le choix réellement enregistré
+    }
   }
 
   // Réglages slot 3 of 4 (after Notifications and Calendrier, before État du hub).
@@ -2101,10 +2276,12 @@
     openTasks,
     openSourceDialog,
     openTaskComposer,
+    openTaskEditor,
     refresh,
     removeSource,
     retryConnection,
     saveReschedule,
+    saveSyncInterval,
     setDocumentFilter,
     setTaskFilter,
     syncAll,

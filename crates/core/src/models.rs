@@ -118,6 +118,8 @@ pub struct Task {
     pub status: String,
     pub created_at: String,
     pub managed_by_source: i64,
+    /// The user's description, else the linked item's body (see `TASK_COLUMNS`).
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
