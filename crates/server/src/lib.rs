@@ -729,11 +729,14 @@ struct TaskListQuery {
     view: Option<String>,
 }
 
-/// Task columns with the description fallback: the user's own description,
-/// else the linked item's body. Explicit list so `description` is not doubled.
+/// Task columns with the description fallback: NULL means "not set" (show the
+/// linked item's body), '' means "cleared by the user" (show nothing).
+/// Explicit list so `description` is not doubled.
 const TASK_SELECT: &str = "SELECT id, item_id, title, due_at, remind_at, done_at, priority,
     category, labels, status, created_at, managed_by_source,
-    coalesce(description, (SELECT body_md FROM items WHERE items.id = tasks.item_id)) AS description
+    CASE WHEN tasks.description IS NULL
+         THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
+         ELSE NULLIF(tasks.description, '') END AS description
     FROM tasks";
 
 const DESCRIPTION_MAX: usize = 4000;
@@ -912,8 +915,9 @@ async fn update_task(
     let category = p.category.flatten();
     // A description edit alone keeps the task managed by its source.
     let description_changed = p.description.is_some();
+    // An explicit clear (null or blank) is stored as '' so the item body does not come back.
     let description = match p.description {
-        Some(raw) => clean_description(raw.as_deref())?,
+        Some(raw) => Some(clean_description(raw.as_deref())?.unwrap_or_default()),
         None => None,
     };
     let user_edited = title.is_some()

@@ -10,7 +10,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::config::parse_hhmm;
 use helix_core::notifications::{self as store, ACTION_COMPLETE, ACTION_POSTPONE};
-use helix_notify::{local_to_utc, Action, Delivery, Notice, Notifier};
+use helix_notify::{local_to_utc, public_text, Action, Delivery, Notice, Notifier};
 use sqlx::SqlitePool;
 
 /// Failed sends are retried this many times in total, then marked `failed`.
@@ -20,6 +20,23 @@ const MAX_ATTEMPTS: i64 = 3;
 const DIGEST_WINDOW_MINUTES: i64 = 240;
 /// Overdue pushes are only generated for deadlines missed recently.
 const OVERDUE_LOOKBACK_DAYS: i64 = 7;
+/// Event reminders go out this long before the start.
+const EVENT_REMINDER_LEAD_MINUTES: i64 = 30;
+/// Longest description carried in a push body (public topic: keep it short).
+const DESCRIPTION_MAX: usize = 500;
+/// The task's own description, else its item body; '' (cleared) gives NULL.
+/// Same rule as the API (`TASK_SELECT` in helix-server).
+const TASK_DESCRIPTION_SQL: &str = "CASE WHEN tasks.description IS NULL
+    THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
+    ELSE NULLIF(tasks.description, '') END";
+
+/// Appends the sanitized description to a push body, if there is one.
+fn with_description(body: String, description: Option<&str>) -> String {
+    match description.map(|d| public_text(d, DESCRIPTION_MAX)).filter(|d| !d.is_empty()) {
+        Some(d) => format!("{body}\n{d}"),
+        None => body,
+    }
+}
 
 pub fn task_link(base_url: &str, task_id: i64) -> String {
     format!("{}/?task={task_id}", base_url.trim_end_matches('/'))
@@ -96,17 +113,19 @@ pub async fn enqueue_due_reminders_at(
     // configured lead days. The row is cleared once the push is queued so a
     // later cycle cannot repeat it.
     let mut created = 0usize;
-    let snoozed: Vec<(i64, Option<i64>, String, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, item_id, title, due_at, remind_at FROM tasks
-         WHERE status IN ('open', 'late') AND remind_at IS NOT NULL
-           AND julianday(remind_at) <= julianday(?)
-         ORDER BY julianday(remind_at) LIMIT 100",
+    let snoozed: Vec<(i64, Option<i64>, String, Option<String>, String, Option<String>)> = sqlx::query_as(
+        &format!(
+            "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL} FROM tasks
+             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL
+               AND julianday(remind_at) <= julianday(?)
+             ORDER BY julianday(remind_at) LIMIT 100"
+        ),
     )
     .bind(now.to_rfc3339())
     .fetch_all(pool)
     .await?;
 
-    for (task_id, item_id, title, due_at, remind_at) in snoozed {
+    for (task_id, item_id, title, due_at, remind_at, description) in snoozed {
         let due_text = due_at
             .as_deref()
             .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
@@ -120,7 +139,10 @@ pub async fn enqueue_due_reminders_at(
         .bind(item_id)
         .bind(task_id)
         .bind(format!("Rappel : {title}"))
-        .bind(format!("Tu as demandé ce rappel. Échéance : {due_text}."))
+        .bind(with_description(
+            format!("Tu as demandé ce rappel. Échéance : {due_text}."),
+            description.as_deref(),
+        ))
         .bind(task_link(base_url, task_id))
         .bind(format!("task:{task_id}:remind:{remind_at}"))
         .execute(pool)
@@ -133,12 +155,14 @@ pub async fn enqueue_due_reminders_at(
             .await?;
     }
 
-    let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
-        "SELECT id, item_id, title, due_at FROM tasks
-         WHERE status = 'open' AND due_at IS NOT NULL
-           AND julianday(due_at) >= julianday(?)
-           AND julianday(due_at) <= julianday(?)
-         ORDER BY julianday(due_at)",
+    let rows: Vec<(i64, Option<i64>, String, String, Option<String>)> = sqlx::query_as(
+        &format!(
+            "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL} FROM tasks
+             WHERE status = 'open' AND due_at IS NOT NULL
+               AND julianday(due_at) >= julianday(?)
+               AND julianday(due_at) <= julianday(?)
+             ORDER BY julianday(due_at)"
+        ),
     )
     .bind((now - Duration::days(OVERDUE_LOOKBACK_DAYS)).to_rfc3339())
     .bind((now + Duration::days(horizon + 2)).to_rfc3339())
@@ -146,7 +170,7 @@ pub async fn enqueue_due_reminders_at(
     .await?;
 
     let today = now.with_timezone(&tz).date_naive();
-    for (task_id, item_id, title, due_at) in rows {
+    for (task_id, item_id, title, due_at, description) in rows {
         let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
             continue;
         };
@@ -163,9 +187,12 @@ pub async fn enqueue_due_reminders_at(
             .bind(item_id)
             .bind(task_id)
             .bind(format!("En retard : {title}"))
-            .bind(format!(
-                "Échéance dépassée depuis le {}.\nTermine, garde en retard ou reporte cette tâche.",
-                due_local.format("%d.%m à %H:%M")
+            .bind(with_description(
+                format!(
+                    "Échéance dépassée depuis le {}.\nTermine, garde en retard ou reporte cette tâche.",
+                    due_local.format("%d.%m à %H:%M")
+                ),
+                description.as_deref(),
             ))
             .bind(&click)
             // Key format kept from 0002 so upgrading never re-sends.
@@ -181,6 +208,7 @@ pub async fn enqueue_due_reminders_at(
             continue;
         }
         let (title, body, priority, tag) = reminder_text(&title, days, due_local);
+        let body = with_description(body, description.as_deref());
         let result = sqlx::query(
             "INSERT OR IGNORE INTO notifications
              (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
@@ -199,6 +227,67 @@ pub async fn enqueue_due_reminders_at(
         created += result.rows_affected() as usize;
     }
     Ok(created)
+}
+
+/// One push per timed event, `EVENT_REMINDER_LEAD_MINUTES` before its start.
+/// The window is (now, now + lead]: a deploy never floods, and an event that
+/// already started gets nothing. Key `event:<uid>:<start>` never resends.
+/// Recurring events are stored as one row (no RRULE expansion), so only that
+/// stored occurrence is reminded.
+pub async fn enqueue_event_reminders_at(
+    pool: &SqlitePool,
+    notifier: &Notifier,
+    base_url: &str,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    let tz = notifier.timezone();
+    let rows: Vec<(String, Option<i64>, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT e.uid, e.item_id, e.title, e.start_at, e.location,
+                coalesce(NULLIF(e.description, ''), i.body_md)
+         FROM events e LEFT JOIN items i ON i.id = e.item_id
+         WHERE e.all_day = 0
+           AND julianday(e.start_at) > julianday(?)
+           AND julianday(e.start_at) <= julianday(?)",
+    )
+    .bind(now.to_rfc3339())
+    .bind((now + Duration::minutes(EVENT_REMINDER_LEAD_MINUTES)).to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+
+    let click = today_link(base_url);
+    let mut created = 0usize;
+    for (uid, item_id, title, start_at, location, description) in rows {
+        let Ok(start) = DateTime::parse_from_rfc3339(&start_at) else {
+            continue;
+        };
+        let title = format!("{} · {}", start.with_timezone(&tz).format("%H:%M"), public_text(&title, 200));
+        let mut body = Vec::new();
+        if let Some(loc) = location.map(|l| public_text(&l, 200)).filter(|l| !l.is_empty()) {
+            body.push(loc);
+        }
+        if let Some(desc) = description.map(|d| public_text(&d, DESCRIPTION_MAX)).filter(|d| !d.is_empty()) {
+            body.push(desc);
+        }
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO notifications
+             (item_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at)
+             VALUES (?, 'event', ?, ?, 'ntfy', 4, 'calendar', ?, ?, 'pending', ?)",
+        )
+        .bind(item_id)
+        .bind(title)
+        .bind(body.join("\n"))
+        .bind(&click)
+        .bind(format!("event:{uid}:{start_at}"))
+        .bind(&start_at)
+        .execute(pool)
+        .await?;
+        created += result.rows_affected() as usize;
+    }
+    Ok(created)
+}
+
+pub async fn enqueue_event_reminders(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -> Result<usize> {
+    enqueue_event_reminders_at(pool, notifier, base_url, Utc::now()).await
 }
 
 /// A rendered daily digest.
@@ -443,16 +532,26 @@ pub async fn dispatch_notifications(
     notifier: &Notifier,
     base_url: &str,
 ) -> Result<(usize, usize)> {
+    let now = Utc::now().to_rfc3339();
+    // An event reminder that missed its event (e.g. held by quiet hours) is dropped, never late.
+    sqlx::query(
+        "UPDATE notifications SET status = 'skipped', error = 'trop tard : événement déjà commencé'
+         WHERE status = 'pending' AND expires_at IS NOT NULL AND julianday(expires_at) <= julianday(?)",
+    )
+    .bind(&now)
+    .execute(pool)
+    .await?;
     if notifier.quiet() {
         return Ok((0, 0));
     }
-    let now = Utc::now().to_rfc3339();
     let rows: Vec<PendingRow> = sqlx::query_as(
         "SELECT id, kind, task_id, title, body, priority, tags, click, attempts FROM notifications
          WHERE status = 'pending'
            AND (scheduled_at IS NULL OR julianday(scheduled_at) <= julianday(?))
+           AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))
          ORDER BY priority DESC, id LIMIT 20",
     )
+    .bind(&now)
     .bind(&now)
     .fetch_all(pool)
     .await?;
@@ -615,6 +714,9 @@ pub async fn send_digest_now(
 pub async fn run_cycle(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -> Result<(usize, usize)> {
     if let Err(e) = enqueue_due_reminders(pool, notifier, base_url).await {
         tracing::warn!("enqueue reminders failed: {e}");
+    }
+    if let Err(e) = enqueue_event_reminders(pool, notifier, base_url).await {
+        tracing::warn!("enqueue event reminders failed: {e}");
     }
     if let Err(e) = enqueue_daily_digest(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue digest failed: {e}");
@@ -938,5 +1040,124 @@ mod tests {
         assert_eq!(v["click"], format!("{BASE}/?task={task_id}"));
         assert!(v["title"].as_str().unwrap().contains("Dossier à reprendre"));
         assert!(v["message"].as_str().unwrap().contains("Tu as demandé ce rappel"));
+    }
+
+    async fn insert_event(pool: &SqlitePool, uid: &str, start: DateTime<Utc>, all_day: i64) {
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES (?, ?, ?, ?)")
+            .bind(uid)
+            .bind(uid)
+            .bind(start.to_rfc3339())
+            .bind(all_day)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn event_reminder_is_one_push_inside_the_30_minute_window_only() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        let now = Utc::now();
+        insert_event(&pool, "in-window", now + Duration::minutes(10), 0).await;
+        insert_event(&pool, "edge", now + Duration::minutes(30), 0).await;
+        insert_event(&pool, "too-far", now + Duration::minutes(31), 0).await;
+        insert_event(&pool, "starts-now", now, 0).await;
+        insert_event(&pool, "past", now - Duration::minutes(5), 0).await;
+        insert_event(&pool, "all-day", now + Duration::minutes(10), 1).await;
+
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, now).await.unwrap(), 2);
+        // A repeated sync never resends the same event.
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, now).await.unwrap(), 0);
+        // One minute later the 31-minute event enters the window; only it is new.
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, now + Duration::minutes(1)).await.unwrap(),
+            1
+        );
+        let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE kind = 'event'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 3);
+    }
+
+    #[tokio::test]
+    async fn event_push_has_local_time_location_and_sanitized_description() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        let now = Utc::now();
+        let start = now + Duration::minutes(10);
+        let (item_id,): (i64,) = sqlx::query_as(
+            "INSERT INTO items (external_id, title, body_md)
+             VALUES ('e-1', 'Cours', 'Ordre du jour\nhttps://teams.microsoft.com/x\nCode secret: 1234') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO events (item_id, uid, title, start_at, location) VALUES (?, 'e-body', 'Cours', ?, 'Salle B12')")
+            .bind(item_id)
+            .bind(start.to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, now).await.unwrap(), 1);
+        let (title, body, click): (String, String, String) =
+            sqlx::query_as("SELECT title, body, click FROM notifications WHERE kind = 'event'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let tz: Tz = "Europe/Zurich".parse().unwrap();
+        let hhmm = start.with_timezone(&tz).format("%H:%M").to_string();
+        assert_eq!(title, format!("{hhmm} · Cours"));
+        assert_eq!(body, "Salle B12\nOrdre du jour");
+        assert_eq!(click, format!("{BASE}/?view=today"));
+    }
+
+    #[tokio::test]
+    async fn event_reminder_is_never_sent_after_its_event_started() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        // Held (e.g. by quiet hours) past the start: the dispatcher must drop it.
+        sqlx::query(
+            "INSERT INTO notifications (kind, title, channel, priority, status, expires_at)
+             VALUES ('event', '10:00 · Cours', 'ntfy', 4, 'pending', ?)",
+        )
+        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(dispatch_notifications(&pool, &notifier, BASE).await.unwrap(), (0, 0));
+        let (status,): (String,) = sqlx::query_as("SELECT status FROM notifications WHERE kind = 'event'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn task_push_appends_sanitized_description_and_cleared_stays_cleared() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        let due = Utc::now() + Duration::hours(2);
+        let kept = add_task(&pool, "Avec note", due).await;
+        let cleared = add_task(&pool, "Note effacée", due).await;
+        sqlx::query("UPDATE tasks SET description = 'Apporter le classeur https://x.test/a' WHERE id = ?")
+            .bind(kept)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE tasks SET description = '' WHERE id = ?")
+            .bind(cleared)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(), 2);
+        let bodies: Vec<(String, String)> =
+            sqlx::query_as("SELECT title, body FROM notifications WHERE kind = 'reminder' ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let with_note = bodies.iter().find(|(t, _)| t.contains("Avec note")).unwrap();
+        assert!(with_note.1.ends_with("\nApporter le classeur"), "{}", with_note.1);
+        let no_note = bodies.iter().find(|(t, _)| t.contains("Note effacée")).unwrap();
+        assert!(!no_note.1.contains('\n'), "{}", no_note.1);
     }
 }

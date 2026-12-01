@@ -4,7 +4,7 @@
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes.
 
-const CACHE = 'helix-shell-v16';
+const CACHE = 'helix-shell-v17';
 const SHELL = [
   '/',
   '/app.css',
@@ -39,6 +39,22 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/cal/')) return;
   if (url.pathname === '/healthz') return;
+
+  // Shell code is network first, so a deploy reaches an installed app without a cache-name bump.
+  // Only ok responses are cached; a 5xx or an offline network falls back to the last good copy.
+  if (url.pathname === '/app.js' || url.pathname === '/app.css') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (!response.ok) return caches.match(request).then((cached) => cached || response);
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          return response;
+        })
+        .catch(() => caches.match(request).then((cached) => cached || Response.error())),
+    );
+    return;
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(
