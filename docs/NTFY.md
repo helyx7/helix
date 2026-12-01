@@ -1,5 +1,13 @@
 # ntfy — notifications Helix sur Android
 
+> **Depuis le 2026-12-01 : ntfy privé sur CT 101**, plus ntfy.sh. Serveur
+> `https://pve.<tailnet>.ts.net:8443` (tailnet seulement), sujet `helix`, accès refusé
+> sans compte. Helix publie sur `http://127.0.0.1:2586` avec le jeton de
+> `/srv/helix/secrets/ntfy.env`. Nouveau lecteur, sur CT 101 :
+> `ntfy user add NOM && ntfy access NOM helix read-only`. Dans l'application Android :
+> ajouter l'utilisateur pour ce serveur, s'abonner à `helix`, activer la livraison
+> instantanée, garder Tailscale actif. La suite décrit l'ancienne installation ntfy.sh.
+
 Helix envoie ses notifications à un **sujet ntfy** ; le téléphone y est abonné
 avec l'application ntfy. Le serveur ntfy est `https://ntfy.sh` (public).
 

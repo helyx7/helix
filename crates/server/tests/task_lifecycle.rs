@@ -338,10 +338,22 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
         Some(json!({ "title": "Devoir modifié" }))).await;
     assert_eq!(body_json(patched).await["managed_by_source"], 0);
 
-    // null clears the own description: the item body shows again.
-    let cleared = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
-        Some(json!({ "description": null }))).await;
-    assert_eq!(body_json(cleared).await["description"], "Corps de l'élément");
+    // An explicit clear persists: null, and blank too, return null, not the item body.
+    for clear in [json!(null), json!("   ")] {
+        let cleared = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
+            Some(json!({ "description": clear }))).await;
+        assert_eq!(body_json(cleared).await["description"], Value::Null);
+        let listed = list("active").await;
+        assert_eq!(listed[0]["description"], Value::Null);
+    }
+    // A task never edited still falls back to its item body.
+    let other_item = sqlx::query("INSERT INTO items (external_id, title, body_md) VALUES ('t-2', 'Autre', 'Autre corps')")
+        .execute(&pool).await.expect("insert item").last_insert_rowid();
+    sqlx::query("INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES (?, 'Autre', 'open', 1)")
+        .bind(other_item).execute(&pool).await.expect("insert task");
+    let listed = list("active").await;
+    let untouched = listed.as_array().unwrap().iter().find(|t| t["title"] == "Autre").unwrap();
+    assert_eq!(untouched["description"], "Autre corps");
 
     // Length is bounded on create and patch.
     let long = "x".repeat(4001);
