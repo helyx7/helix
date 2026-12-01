@@ -29,7 +29,7 @@
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v16";
+  const PWA_CACHE_VERSION = "helix-shell-v17";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -458,7 +458,11 @@
       else show(0);
     };
     main.addEventListener("touchend", end, { passive: true });
-    main.addEventListener("touchcancel", end, { passive: true });
+    // The browser cancels a touch when it takes the gesture over: that is never a pull, so only reset.
+    main.addEventListener("touchcancel", () => {
+      startY = null;
+      show(0);
+    }, { passive: true });
   }
 
   async function pullToRefresh(indicator) {
@@ -511,6 +515,10 @@
     const seq = ++state.refreshSeq;
     const main = root.querySelector(".app-main");
     const scrollTop = main ? main.scrollTop : 0;
+    // The render replaces every row: remember which descriptions the user opened, and reopen them.
+    const openDescriptions = quiet
+      ? new Set([...root.querySelectorAll("details.desc[open][data-desc-key]")].map((el) => el.dataset.descKey))
+      : null;
     state.quietRefresh = quiet;
     const loaders = {
       today: viewToday,
@@ -525,6 +533,9 @@
       await (loaders[state.view] || viewToday)(seq);
       if (seq !== state.refreshSeq) return;
       hidePendingRows();
+      if (openDescriptions?.size) {
+        root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });
+      }
       if (quiet && main) main.scrollTop = scrollTop;
     } catch (failure) {
       if (seq !== state.refreshSeq) return;
@@ -639,12 +650,13 @@
 
   // Description of a task or event. Blank runs are collapsed; long text is clamped to 2 lines behind a native
   // <details> until expanded. With no text, a quiet one-line fallback built from fields the row already has.
-  function descriptionBlock(text, fallback = "") {
+  // key ("task-3", "event-7") lets an opened description stay open across live refreshes.
+  function descriptionBlock(text, fallback = "", key = "") {
     const value = String(text ?? "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     if (!value) return fallback ? `<p class="desc is-fallback">${esc(fallback)}</p>` : "";
     if (value.length <= 140 && !value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
     const preview = value.replace(/\s+/g, " ");
-    return `<details class="desc"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><p>${esc(value)}</p></details>`;
+    return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><p>${esc(value)}</p></details>`;
   }
 
   // Fallback for a task: only the category and due date the row already shows.
@@ -693,7 +705,7 @@
         : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
       <div class="task-copy">
         <div class="task-title">${esc(task.title)}</div>
-        ${descriptionBlock(task.description, taskFallback(task))}
+        ${descriptionBlock(task.description, taskFallback(task), `task-${id}`)}
         <div class="task-meta">${taskTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}</div>
         ${actions}
       </div>
@@ -709,7 +721,7 @@
       <time class="event-time" datetime="${esc(event.start_at)}">${time}</time>
       <div class="event-copy">
         <div class="event-title">${esc(event.title)}</div>
-        ${descriptionBlock(event.description, eventFallback(event, time))}
+        ${descriptionBlock(event.description, eventFallback(event, time), `event-${Number(event.id)}`)}
         <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}${event.module ? ` · Module ${esc(event.module)}` : ""}</div>
         ${event.note_excerpt ? `<div class="event-note"><span class="event-note-label">${esc(event.note_title || "Note liée")}</span><span>${esc(event.note_excerpt)}</span></div>` : ""}
       </div>

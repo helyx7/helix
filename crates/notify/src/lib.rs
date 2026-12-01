@@ -341,11 +341,82 @@ fn clean_line(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// Makes calendar or task text safe for the public ntfy topic. Drops lines
+/// that mention a meeting ID, passcode, password or secret code, and
+/// separator lines of underscores; removes links (http, https, webcal, www.)
+/// and e-mail addresses; collapses blank lines; caps at `max_chars` characters.
+pub fn public_text(raw: &str, max_chars: usize) -> String {
+    const SECRET_MARKERS: [&str; 14] = [
+        "meeting id", "meeting code", "passcode", "pass code", "password", "mot de passe", "mdp",
+        "code secret", "code d'accès", "code de réunion", "code de la réunion", "id de réunion",
+        "id de la réunion", "identifiant de réunion",
+    ];
+    let mut lines: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let lower = line.to_lowercase().replace('\u{2019}', "'");
+        let trimmed = line.trim();
+        if trimmed.chars().count() >= 3 && trimmed.chars().all(|c| c == '_') {
+            continue;
+        }
+        if SECRET_MARKERS.iter().any(|m| lower.contains(m)) {
+            continue;
+        }
+        let kept: Vec<&str> = line.split_whitespace().filter(|t| !is_link_or_email(t)).collect();
+        let text = kept.join(" ");
+        if text.is_empty() && lines.last().is_none_or(|p| p.is_empty()) {
+            continue;
+        }
+        lines.push(text);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n").chars().take(max_chars).collect()
+}
+
+fn is_link_or_email(token: &str) -> bool {
+    let core = token.trim_matches(|c: char| "<>()[]{}\"'`,;".contains(c));
+    let lower = core.to_lowercase();
+    if lower.contains("://") || lower.starts_with("www.") || lower.starts_with("webcal:") {
+        return true;
+    }
+    match core.split_once('@') {
+        Some((local, domain)) => !local.is_empty() && domain.contains('.'),
+        None => false,
+    }
+}
+
 fn clean_text(s: &str, max: usize) -> String {
     s.chars()
         .filter(|c| *c == '\n' || !c.is_control())
         .take(max)
         .collect()
+}
+
+#[cfg(test)]
+mod public_text_tests {
+    use super::public_text;
+
+    #[test]
+    fn strips_links_emails_and_separators() {
+        let raw = "Salle B12\nhttps://teams.microsoft.com/l/meetup-join/x\nRejoindre: <www.example.ch/a>\nprof@ecole.ch\n________________________________________\nWebcal://x.test/a.ics";
+        assert_eq!(public_text(raw, 500), "Salle B12\n\nRejoindre:");
+    }
+
+    #[test]
+    fn drops_lines_with_meeting_ids_and_passcodes_fr_and_en() {
+        let raw = "Ordre du jour\nID de réunion : 123 456 789\nCode secret: 4242\nMeeting ID: 987\nPasscode: abc\nMot de passe : x\nCode d’accès : 9\nFin";
+        assert_eq!(public_text(raw, 500), "Ordre du jour\nFin");
+    }
+
+    #[test]
+    fn collapses_blank_lines_and_caps_on_char_boundary() {
+        assert_eq!(public_text("\n\na\n\n\n\nb\n\n", 500), "a\n\nb");
+        let long = "é".repeat(600);
+        let capped = public_text(&long, 500);
+        assert_eq!(capped.chars().count(), 500);
+        assert!(capped.chars().all(|c| c == 'é'));
+    }
 }
 
 #[cfg(test)]

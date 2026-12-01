@@ -20,7 +20,7 @@ case "${1:-status}" in
     umask 027
     printf 'HELIX_NTFY_TOKEN=%s\n' "$tok" > "$file"
     chown root:helix "$file"; chmod 640 "$file"
-    unset tok
+    export HELIX_NTFY_TOKEN="$tok"; unset tok
     systemctl restart helix
     sleep 2
     runuser -u helix -- env HELIX_CONFIG="$cfg" HELIX_DATA_DIR="$data" "$bin" notify test \
