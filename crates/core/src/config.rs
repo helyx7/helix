@@ -119,8 +119,9 @@ impl Default for NotificationsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncConfig {
-    /// Full refresh cadence. 72 hours = every 3 days.
-    pub interval_hours: i64,
+    /// Full refresh cadence in minutes, always clamped to 15..=30. The
+    /// `sync_interval_minutes` setting (PUT /api/settings) overrides it.
+    pub interval_minutes: i64,
     pub run_on_start: bool,
     /// Hard timeout per source, seconds.
     pub source_timeout_secs: u64,
@@ -128,8 +129,16 @@ pub struct SyncConfig {
 
 impl Default for SyncConfig {
     fn default() -> Self {
-        Self { interval_hours: 72, run_on_start: true, source_timeout_secs: 180 }
+        Self { interval_minutes: 15, run_on_start: true, source_timeout_secs: 180 }
     }
+}
+
+/// Bounds of the sync cadence, in minutes.
+pub const SYNC_INTERVAL_MIN: i64 = 15;
+pub const SYNC_INTERVAL_MAX: i64 = 30;
+
+pub fn clamp_sync_interval(minutes: i64) -> i64 {
+    minutes.clamp(SYNC_INTERVAL_MIN, SYNC_INTERVAL_MAX)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -410,6 +419,22 @@ pub fn random_hex(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_interval_is_clamped_to_15_30_minutes() {
+        assert_eq!(clamp_sync_interval(0), 15);
+        assert_eq!(clamp_sync_interval(14), 15);
+        assert_eq!(clamp_sync_interval(15), 15);
+        assert_eq!(clamp_sync_interval(22), 22);
+        assert_eq!(clamp_sync_interval(30), 30);
+        assert_eq!(clamp_sync_interval(99), 30);
+    }
+
+    #[test]
+    fn old_config_with_interval_hours_still_loads() {
+        let cfg: Config = toml::from_str("[sync]\ninterval_hours = 72\n").unwrap();
+        assert_eq!(cfg.sync.interval_minutes, 15);
+    }
 
     #[test]
     fn settings_round_trip_through_config() {

@@ -131,19 +131,28 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
     let addr = cfg.bind_addr();
     let state = helix_server::build_state(cfg.clone()).await?;
 
+    // Wakes every minute and re-reads the cadence, so a change made in the
+    // settings applies without a restart. The clock starts at the beginning
+    // of the last sync; `sync_all` is awaited, so runs never overlap.
     let engine = state.engine.clone();
-    let run_on_start = cfg.sync.run_on_start;
-    let hours = cfg.sync.interval_hours.max(1);
+    let sync_pool = state.pool.clone();
+    let sync_cfg = cfg.sync.clone();
     tokio::spawn(async move {
-        if run_on_start {
+        let mut last_start = std::time::Instant::now();
+        if sync_cfg.run_on_start {
             tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            last_start = std::time::Instant::now();
             let _ = engine.sync_all().await;
         }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs((hours * 3600) as u64));
-        tick.tick().await;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            let _ = engine.sync_all().await;
+            let minutes = db::effective_sync_interval(&sync_pool, &sync_cfg).await;
+            if last_start.elapsed() >= std::time::Duration::from_secs(minutes as u64 * 60) {
+                last_start = std::time::Instant::now();
+                let _ = engine.sync_all().await;
+            }
         }
     });
 
