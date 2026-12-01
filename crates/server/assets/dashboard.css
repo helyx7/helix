@@ -1108,10 +1108,11 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
 .form-error[hidden] { display: none; }
 @media (max-width: 640px) {
   .source-kind { grid-template-columns: 1fr; }
-  /* Phone: row actions in an even two-column grid; "Retirer" gets its own full row. */
+  /* Phone: row actions in a two-column grid. An odd count would leave the last action beside an empty cell
+     (Retirer, usually), so that one spans the full row instead. */
   .task-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-actions .btn { width: 100%; white-space: normal; }
-  .task-actions .task-dismiss { grid-column: 1 / -1; justify-self: start; width: auto; margin-inline-start: 0; }
+  .task-actions .btn:last-child:nth-child(odd) { grid-column: 1 / -1; margin-inline-start: 0; }
 }
 
 /* ---------- Descriptions (tasks and events) ---------- */
