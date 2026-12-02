@@ -108,6 +108,8 @@ pub struct Event {
     pub note: Option<String>,
     pub manual: i64,
     pub updated_at: Option<String>,
+    pub trashed_at: Option<String>,
+    pub archived: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -133,6 +135,7 @@ pub struct Task {
     pub position: i64,
     pub origin: String,
     pub updated_at: Option<String>,
+    pub trashed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -201,6 +204,10 @@ pub struct Totals {
     pub events_upcoming: i64,
     pub tasks_open: i64,
     pub tasks_overdue: i64,
+    /// Past events waiting for a decision (À décider).
+    pub past_events: i64,
+    /// Trashed tasks and events.
+    pub trash: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

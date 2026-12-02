@@ -97,6 +97,9 @@ fn weekday_fr(d: chrono::Weekday) -> &'static str {
     }
 }
 
+/// Timed tasks get one push this many minutes before their due time.
+const TASK_SOON_MINUTES: i64 = 30;
+
 /// Create upcoming reminders and one overdue push for open tasks.
 ///
 /// Idempotent: the due-date-specific dedupe key makes a second run a no-op,
@@ -122,7 +125,7 @@ pub async fn enqueue_due_reminders_at(
     let snoozed: Vec<(i64, Option<i64>, String, Option<String>, String, Option<String>)> = sqlx::query_as(
         &format!(
             "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL} FROM tasks
-             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL
+             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL
                AND julianday(remind_at) <= julianday(?)
              ORDER BY julianday(remind_at) LIMIT 100"
         ),
@@ -161,10 +164,10 @@ pub async fn enqueue_due_reminders_at(
             .await?;
     }
 
-    let rows: Vec<(i64, Option<i64>, String, String, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(i64, Option<i64>, String, String, Option<String>, i64)> = sqlx::query_as(
         &format!(
-            "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL} FROM tasks
-             WHERE status = 'open' AND due_at IS NOT NULL
+            "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day FROM tasks
+             WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL
                AND julianday(due_at) >= julianday(?)
                AND julianday(due_at) <= julianday(?)
              ORDER BY julianday(due_at)"
@@ -176,7 +179,7 @@ pub async fn enqueue_due_reminders_at(
     .await?;
 
     let today = now.with_timezone(&tz).date_naive();
-    for (task_id, item_id, title, due_at, description) in rows {
+    for (task_id, item_id, title, due_at, description, due_all_day) in rows {
         let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
             continue;
         };
@@ -208,6 +211,29 @@ pub async fn enqueue_due_reminders_at(
             .await?;
             created += result.rows_affected() as usize;
             continue;
+        }
+
+        // Timed task: one push shortly before the due time (#9).
+        if due_all_day == 0 && due_utc - now <= Duration::minutes(TASK_SOON_MINUTES) {
+            let minutes = (due_utc - now).num_minutes().max(1);
+            let result = sqlx::query(
+                "INSERT OR IGNORE INTO notifications
+                 (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at)
+                 VALUES (?, ?, 'reminder', ?, ?, 'ntfy', 4, 'alarm_clock', ?, ?, 'pending', ?)",
+            )
+            .bind(item_id)
+            .bind(task_id)
+            .bind(format!("{} · {}", due_local.format("%H:%M"), public_text(&title, 200)))
+            .bind(with_description(
+                format!("À rendre dans {minutes} min."),
+                description.as_deref(),
+            ))
+            .bind(&click)
+            .bind(format!("task:{task_id}:{}:soon", due_utc.to_rfc3339()))
+            .bind(due_utc.to_rfc3339())
+            .execute(pool)
+            .await?;
+            created += result.rows_affected() as usize;
         }
 
         let days = (due_local.date_naive() - today).num_days();
@@ -260,7 +286,7 @@ pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Resu
 
     let due_today: Vec<(String, String)> = sqlx::query_as(
         "SELECT title, due_at FROM tasks
-         WHERE status IN ('open', 'late') AND due_at IS NOT NULL
+         WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND trashed_at IS NULL
            AND julianday(due_at) >= julianday(?) AND julianday(due_at) < julianday(?)
          ORDER BY julianday(due_at)",
     )
@@ -271,7 +297,7 @@ pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Resu
 
     let overdue: Vec<(String,)> = sqlx::query_as(
         "SELECT title FROM tasks
-         WHERE status IN ('open', 'late') AND due_at IS NOT NULL
+         WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND trashed_at IS NULL
            AND julianday(due_at) < julianday(?)
          ORDER BY julianday(due_at) DESC",
     )
@@ -281,7 +307,8 @@ pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Resu
 
     let events: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
         "SELECT title, start_at, all_day, location FROM events
-         WHERE julianday(start_at) >= julianday(?) AND julianday(start_at) < julianday(?)
+         WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0
+           AND julianday(start_at) >= julianday(?) AND julianday(start_at) < julianday(?)
          ORDER BY julianday(start_at)",
     )
     .bind(start.to_rfc3339())
@@ -433,7 +460,7 @@ async fn notice_for_row(
         && notifier.ntfy_configured()
     {
         let active: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late')")
+            sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late') AND trashed_at IS NULL")
                 .bind(task_id)
                 .fetch_optional(pool)
                 .await?;
@@ -679,7 +706,7 @@ pub async fn enqueue_event_reminders_at(
         "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day, e.reminder_minutes,
                 coalesce(NULLIF(e.description, ''), i.body_md) AS description
          FROM events e LEFT JOIN items i ON i.id = e.item_id
-         WHERE e.hidden = 0 AND (e.rrule IS NOT NULL OR julianday(e.start_at) > julianday(?, '-1 day'))",
+         WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR julianday(e.start_at) > julianday(?, '-1 day'))",
     )
     .bind(now.to_rfc3339())
     .fetch_all(pool)
@@ -795,6 +822,9 @@ pub async fn run_cycle(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -
     }
     if let Err(e) = enqueue_event_reminders(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue event reminders failed: {e}");
+    }
+    if let Err(e) = helix_core::trash::purge_expired(pool).await {
+        tracing::warn!("trash purge failed: {e}");
     }
     if let Err(e) = enqueue_daily_digest(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue digest failed: {e}");

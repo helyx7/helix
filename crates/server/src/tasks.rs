@@ -57,6 +57,7 @@ pub struct TaskView {
     pub created_at: String,
     pub updated_at: Option<String>,
     pub managed_by_source: i64,
+    pub trashed_at: Option<String>,
 }
 
 fn parse_tags(raw: Option<&str>) -> Vec<String> {
@@ -103,10 +104,11 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
         created_at: t.created_at,
         updated_at: t.updated_at,
         managed_by_source: t.managed_by_source,
+        trashed_at: t.trashed_at,
     }
 }
 
-async fn views(pool: &SqlitePool, tz: Tz, tasks: Vec<Task>) -> Result<Vec<TaskView>, sqlx::Error> {
+pub(crate) async fn views(pool: &SqlitePool, tz: Tz, tasks: Vec<Task>) -> Result<Vec<TaskView>, sqlx::Error> {
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
@@ -146,7 +148,7 @@ pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<J
 
 // ---------- validation ----------
 
-fn clean_title(raw: &str) -> Result<String, AppError> {
+pub(crate) fn clean_title(raw: &str) -> Result<String, AppError> {
     let t = raw.trim();
     if t.is_empty() || t.chars().count() > 240 {
         return Err(AppError::bad("le titre doit contenir de 1 à 240 caractères"));
@@ -262,7 +264,7 @@ pub(crate) const TASK_SELECT: &str = "SELECT id, item_id, title, due_at, remind_
     CASE WHEN tasks.description IS NULL
          THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
          ELSE NULLIF(tasks.description, '') END AS description,
-    due_all_day, recurrence, estimate_minutes, event_id, position, origin, updated_at
+    due_all_day, recurrence, estimate_minutes, event_id, position, origin, updated_at, trashed_at
     FROM tasks";
 
 /// A task snoozed with "Me le rappeler" stays out of the active lists until then.
@@ -287,6 +289,9 @@ pub struct TaskQuery {
     limit: Option<i64>,
     offset: Option<i64>,
     event_id: Option<i64>,
+    /// Also return tasks done in the last 24 h (shown struck through).
+    #[serde(default)]
+    recent_done: bool,
 }
 
 fn status_filter(q: &TaskQuery) -> Result<String, AppError> {
@@ -327,7 +332,14 @@ fn iso(raw: &str) -> Result<String, AppError> {
 
 pub async fn list(State(state): State<AppState>, Query(q): Query<TaskQuery>) -> Result<Json<Vec<TaskView>>, AppError> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("{TASK_SELECT} WHERE "));
-    qb.push(status_filter(&q)?);
+    qb.push("trashed_at IS NULL AND purged = 0 AND ((").push(status_filter(&q)?).push(")");
+    if q.recent_done {
+        qb.push(format!(
+            " OR (status = 'done' AND julianday(done_at) >= julianday('now', '-{} hours'))",
+            helix_core::trash::RECENT_DONE_HOURS
+        ));
+    }
+    qb.push(")");
     if let Some(p) = q.priority {
         qb.push(" AND priority = ").push_bind(p);
     }
@@ -394,7 +406,7 @@ pub async fn tags(State(state): State<AppState>) -> Result<Json<Vec<Value>>, App
     let rows: Vec<(String, i64)> = sqlx::query_as(
         // Case-insensitive: "Urgent" and "urgent" are one tag (first spelling wins).
         "SELECT min(value), count(*) FROM tasks, json_each(CASE WHEN json_valid(tasks.labels) THEN tasks.labels ELSE '[]' END)
-         WHERE status IN ('open', 'late') GROUP BY lower(value) ORDER BY count(*) DESC, lower(value) LIMIT 200",
+         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0 GROUP BY lower(value) ORDER BY count(*) DESC, lower(value) LIMIT 200",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -635,19 +647,21 @@ pub async fn update(
     Ok(Json(load(&state.pool, state.notifier.timezone(), id).await?))
 }
 
+/// Move a task to the trash (any origin; restorable for 30 days).
 pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
-    let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(AppError::not_found)?;
-    if task.origin != "manual" {
-        return Err(AppError::bad("tâche synchronisée : utilise « Retirer »"));
+    let done = sqlx::query(
+        "UPDATE tasks SET trashed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), remind_at = NULL
+         WHERE id = ? AND trashed_at IS NULL AND purged = 0",
+    )
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        require_task(&state.pool, id).await?;
     }
     cancel_pending_task_reminders(&state.pool, id).await?;
-    sqlx::query("DELETE FROM tasks WHERE id = ?").bind(id).execute(&state.pool).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(json!({ "ok": true, "id": id })))
+    Ok(Json(json!({ "ok": true, "id": id, "trashed": true })))
 }
 
 // ---------- checklist ----------
