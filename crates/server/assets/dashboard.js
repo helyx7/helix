@@ -39,7 +39,7 @@
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v17";
+  const PWA_CACHE_VERSION = "helix-shell-v18";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -1533,7 +1533,7 @@
         : state.taskFilter === "review"
           ? ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture."]
           : state.taskFilter === "done"
-            ? ["Aucune tâche terminée pour l’instant.", "Les tâches que tu marques comme terminées resteront consultables ici."]
+            ? ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille."]
             : state.taskFilter === "dismissed"
               ? ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte."]
               : ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète."];
