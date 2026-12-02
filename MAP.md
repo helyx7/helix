@@ -29,7 +29,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 ## Where to change things
 - new source kind → `crates/ingest/src/sources/<kind>.rs` + `sources/mod.rs` (recipe: `docs/ADDING-A-SOURCE.md`)
 - DB schema → new `crates/core/migrations/000N_*.sql`
-- API route → `crates/server/src/lib.rs`
+- API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
