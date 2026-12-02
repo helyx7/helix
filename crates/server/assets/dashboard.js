@@ -3177,10 +3177,15 @@
     }
   }
 
-  async function syncAll(button) {
-    const old = button.innerHTML;
-    button.disabled = true;
-    button.textContent = "Synchronisation…";
+  // button is optional: Ctrl+R / F5 call it without one (the toast carries the progress).
+  async function syncAll(button = null) {
+    const old = button?.innerHTML;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Synchronisation…";
+    } else {
+      toast("Synchronisation lancée…");
+    }
     try {
       const result = await api("/api/sync", { method: "POST" });
       if (!result.sources) {
@@ -3193,10 +3198,13 @@
       }
       await refresh({ quiet: true });
     } catch (failure) {
-      toast(`La synchronisation a échoué : ${failure.message}`);
+      if (failure.status === 409) toast("Une synchronisation tourne déjà. Helix actualisera les données à la fin.");
+      else toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
-      button.disabled = false;
-      button.innerHTML = old;
+      if (button) {
+        button.disabled = false;
+        button.innerHTML = old;
+      }
     }
   }
 
@@ -3826,6 +3834,15 @@
   function bindShortcuts() {
     document.addEventListener("keydown", (event) => {
       if (!state.user) return;
+      // Ctrl+R and F5 = sync all sources, then refresh (issue #11). Ctrl+Shift+R stays the browser's hard reload.
+      const syncKey = (event.key === "F5" && !event.ctrlKey && !event.altKey && !event.shiftKey)
+        || ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "r");
+      if (syncKey) {
+        event.preventDefault();
+        if (!state.serverOnline) toast("Serveur inaccessible : impossible de synchroniser pour le moment.");
+        else syncAll(null);
+        return;
+      }
       const typing = typingTarget(event.target);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
