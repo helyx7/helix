@@ -527,3 +527,74 @@ mod lock_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod trash_sync_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    async fn engine() -> (Engine, Source) {
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = std::env::temp_dir().join(format!("helix-trash-sync-{}", std::process::id()));
+        cfg.notifications.desktop = false;
+        let cfg = Arc::new(cfg);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'S', '{}')").execute(&pool).await.unwrap();
+        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        (Engine::new(cfg, pool, notifier, tx), source)
+    }
+
+    fn event(title: &str) -> IncomingItem {
+        let mut item = IncomingItem::new("ev-1", "event", title);
+        item.event_uid = Some("uid-1".into());
+        item.start_at = Some(Utc.with_ymd_and_hms(2026, 5, 1, 8, 0, 0).unwrap());
+        item.end_at = Some(Utc.with_ymd_and_hms(2026, 5, 1, 10, 0, 0).unwrap());
+        item
+    }
+
+    fn assignment(title: &str) -> IncomingItem {
+        let mut item = IncomingItem::new("as-1", "assignment", title);
+        item.due_at = Some(Utc.with_ymd_and_hms(2026, 5, 2, 8, 0, 0).unwrap());
+        item
+    }
+
+    #[tokio::test]
+    async fn sync_keeps_trash_archive_and_decisions_and_never_resurrects() {
+        let (engine, source) = engine().await;
+        let pool = &engine.pool;
+        engine.upsert(&source, event("Cours")).await.unwrap();
+        engine.upsert(&source, assignment("Devoir")).await.unwrap();
+
+        // The user archived the event and trashed the task.
+        sqlx::query("UPDATE events SET archived = 1, decided_at = '2026-05-02T00:00:00Z', trashed_at = '2026-05-03T00:00:00Z', hidden = 1")
+            .execute(pool).await.unwrap();
+        sqlx::query("UPDATE tasks SET trashed_at = '2026-05-03T00:00:00Z'").execute(pool).await.unwrap();
+
+        // The source changes both items: the sync updates source fields only.
+        engine.upsert(&source, event("Cours (salle B)")).await.unwrap();
+        engine.upsert(&source, assignment("Devoir 2")).await.unwrap();
+
+        let (title, archived, decided, trashed, hidden): (String, i64, Option<String>, Option<String>, i64) =
+            sqlx::query_as("SELECT title, archived, decided_at, trashed_at, hidden FROM events").fetch_one(pool).await.unwrap();
+        assert_eq!((title.as_str(), archived, hidden), ("Cours (salle B)", 1, 1));
+        assert!(decided.is_some() && trashed.is_some());
+        let tasks: Vec<(String, Option<String>)> = sqlx::query_as("SELECT title, trashed_at FROM tasks").fetch_all(pool).await.unwrap();
+        assert_eq!(tasks.len(), 1, "no second task is created for a trashed one");
+        assert!(tasks[0].1.is_some());
+
+        // Deleted for good: tombstones stay, so the next sync cannot bring them back.
+        let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events").fetch_one(pool).await.unwrap();
+        let (task_id,): (i64,) = sqlx::query_as("SELECT id FROM tasks").fetch_one(pool).await.unwrap();
+        assert!(helix_core::trash::delete_event_for_good(pool, event_id).await.unwrap());
+        assert!(helix_core::trash::delete_task_for_good(pool, task_id).await.unwrap());
+        engine.upsert(&source, event("Cours")).await.unwrap();
+        engine.upsert(&source, assignment("Devoir")).await.unwrap();
+        let (events, purged_events): (i64, i64) = sqlx::query_as("SELECT count(*), sum(purged) FROM events").fetch_one(pool).await.unwrap();
+        let (tasks, purged_tasks, status): (i64, i64, String) =
+            sqlx::query_as("SELECT count(*), sum(purged), max(status) FROM tasks").fetch_one(pool).await.unwrap();
+        assert_eq!((events, purged_events, tasks, purged_tasks, status.as_str()), (1, 1, 1, 1, "dismissed"));
+    }
+}

@@ -42,6 +42,8 @@ pub struct EventView {
     pub editable: bool,
     pub created_at: String,
     pub updated_at: Option<String>,
+    pub trashed_at: Option<String>,
+    pub archived: bool,
     /// Matching Obsidian note and school module (see `enrichment.rs`).
     pub note_title: Option<String>,
     pub note_excerpt: Option<String>,
@@ -84,6 +86,8 @@ fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, rec
         editable: e.manual != 0,
         created_at: e.created_at.clone(),
         updated_at: e.updated_at.clone(),
+        trashed_at: e.trashed_at.clone(),
+        archived: e.archived != 0,
         note_title: None,
         note_excerpt: None,
         module: None,
@@ -92,7 +96,7 @@ fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, rec
 }
 
 /// The series itself (no expansion).
-fn series_view(e: &Event) -> EventView {
+pub(crate) fn series_view(e: &Event) -> EventView {
     let start = utc(&e.start_at).unwrap_or_else(Utc::now);
     view(e, start, e.end_at.as_deref().and_then(utc), e.rrule.is_some())
 }
@@ -143,6 +147,25 @@ fn parse_bound(raw: Option<&str>, default: DateTime<Utc>, tz: Tz) -> Result<Date
         .ok_or_else(|| AppError::bad("date de filtre invalide"))
 }
 
+/// Attach the matching Obsidian note and school module.
+pub(crate) fn enrich(state: &AppState, out: &mut [EventView]) {
+    let library = state.enrichment.library();
+    for v in out {
+        let extra = library.event(&v.title, v.description.as_deref());
+        v.note_title = extra.note_title;
+        v.note_excerpt = extra.note_excerpt;
+        v.module = extra.module;
+        v.module_label = extra.module_label;
+    }
+}
+
+/// Event columns; a synced event without its own description shows its item's body.
+pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
+        category, labels, created_at, color, reminder_minutes, hidden, note, manual, updated_at,
+        trashed_at, archived,
+        coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description
+    FROM events";
+
 pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) -> Result<Json<Vec<EventView>>, AppError> {
     let tz = state.notifier.timezone();
     let from = parse_bound(q.from.as_deref(), Utc::now() - Duration::days(30), tz)?;
@@ -153,17 +176,15 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) ->
     if to - from > Duration::days(800) {
         return Err(AppError::bad("période trop longue (800 jours max)"));
     }
-    // A synced event without its own description shows its item's body.
-    let rows: Vec<Event> = sqlx::query_as(
-        "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, category, labels,
-                created_at, color, reminder_minutes, hidden, note, manual, updated_at,
-                coalesce(description, (SELECT body_md FROM items WHERE items.id = events.item_id)) AS description
-         FROM events
-         WHERE (? OR hidden = 0)
+    let rows: Vec<Event> = sqlx::query_as(&format!(
+        "{EVENT_SELECT}
+         WHERE purged = 0 AND (? OR hidden = 0)
+           AND trashed_at IS NULL AND (? OR archived = 0)
            AND julianday(start_at) < julianday(?)
            AND (rrule IS NOT NULL OR julianday(coalesce(end_at, start_at)) >= julianday(?))
-         ORDER BY julianday(start_at)",
-    )
+         ORDER BY julianday(start_at)"
+    ))
+    .bind(q.include_hidden)
     .bind(q.include_hidden)
     .bind(to.to_rfc3339())
     .bind(from.to_rfc3339())
@@ -178,14 +199,7 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) ->
     }
     out.sort_by(|a, b| a.occurrence_start.cmp(&b.occurrence_start).then(a.id.cmp(&b.id)));
     out.truncate(3000);
-    let library = state.enrichment.library();
-    for v in &mut out {
-        let extra = library.event(&v.title, v.description.as_deref());
-        v.note_title = extra.note_title;
-        v.note_excerpt = extra.note_excerpt;
-        v.module = extra.module;
-        v.module_label = extra.module_label;
-    }
+    enrich(&state, &mut out);
     Ok(Json(out))
 }
 
@@ -470,15 +484,139 @@ pub async fn update(
     Ok(Json(series_view(&fetch(&state.pool, id).await?)))
 }
 
+/// Move an event (manual or synced) to the trash.
 pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
-    let current = fetch(&state.pool, id).await?;
-    if current.manual == 0 {
-        return Err(AppError::bad("événement synchronisé : masque-le au lieu de le supprimer"));
-    }
+    fetch(&state.pool, id).await?;
     helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
-    sqlx::query("DELETE FROM events WHERE id = ?").bind(id).execute(&state.pool).await?;
+    sqlx::query(
+        "UPDATE events SET trashed_at = coalesce(trashed_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ? AND purged = 0",
+    )
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(json!({ "ok": true, "id": id })))
+    Ok(Json(json!({ "ok": true, "id": id, "trashed": true })))
+}
+
+// ---------- past events inbox ----------
+
+#[derive(Deserialize)]
+pub struct PastQuery {
+    days: Option<i64>,
+}
+
+/// Events that ended recently and wait for a decision.
+pub async fn past(State(state): State<AppState>, Query(q): Query<PastQuery>) -> Result<Json<Vec<EventView>>, AppError> {
+    let days = q.days.unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS).clamp(1, helix_core::trash::INBOX_MAX_DAYS);
+    let rows = inbox_rows(&state.pool, days).await?;
+    let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
+    enrich(&state, &mut out);
+    Ok(Json(out))
+}
+
+async fn inbox_rows(pool: &SqlitePool, days: i64) -> Result<Vec<Event>, sqlx::Error> {
+    let now = Utc::now();
+    sqlx::query_as(&format!(
+        "{EVENT_SELECT} AS e WHERE {} ORDER BY julianday(e.start_at) DESC, e.id DESC LIMIT 500",
+        helix_core::trash::PAST_EVENT_FILTER
+    ))
+    .bind(now.to_rfc3339())
+    .bind((now - Duration::days(days)).to_rfc3339())
+    .fetch_all(pool)
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decide {
+    action: String,
+    #[serde(default)]
+    due_at: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+const NOW_SQL: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+
+pub async fn decide(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Result<Json<Decide>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Json(req) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let event = fetch(&state.pool, id).await?;
+    if event.trashed_at.is_some() {
+        return Err(AppError::bad("cet événement est dans la corbeille"));
+    }
+    let pool = &state.pool;
+    let out = match req.action.as_str() {
+        "task" => {
+            let title = match req.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(t) => crate::tasks::clean_title(t)?,
+                None => crate::tasks::clean_title(&event.title)?,
+            };
+            let due = match req.due_at.as_deref().filter(|d| !d.trim().is_empty()) {
+                Some(raw) => Some(crate::parse_task_due(raw)?),
+                None => None,
+            };
+            let mut tx = pool.begin().await?;
+            let (task_id,): (i64,) = sqlx::query_as(
+                "INSERT INTO tasks (title, due_at, due_all_day, event_id, origin, managed_by_source, position, updated_at)
+                 VALUES (?, ?, 0, ?, 'manual', 0, (SELECT coalesce(max(position), 0) + 1 FROM tasks),
+                         strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+                 RETURNING id",
+            )
+            .bind(title)
+            .bind(due)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            sqlx::query(&format!("UPDATE events SET decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(&mut *tx).await?;
+            tx.commit().await?;
+            let task = crate::tasks::load(pool, state.notifier.timezone(), task_id).await?;
+            json!({ "ok": true, "task": task })
+        }
+        "archive" => {
+            sqlx::query(&format!("UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+            json!({ "ok": true })
+        }
+        "trash" => {
+            helix_ingest::reminders::cancel_event_reminders(pool, id).await?;
+            sqlx::query(&format!("UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+            json!({ "ok": true })
+        }
+        _ => return Err(AppError::bad("décision invalide (task, archive, trash)")),
+    };
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecideAll {
+    action: String,
+    /// Inbox window, like `GET /api/events/past?days=` (default 14).
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+/// Archive the whole inbox in one go.
+pub async fn decide_all(
+    State(state): State<AppState>,
+    body: Result<Json<DecideAll>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Json(req) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    if req.action != "archive" {
+        return Err(AppError::bad("action groupée invalide (archive)"));
+    }
+    let ids: Vec<i64> = inbox_rows(&state.pool, req.days.unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS).clamp(1, helix_core::trash::INBOX_MAX_DAYS)).await?.into_iter().map(|e| e.id).collect();
+    let mut tx = state.pool.begin().await?;
+    for id in &ids {
+        sqlx::query(&format!("UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "count": ids.len() })))
 }
 
 #[cfg(test)]

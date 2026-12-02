@@ -1,0 +1,103 @@
+//! Corbeille: deleted tasks and events, archived past events, tasks done
+//! more than a day ago. Everything can be restored; "delete for good" and the
+//! 30-day purge follow `helix_core::trash`.
+
+use crate::events::{enrich, series_view, EventView, EVENT_SELECT};
+use crate::tasks::{views, TaskView, TASK_SELECT};
+use crate::{AppError, AppState};
+use axum::extract::{Path, State};
+use axum::Json;
+use helix_core::models::{Event, Task};
+use helix_core::trash::{self, PURGE_DAYS, RECENT_DONE_HOURS};
+use serde_json::{json, Value};
+
+pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let pool = &state.pool;
+    let tz = state.notifier.timezone();
+    let tasks: Vec<Task> = sqlx::query_as(&format!(
+        "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500"
+    ))
+    .fetch_all(pool)
+    .await?;
+    let done: Vec<Task> = sqlx::query_as(&format!(
+        "{TASK_SELECT} WHERE status = 'done' AND trashed_at IS NULL AND purged = 0
+         AND julianday(done_at) < julianday('now', '-{RECENT_DONE_HOURS} hours')
+         ORDER BY julianday(done_at) DESC, id DESC LIMIT 200"
+    ))
+    .fetch_all(pool)
+    .await?;
+    let trashed: Vec<Event> = sqlx::query_as(&format!(
+        "{EVENT_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500"
+    ))
+    .fetch_all(pool)
+    .await?;
+    let archived: Vec<Event> = sqlx::query_as(&format!(
+        "{EVENT_SELECT} WHERE archived = 1 AND trashed_at IS NULL AND purged = 0
+         ORDER BY julianday(start_at) DESC, id DESC LIMIT 200"
+    ))
+    .fetch_all(pool)
+    .await?;
+    let event_views = |rows: &[Event]| -> Vec<EventView> {
+        let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
+        enrich(&state, &mut out);
+        out
+    };
+    let tasks: Vec<TaskView> = views(pool, tz, tasks).await?;
+    let done: Vec<TaskView> = views(pool, tz, done).await?;
+    Ok(Json(json!({
+        "tasks": tasks,
+        "events": event_views(&trashed),
+        "archived": event_views(&archived),
+        "done": done,
+        "purge_days": PURGE_DAYS,
+    })))
+}
+
+fn kind_error() -> AppError {
+    AppError::bad("type invalide (task ou event)")
+}
+
+pub async fn restore(State(state): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<Json<Value>, AppError> {
+    let changed = match kind.as_str() {
+        "task" => {
+            sqlx::query("UPDATE tasks SET trashed_at = NULL WHERE id = ? AND purged = 0")
+                .bind(id)
+                .execute(&state.pool)
+                .await?
+                .rows_affected()
+        }
+        "event" => {
+            sqlx::query("UPDATE events SET trashed_at = NULL, archived = 0, decided_at = NULL WHERE id = ? AND purged = 0")
+                .bind(id)
+                .execute(&state.pool)
+                .await?
+                .rows_affected()
+        }
+        _ => return Err(kind_error()),
+    };
+    if changed == 0 {
+        return Err(AppError::not_found());
+    }
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+pub async fn delete_one(State(state): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<Json<Value>, AppError> {
+    let found = match kind.as_str() {
+        "task" => trash::delete_task_for_good(&state.pool, id).await,
+        "event" => trash::delete_event_for_good(&state.pool, id).await,
+        _ => return Err(kind_error()),
+    }
+    .map_err(AppError::internal)?;
+    if !found {
+        return Err(AppError::not_found());
+    }
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+pub async fn empty(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let count = trash::empty(&state.pool).await.map_err(AppError::internal)?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "count": count })))
+}

@@ -1,6 +1,7 @@
 mod enrichment;
 mod events;
 mod tasks;
+mod trash;
 
 use anyhow::Context;
 use axum::body::Body;
@@ -10,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
@@ -196,6 +197,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/items", get(list_items))
         .route("/api/items/{id}", get(get_item).patch(patch_item))
         .route("/api/events", get(events::list).post(events::create))
+        .route("/api/events/past", get(events::past))
+        .route("/api/events/past/decide-all", post(events::decide_all))
+        .route("/api/events/{id}/decide", post(events::decide))
         .route("/api/events/{id}", get(events::get).patch(events::update).delete(events::delete))
         .route("/api/events/{id}/tasks", get(events::linked_tasks))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
@@ -205,6 +209,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tasks/{id}/checklist", post(tasks::check_add))
         .route("/api/tasks/{id}/checklist/order", put(tasks::check_order))
         .route("/api/tasks/{id}/checklist/{item_id}", patch(tasks::check_update).delete(tasks::check_delete))
+        .route("/api/trash", get(trash::list).delete(trash::empty))
+        .route("/api/trash/{kind}/{id}/restore", post(trash::restore))
+        .route("/api/trash/{kind}/{id}", delete(trash::delete_one))
         .route("/api/sync/settings", get(get_sync_settings).put(put_sync_settings))
         .route("/api/documents", get(list_documents))
         .route("/api/documents/{id}/file", get(document_file))
@@ -440,17 +447,23 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE start_at >= ?) AS events_upcoming,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')) AS tasks_open,
+           (SELECT count(*) FROM events WHERE start_at >= ? AND hidden = 0 AND archived = 0
+             AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
+             AND trashed_at IS NULL AND purged = 0) AS tasks_open,
+           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
+             AND trashed_at IS NULL AND purged = 0
              AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue",
+             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue,
+           0 AS past_events, 0 AS trash",
     )
     .bind(&now)
     .bind(&now)
     .bind(&now)
     .fetch_one(&state.pool)
     .await?;
+    let mut totals = totals;
+    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool).await.map_err(AppError::internal)?;
 
     let by_category: Vec<CountRow> = sqlx::query_as(
         "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
@@ -518,7 +531,11 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
         recent,
         last_runs,
     };
+    let (past_events, trash_count) = (dashboard.totals.past_events, dashboard.totals.trash);
     let mut value = serde_json::to_value(dashboard).map_err(AppError::internal)?;
+    // Badges for the nav (also in `totals`).
+    value["past_events"] = json!(past_events);
+    value["trash"] = json!(trash_count);
     let (settings, last, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     value["sync"] = json!({
@@ -556,17 +573,23 @@ async fn stats(State(state): State<AppState>, Query(q): Query<StatsQuery>) -> Re
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE start_at >= ?) AS events_upcoming,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')) AS tasks_open,
+           (SELECT count(*) FROM events WHERE start_at >= ? AND hidden = 0 AND archived = 0
+             AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
+             AND trashed_at IS NULL AND purged = 0) AS tasks_open,
+           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
+             AND trashed_at IS NULL AND purged = 0
              AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue",
+             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue,
+           0 AS past_events, 0 AS trash",
     )
     .bind(&now)
     .bind(&now)
     .bind(&now)
     .fetch_one(&state.pool)
     .await?;
+    let mut totals = totals;
+    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool).await.map_err(AppError::internal)?;
 
     let by_category: Vec<CountRow> = sqlx::query_as(
         "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
@@ -892,11 +915,31 @@ pub(crate) async fn cancel_pending_task_reminders(
     Ok(())
 }
 
-async fn list_documents(State(state): State<AppState>) -> Result<Json<Vec<Value>>, AppError> {
-    let rows: Vec<Document> =
-        sqlx::query_as("SELECT * FROM documents ORDER BY created_at DESC LIMIT 300")
-            .fetch_all(&state.pool)
-            .await?;
+#[derive(Deserialize)]
+struct DocumentQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+    q: Option<String>,
+    /// Source id.
+    source: Option<i64>,
+}
+
+async fn list_documents(
+    State(state): State<AppState>,
+    Query(q): Query<DocumentQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> =
+        sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
+    if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        let like = format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        qb.push(" AND d.title LIKE ").push_bind(like).push(" ESCAPE '\\'");
+    }
+    if let Some(source) = q.source {
+        qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ").push_bind(source).push(")");
+    }
+    qb.push(" ORDER BY d.created_at DESC, d.id DESC LIMIT ").push_bind(q.limit.unwrap_or(1000).clamp(1, 5000));
+    qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
+    let rows: Vec<Document> = qb.build_query_as().fetch_all(&state.pool).await?;
     let library = state.enrichment.library();
     let documents = rows
         .into_iter()
@@ -1563,7 +1606,7 @@ async fn calendar_feed(
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
-    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 ORDER BY start_at")
+    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at")
         .fetch_all(&state.pool)
         .await?;
     let mut events = Vec::new();

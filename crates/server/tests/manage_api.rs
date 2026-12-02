@@ -167,10 +167,12 @@ async fn task_crud_with_rich_fields() {
     assert_eq!((cleared["due_at"].clone(), cleared["category"].clone()), (Value::Null, Value::Null));
     app.bad("PATCH", &format!("/api/tasks/{id}"), json!({"priority":9})).await;
 
-    // DELETE: manual yes, synced no.
+    // DELETE moves to the trash.
     sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (500, 'Synchro', 'source')").execute(&app.state.pool).await.unwrap();
-    assert!(app.bad("DELETE", "/api/tasks/500", json!({})).await.contains("synchronisée"));
+    // Any task can be trashed (restorable); only "delete for good" differs by origin.
+    assert_eq!(app.ok("DELETE", "/api/tasks/500", None).await["trashed"], true);
     app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
+    app.ok("DELETE", &format!("/api/trash/task/{id}"), None).await;
     assert_eq!(app.call("PATCH", &format!("/api/tasks/{id}"), Some(json!({"title":"x"}))).await.0, StatusCode::NOT_FOUND);
 }
 
@@ -321,7 +323,9 @@ async fn manual_events_crud_and_recurring_expansion() {
     let p = app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"title":"Piano","rrule":null,"location":null}))).await;
     assert_eq!((p["title"].as_str(), p["rrule"].clone(), p["location"].clone()), (Some("Piano"), Value::Null, Value::Null));
 
-    app.ok("DELETE", &format!("/api/events/{id}"), None).await;
+    assert_eq!(app.ok("DELETE", &format!("/api/events/{id}"), None).await["trashed"], true);
+    assert!(app.ok("GET", &format!("/api/events/{id}"), None).await["trashed_at"].is_string());
+    app.ok("DELETE", &format!("/api/trash/event/{id}"), None).await;
     assert_eq!(app.call("GET", &format!("/api/events/{id}"), None).await.0, StatusCode::NOT_FOUND);
 }
 
@@ -335,7 +339,9 @@ async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() 
         .unwrap();
     let msg = app.bad("PATCH", "/api/events/7", json!({"title":"Autre"})).await;
     assert!(msg.contains("synchronisé"));
-    app.bad("DELETE", "/api/events/7", json!({})).await;
+    // A synced event can be trashed too (restorable).
+    assert_eq!(app.ok("DELETE", "/api/events/7", None).await["trashed"], true);
+    app.ok("POST", "/api/trash/event/7/restore", None).await;
     let p = app.ok("PATCH", "/api/events/7", Some(json!({"note":"Prendre la calculatrice","reminder_minutes":60,"color":"#00aa00"}))).await;
     assert_eq!((p["note"].as_str(), p["reminder_minutes"].as_i64(), p["editable"].as_bool()), (Some("Prendre la calculatrice"), Some(60), Some(false)));
 
@@ -410,6 +416,7 @@ async fn tasks_link_to_events() {
     assert_eq!(ids(&linked), vec![task]);
     assert_eq!(ids(&app.ok("GET", &format!("/api/tasks?event_id={ev}"), None).await), vec![task]);
     app.ok("DELETE", &format!("/api/events/{ev}"), None).await;
+    app.ok("DELETE", &format!("/api/trash/event/{ev}"), None).await;
     let t = app.ok("GET", "/api/tasks", None).await;
     assert_eq!(t[0]["event_id"], Value::Null);
 }
