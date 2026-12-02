@@ -1,4 +1,6 @@
 mod enrichment;
+mod events;
+mod tasks;
 
 use anyhow::Context;
 use axum::body::Body;
@@ -8,7 +10,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
@@ -17,6 +19,7 @@ use helix_core::config::Config;
 use helix_core::config::NotificationSettingsPatch;
 use helix_core::db;
 use helix_core::notifications;
+use helix_core::schedule;
 use helix_core::models::{
     Annotation, Category, CountRow, Dashboard, DayRow, Document, Event, Item, Note, Notification,
     Source, SyncRun, Task, Totals, User,
@@ -192,10 +195,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/stats", get(stats))
         .route("/api/items", get(list_items))
         .route("/api/items/{id}", get(get_item).patch(patch_item))
-        .route("/api/events", get(list_events))
-        .route("/api/tasks", get(list_tasks).post(create_task))
-        .route("/api/tasks/{id}", patch(update_task))
+        .route("/api/events", get(events::list).post(events::create))
+        .route("/api/events/{id}", get(events::get).patch(events::update).delete(events::delete))
+        .route("/api/events/{id}/tasks", get(events::linked_tasks))
+        .route("/api/tasks", get(tasks::list).post(tasks::create))
+        .route("/api/tasks/tags", get(tasks::tags))
+        .route("/api/tasks/{id}", get(tasks::get).patch(tasks::update).delete(tasks::delete))
         .route("/api/tasks/{id}/action", post(task_action))
+        .route("/api/tasks/{id}/checklist", post(tasks::check_add))
+        .route("/api/tasks/{id}/checklist/order", put(tasks::check_order))
+        .route("/api/tasks/{id}/checklist/{item_id}", patch(tasks::check_update).delete(tasks::check_delete))
+        .route("/api/sync/settings", get(get_sync_settings).put(put_sync_settings))
         .route("/api/documents", get(list_documents))
         .route("/api/documents/{id}/file", get(document_file))
         .route("/api/notes", get(list_notes).post(create_note))
@@ -419,7 +429,7 @@ async fn readiness_report(
     ))
 }
 
-async fn dashboard(State(state): State<AppState>) -> Result<Json<Dashboard>, AppError> {
+async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let now = Utc::now().to_rfc3339();
     let totals: Totals = sqlx::query_as(
         "SELECT
@@ -494,7 +504,7 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Dashboard>, App
             .fetch_all(&state.pool)
             .await?;
 
-    Ok(Json(Dashboard {
+    let dashboard = Dashboard {
         totals,
         by_category,
         by_source,
@@ -504,7 +514,17 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Dashboard>, App
         overdue,
         recent,
         last_runs,
-    }))
+    };
+    let mut value = serde_json::to_value(dashboard).map_err(AppError::internal)?;
+    let (settings, last, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
+    let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    value["sync"] = json!({
+        "last_sync_at": last.map(fmt),
+        "next_sync_at": fmt(next),
+        "mode": settings.mode,
+        "interval_minutes": settings.interval_minutes,
+    });
+    Ok(Json(value))
 }
 
 #[derive(Deserialize)]
@@ -648,7 +668,7 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<i64>) -> Result<
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
-    let tasks: Vec<Task> = sqlx::query_as(&format!("{TASK_SELECT} WHERE item_id = ? ORDER BY id"))
+    let tasks: Vec<Task> = sqlx::query_as(&format!("{} WHERE item_id = ? ORDER BY id", tasks::TASK_SELECT))
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
@@ -685,316 +705,33 @@ async fn patch_item(
 }
 
 #[derive(Deserialize)]
-struct RangeQuery {
-    from: Option<String>,
-    to: Option<String>,
-}
-
-async fn list_events(
-    State(state): State<AppState>,
-    Query(q): Query<RangeQuery>,
-) -> Result<Json<Vec<Value>>, AppError> {
-    let from = q.from.unwrap_or_else(|| (Utc::now() - Duration::days(30)).to_rfc3339());
-    let to = q.to.unwrap_or_else(|| (Utc::now() + Duration::days(120)).to_rfc3339());
-    let rows: Vec<Event> = sqlx::query_as(
-        "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, category, labels,
-         created_at,
-         coalesce(description, (SELECT body_md FROM items WHERE items.id = events.item_id)) AS description
-         FROM events WHERE start_at >= ? AND start_at <= ? ORDER BY start_at",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_all(&state.pool)
-    .await?;
-    let library = state.enrichment.library();
-    let events = rows
-        .into_iter()
-        .map(|event| {
-            let extra = library.event(&event.title, event.description.as_deref());
-            let mut value = serde_json::to_value(&event).unwrap_or_else(|_| json!({}));
-            if let Value::Object(map) = &mut value {
-                map.insert("note_title".into(), json!(extra.note_title));
-                map.insert("note_excerpt".into(), json!(extra.note_excerpt));
-                map.insert("module".into(), json!(extra.module));
-                map.insert("module_label".into(), json!(extra.module_label));
-            }
-            value
-        })
-        .collect();
-    Ok(Json(events))
-}
-
-#[derive(Deserialize)]
-struct TaskListQuery {
-    view: Option<String>,
-}
-
-/// Task columns with the description fallback: NULL means "not set" (show the
-/// linked item's body), '' means "cleared by the user" (show nothing).
-/// Explicit list so `description` is not doubled.
-const TASK_SELECT: &str = "SELECT id, item_id, title, due_at, remind_at, done_at, priority,
-    category, labels, status, created_at, managed_by_source,
-    CASE WHEN tasks.description IS NULL
-         THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
-         ELSE NULLIF(tasks.description, '') END AS description
-    FROM tasks";
-
-const DESCRIPTION_MAX: usize = 4000;
-
-/// Trims a description; blank means "no description".
-fn clean_description(raw: Option<&str>) -> Result<Option<String>, AppError> {
-    match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s) if s.chars().count() > DESCRIPTION_MAX => {
-            Err(AppError::bad("la description ne peut pas dépasser 4000 caractères"))
-        }
-        other => Ok(other.map(str::to_string)),
-    }
-}
-
-async fn list_tasks(
-    State(state): State<AppState>,
-    Query(q): Query<TaskListQuery>,
-) -> Result<Json<Vec<Task>>, AppError> {
-    let filter = match q.view.as_deref().unwrap_or("active") {
-        "active" => {
-            "status IN ('open', 'late') AND (remind_at IS NULL OR julianday(remind_at) <= julianday('now'))"
-        }
-        "review" => {
-            "status = 'open' AND due_at IS NOT NULL AND julianday(due_at) < julianday('now')
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday('now'))"
-        }
-        "late" => {
-            "status = 'late' AND (remind_at IS NULL OR julianday(remind_at) <= julianday('now'))"
-        }
-        "reminders" => {
-            "status IN ('open', 'late') AND remind_at IS NOT NULL AND julianday(remind_at) > julianday('now')"
-        }
-        "done" => "status = 'done'",
-        "dismissed" => "status = 'dismissed'",
-        "history" => "status IN ('done', 'dismissed')",
-        "all" => "1 = 1",
-        _ => return Err(AppError::bad("filtre de tâches invalide")),
-    };
-    // A due date that has passed moves the task out of the "À décider" queue:
-    // overdue tasks become "late" ("En retard · conservées") so the review
-    // view stays clear while the task stays visible and remindable.
-    sqlx::query(
-        "UPDATE tasks SET status = 'late'
-         WHERE status = 'open' AND due_at IS NOT NULL
-           AND julianday(due_at) < julianday('now')",
-    )
-    .execute(&state.pool)
-    .await?;
-    let sql = format!(
-        "{TASK_SELECT} WHERE {filter}
-         ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, julianday(due_at), id
-         LIMIT 300"
-    );
-    let rows: Vec<Task> = sqlx::query_as(&sql).fetch_all(&state.pool).await?;
-    Ok(Json(rows))
-}
-
-#[derive(Deserialize)]
-struct TaskCreate {
-    title: String,
-    due_at: Option<String>,
-    item_id: Option<i64>,
-    category: Option<String>,
-    priority: Option<i64>,
-    description: Option<String>,
-}
-
-async fn create_task(
-    State(state): State<AppState>,
-    Json(req): Json<TaskCreate>,
-) -> Result<Response, AppError> {
-    let title = req.title.trim();
-    if title.is_empty() || title.chars().count() > 240 {
-        return Err(AppError::bad("le titre doit contenir de 1 à 240 caractères"));
-    }
-    let priority = req.priority.unwrap_or(0);
-    if !(0..=5).contains(&priority) {
-        return Err(AppError::bad("la priorité doit être comprise entre 0 et 5"));
-    }
-    let due_at = req.due_at.as_deref().map(parse_task_due).transpose()?;
-    let category = req.category.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let description = clean_description(req.description.as_deref())?;
-
-    if let Some(item_id) = req.item_id {
-        let exists: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM items WHERE id = ?")
-                .bind(item_id)
-                .fetch_optional(&state.pool)
-                .await?;
-        if exists.is_none() {
-            return Err(AppError::not_found());
-        }
-        let existing: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM tasks WHERE item_id = ? LIMIT 1")
-                .bind(item_id)
-                .fetch_optional(&state.pool)
-                .await?;
-        if existing.is_some() {
-            return Err(AppError::bad("cet élément possède déjà une tâche"));
-        }
-    }
-
-    let id = sqlx::query(
-        "INSERT INTO tasks
-         (item_id, title, due_at, priority, category, description, status, managed_by_source)
-         VALUES (?, ?, ?, ?, ?, ?, 'open', 0)",
-    )
-    .bind(req.item_id)
-    .bind(title)
-    .bind(due_at)
-    .bind(priority)
-    .bind(category)
-    .bind(description)
-    .execute(&state.pool)
-    .await?
-    .last_insert_rowid();
-
-    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
-    let _ = state.tx.send("refresh".into());
-    Ok((StatusCode::CREATED, Json(task)).into_response())
-}
-
-#[derive(Deserialize)]
-struct TaskPatch {
-    title: Option<String>,
-    due_at: Option<Option<String>>,
-    category: Option<Option<String>>,
-    priority: Option<i64>,
-    // Plain Option<Option<_>> reads `null` as "absent"; this keeps it as "clear".
-    #[serde(default, deserialize_with = "double_option")]
-    description: Option<Option<String>>,
-}
-
-fn double_option<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(d).map(Some)
-}
-
-async fn update_task(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-    Json(p): Json<TaskPatch>,
-) -> Result<Json<Task>, AppError> {
-    let current: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(AppError::not_found)?;
-    if !matches!(current.status.as_str(), "open" | "late") {
-        return Err(AppError::bad("seules les tâches actives peuvent être modifiées"));
-    }
-
-    let title = p.title.map(|value| {
-        let value = value.trim().to_string();
-        value
-    });
-    if title.as_ref().is_some_and(|s| s.is_empty() || s.chars().count() > 240) {
-        return Err(AppError::bad("le titre doit contenir de 1 à 240 caractères"));
-    }
-    if p.priority.is_some_and(|n| !(0..=5).contains(&n)) {
-        return Err(AppError::bad("la priorité doit être comprise entre 0 et 5"));
-    }
-    let due_changed = p.due_at.is_some();
-    let due_at = p
-        .due_at
-        .flatten()
-        .as_deref()
-        .map(parse_task_due)
-        .transpose()?;
-    let category_changed = p.category.is_some();
-    let category = p.category.flatten();
-    // A description edit alone keeps the task managed by its source.
-    let description_changed = p.description.is_some();
-    // An explicit clear (null or blank) is stored as '' so the item body does not come back.
-    let description = match p.description {
-        Some(raw) => Some(clean_description(raw.as_deref())?.unwrap_or_default()),
-        None => None,
-    };
-    let user_edited = title.is_some()
-        || due_changed
-        || category_changed
-        || p.priority.is_some();
-
-    sqlx::query(
-        "UPDATE tasks SET
-           title = coalesce(?, title),
-           due_at = CASE WHEN ? THEN ? ELSE due_at END,
-           category = CASE WHEN ? THEN ? ELSE category END,
-           description = CASE WHEN ? THEN ? ELSE description END,
-           priority = coalesce(?, priority),
-           status = CASE WHEN ? THEN 'open' ELSE status END,
-           done_at = CASE WHEN ? THEN NULL ELSE done_at END,
-           remind_at = CASE WHEN ? THEN NULL ELSE remind_at END,
-           managed_by_source = CASE WHEN ? THEN 0 ELSE managed_by_source END
-         WHERE id = ?",
-    )
-    .bind(title)
-    .bind(due_changed)
-    .bind(due_at)
-    .bind(category_changed)
-    .bind(category)
-    .bind(description_changed)
-    .bind(description)
-    .bind(p.priority)
-    .bind(due_changed)
-    .bind(due_changed)
-    .bind(due_changed)
-    .bind(user_edited)
-    .bind(id)
-    .execute(&state.pool)
-    .await?;
-    if due_changed {
-        cancel_pending_task_reminders(&state.pool, id).await?;
-    }
-
-    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
-    let _ = state.tx.send("refresh".into());
-    Ok(Json(task))
-}
-
-#[derive(Deserialize)]
 struct TaskActionRequest {
     action: String,
     due_at: Option<String>,
+    /// For `snooze`: an exact time to be reminded at...
     remind_at: Option<String>,
+    /// ...or a preset: 1h | evening | tomorrow | monday.
+    #[serde(default)]
+    preset: Option<String>,
 }
 
 async fn task_action(
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(req): Json<TaskActionRequest>,
-) -> Result<Json<Task>, AppError> {
-    let current: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
+) -> Result<Json<Value>, AppError> {
+    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
 
+    let mut next_task_id = None;
     match req.action.as_str() {
         "complete" => {
             if current.status != "done" {
                 require_active_task(&current)?;
-                sqlx::query(
-                    "UPDATE tasks SET status = 'done',
-                     done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
-                )
-                .bind(id)
-                .execute(&state.pool)
-                .await?;
-                cancel_pending_task_reminders(&state.pool, id).await?;
+                next_task_id = tasks::complete(&state.pool, state.notifier.timezone(), id).await?;
             }
         }
         "keep_overdue" => {
@@ -1045,17 +782,22 @@ async fn task_action(
         }
         "snooze" => {
             require_active_task(&current)?;
-            let raw = req
-                .remind_at
-                .as_deref()
-                .ok_or_else(|| AppError::bad("choisis quand te le rappeler"))?;
-            let remind_at = parse_task_due(raw)?;
-            let remind = DateTime::parse_from_rfc3339(&remind_at)
-                .map_err(|_| AppError::bad("date de rappel invalide"))?
-                .with_timezone(&Utc);
+            // Remind later: the original due date is kept, the task leaves the
+            // active lists until `remind_at`.
+            let remind = match (req.preset.as_deref(), req.remind_at.as_deref()) {
+                (Some(preset), _) => {
+                    let tz = state.notifier.timezone();
+                    tasks::Snooze::parse(preset)?.target(Utc::now(), tz)
+                }
+                (None, Some(raw)) => DateTime::parse_from_rfc3339(&parse_task_due(raw)?)
+                    .map_err(|_| AppError::bad("date de rappel invalide"))?
+                    .with_timezone(&Utc),
+                (None, None) => return Err(AppError::bad("choisis quand te le rappeler")),
+            };
             if remind <= Utc::now() {
                 return Err(AppError::bad("le rappel doit être dans le futur"));
             }
+            let remind_at = remind.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             let next_status = if current.status == "open"
                 && task_is_overdue(current.due_at.as_deref())
             {
@@ -1079,15 +821,33 @@ async fn task_action(
                 .await?;
             cancel_pending_task_reminders(&state.pool, id).await?;
         }
+        "reopen" => {
+            // Done or dismissed → open again. Already-active tasks are a no-op.
+            // A repeating task's next occurrence (if any) is kept.
+            if matches!(current.status.as_str(), "done" | "dismissed") {
+                // A source task whose item still exists follows its source
+                // again (title/date updates), like before it was closed.
+                sqlx::query(
+                    "UPDATE tasks SET status = 'open', done_at = NULL,
+                     managed_by_source = CASE
+                         WHEN origin = 'source' AND item_id IS NOT NULL
+                              AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
+                         THEN 1 ELSE managed_by_source END,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+                )
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
+            }
+        }
         _ => return Err(AppError::bad("action de tâche invalide")),
     }
 
-    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
+    let task = tasks::load(&state.pool, state.notifier.timezone(), id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(task))
+    let mut value = serde_json::to_value(task).map_err(AppError::internal)?;
+    value["next_task_id"] = json!(next_task_id);
+    Ok(Json(value))
 }
 
 fn require_active_task(task: &Task) -> Result<(), AppError> {
@@ -1098,7 +858,7 @@ fn require_active_task(task: &Task) -> Result<(), AppError> {
     }
 }
 
-fn parse_task_due(raw: &str) -> Result<String, AppError> {
+pub(crate) fn parse_task_due(raw: &str) -> Result<String, AppError> {
     let date = DateTime::parse_from_rfc3339(raw)
         .map_err(|_| AppError::bad("date invalide : utilise une date ISO avec fuseau"))?;
     Ok(date
@@ -1112,7 +872,7 @@ fn task_is_overdue(due_at: Option<&str>) -> bool {
         .is_some_and(|due| due.with_timezone(&Utc) < Utc::now())
 }
 
-async fn cancel_pending_task_reminders(
+pub(crate) async fn cancel_pending_task_reminders(
     pool: &SqlitePool,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
@@ -1313,7 +1073,41 @@ fn running_json() -> Value {
 }
 
 async fn list_sources(State(state): State<AppState>) -> Result<Json<Vec<SourceView>>, AppError> {
-    Ok(Json(manage::list_views(&state.pool).await?))
+    let mut views = manage::list_views(&state.pool).await?;
+    let (_, _, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
+    for v in &mut views {
+        v.next_sync_at = v.enabled.then(|| next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    }
+    Ok(Json(views))
+}
+
+async fn sync_settings_json(state: &AppState) -> Result<Value, AppError> {
+    let (settings, last, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
+    let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    Ok(json!({
+        "settings": settings,
+        "status": {
+            "last_full_sync_at": last.map(fmt),
+            "next_sync_at": fmt(next),
+            "running": state.engine.is_syncing(),
+        }
+    }))
+}
+
+async fn get_sync_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    Ok(Json(sync_settings_json(&state).await?))
+}
+
+async fn put_sync_settings(
+    State(state): State<AppState>,
+    body: Result<Json<schedule::SyncSettingsPatch>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Json(patch) = body.map_err(|_| AppError::bad("réglages de synchronisation invalides"))?;
+    let current = schedule::load_settings(&state.pool, &state.cfg.sync).await?;
+    let next = current.patched(patch).map_err(AppError::bad)?;
+    schedule::save_settings(&state.pool, &next).await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(sync_settings_json(&state).await?))
 }
 
 async fn source_folders(State(state): State<AppState>) -> Json<Value> {
@@ -1651,7 +1445,7 @@ async fn notification_action(
             message: "lien expiré ou déjà utilisé : ouvre Helix".into(),
         });
     };
-    let task: Option<Task> = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
+    let task: Option<Task> = sqlx::query_as(&format!("{} WHERE id = ?", tasks::TASK_SELECT))
         .bind(task_id)
         .fetch_optional(&state.pool)
         .await?;
@@ -1661,40 +1455,24 @@ async fn notification_action(
     require_active_task(&task)?;
     let message = match action.as_str() {
         notifications::ACTION_COMPLETE => {
-            sqlx::query(
-                "UPDATE tasks SET status = 'done',
-                 done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
-            )
-            .bind(task_id)
-            .execute(&state.pool)
-            .await?;
+            tasks::complete(&state.pool, state.notifier.timezone(), task_id).await?;
             format!("Terminé : {}", task.title)
         }
         notifications::ACTION_POSTPONE => {
-            let next = postponed_due(task.due_at.as_deref(), Utc::now(), state.notifier.timezone());
-            sqlx::query(
-                "UPDATE tasks SET due_at = ?, status = 'open', done_at = NULL,
-                 managed_by_source = 0 WHERE id = ?",
-            )
-            .bind(next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-            .bind(task_id)
-            .execute(&state.pool)
-            .await?;
-            // The user just acted on this task: don't push "Demain : …" a
-            // minute later. Burn the reminder key for the new date, if any.
             let tz = state.notifier.timezone();
-            let days = (next.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())
-                .num_days();
-            sqlx::query(
-                "INSERT OR IGNORE INTO notifications (task_id, kind, title, status, dedupe_key)
-                 VALUES (?, 'reminder', ?, 'skipped', ?)",
-            )
-            .bind(task_id)
-            .bind(format!("Reporté : {}", task.title))
-            .bind(format!("task:{task_id}:{}:{days}", next.date_naive()))
-            .execute(&state.pool)
-            .await?;
+            let next = postponed_due(task.due_at.as_deref(), Utc::now(), tz);
+            tasks::reschedule_to(&state.pool, tz, task_id, next).await?;
             format!("Reporté d'un jour : {}", task.title)
+        }
+        notifications::ACTION_SNOOZE_HOUR | notifications::ACTION_SNOOZE_TOMORROW => {
+            let tz = state.notifier.timezone();
+            let preset = if action == notifications::ACTION_SNOOZE_HOUR {
+                tasks::Snooze::Hour
+            } else {
+                tasks::Snooze::Tomorrow
+            };
+            tasks::reschedule_to(&state.pool, tz, task_id, preset.target(Utc::now(), tz)).await?;
+            format!("Reporté {} : {}", preset.label(), task.title)
         }
         _ => return Err(AppError::bad("action inconnue")),
     };
@@ -1759,14 +1537,26 @@ async fn stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// Compare secrets without an early exit on the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u64;
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as u64;
+    }
+    diff == 0 && !b.is_empty()
+}
+
 async fn calendar_feed(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Response, AppError> {
-    if token != state.cfg.calendar.token {
+    if !constant_time_eq(token.as_bytes(), state.cfg.calendar.token.as_bytes()) {
         return Err(AppError::not_found());
     }
-    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events ORDER BY start_at")
+    // Manual and synced events, except the ones hidden locally.
+    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 ORDER BY start_at")
         .fetch_all(&state.pool)
         .await?;
     let mut events = Vec::new();
@@ -1781,7 +1571,7 @@ async fn calendar_feed(
         events.push(helix_core::ics::IcsEvent {
             uid: e.uid,
             title: e.title,
-            description: None,
+            description: e.description,
             location: e.location,
             start: start.with_timezone(&Utc),
             end: end.map(|d| d.with_timezone(&Utc)),
@@ -1789,7 +1579,7 @@ async fn calendar_feed(
             rrule: e.rrule,
         });
     }
-    let body = helix_core::ics::calendar("Helix", &events);
+    let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
     Ok((
         [(header::CONTENT_TYPE, "text/calendar; charset=utf-8")],
         body,
@@ -1838,6 +1628,14 @@ async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constant_time_eq_matches_only_equal_secrets() {
+        assert!(constant_time_eq(b"abc123", b"abc123"));
+        assert!(!constant_time_eq(b"abc124", b"abc123"));
+        assert!(!constant_time_eq(b"abc", b"abc123"));
+        assert!(!constant_time_eq(b"", b""));
+    }
 
     fn utc(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)

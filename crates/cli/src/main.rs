@@ -131,30 +131,9 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
     let addr = cfg.bind_addr();
     let state = helix_server::build_state(cfg.clone()).await?;
 
-    // Wakes every minute and re-reads the cadence, so a change made in the
-    // settings applies without a restart. The clock starts at the beginning
-    // of the last sync; `sync_all` is awaited, so runs never overlap.
-    let engine = state.engine.clone();
-    let sync_pool = state.pool.clone();
-    let sync_cfg = cfg.sync.clone();
-    tokio::spawn(async move {
-        let mut last_start = std::time::Instant::now();
-        if sync_cfg.run_on_start {
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            last_start = std::time::Instant::now();
-            let _ = engine.sync_all().await;
-        }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tick.tick().await;
-            let minutes = db::effective_sync_interval(&sync_pool, &sync_cfg).await;
-            if last_start.elapsed() >= std::time::Duration::from_secs(minutes as u64 * 60) {
-                last_start = std::time::Instant::now();
-                let _ = engine.sync_all().await;
-            }
-        }
-    });
+    // Automatic sync: schedule from the UI (settings key `sync`), checked
+    // every 30 s; a first run shortly after boot when run_on_start is set.
+    tokio::spawn(helix_ingest::scheduler::run(state.engine.clone(), cfg.sync.run_on_start));
 
     // Notification worker: reminders 7/3/1, overdue push, daily digest,
     // then send what is due. Every minute so the digest is on time; each
@@ -315,6 +294,8 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             .with_context(|| format!("source {id} introuvable"))?;
         vec![(s.name.clone(), engine.sync_source(&s).await)]
     } else {
+        // A manual full sync counts for the schedule like an automatic one.
+        let _ = helix_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;
         engine.sync_all().await
     };
 

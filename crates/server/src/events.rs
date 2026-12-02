@@ -1,0 +1,507 @@
+//! Events: manual events CRUD, local fields on synced events, expansion of
+//! recurring series.
+
+use crate::tasks::{clean_category, nullable, TaskView};
+use crate::{AppError, AppState};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
+use chrono_tz::Tz;
+use helix_core::models::Event;
+use helix_core::recurrence::{to_utc, RRule};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EventView {
+    pub id: i64,
+    pub uid: String,
+    pub item_id: Option<i64>,
+    pub title: String,
+    pub start_at: String,
+    pub end_at: Option<String>,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub labels: Option<String>,
+    pub color: Option<String>,
+    pub rrule: Option<String>,
+    pub recurring: bool,
+    /// False when a synced RRULE is outside the supported subset: only the
+    /// first instance is listed and no reminder is sent.
+    pub rrule_supported: bool,
+    pub occurrence_start: String,
+    pub occurrence_end: Option<String>,
+    pub reminder_minutes: Option<i64>,
+    pub hidden: bool,
+    pub note: Option<String>,
+    pub manual: bool,
+    pub editable: bool,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+    /// Matching Obsidian note and school module (see `enrichment.rs`).
+    pub note_title: Option<String>,
+    pub note_excerpt: Option<String>,
+    pub module: Option<String>,
+    pub module_label: Option<String>,
+}
+
+fn utc(raw: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw).ok().map(|d| d.with_timezone(&Utc))
+}
+
+fn fmt(d: DateTime<Utc>) -> String {
+    d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, recurring: bool) -> EventView {
+    let rrule_supported = e.rrule.as_deref().is_none_or(|r| RRule::parse(r, chrono_tz::UTC).is_ok());
+    EventView {
+        id: e.id,
+        uid: e.uid.clone(),
+        item_id: e.item_id,
+        title: e.title.clone(),
+        start_at: e.start_at.clone(),
+        end_at: e.end_at.clone(),
+        all_day: e.all_day != 0,
+        location: e.location.clone(),
+        description: e.description.clone(),
+        category: e.category.clone(),
+        labels: e.labels.clone(),
+        color: e.color.clone(),
+        rrule: e.rrule.clone(),
+        recurring,
+        rrule_supported,
+        occurrence_start: fmt(occ_start),
+        occurrence_end: occ_end.map(fmt),
+        reminder_minutes: e.reminder_minutes,
+        hidden: e.hidden != 0,
+        note: e.note.clone(),
+        manual: e.manual != 0,
+        editable: e.manual != 0,
+        created_at: e.created_at.clone(),
+        updated_at: e.updated_at.clone(),
+        note_title: None,
+        note_excerpt: None,
+        module: None,
+        module_label: None,
+    }
+}
+
+/// The series itself (no expansion).
+fn series_view(e: &Event) -> EventView {
+    let start = utc(&e.start_at).unwrap_or_else(Utc::now);
+    view(e, start, e.end_at.as_deref().and_then(utc), e.rrule.is_some())
+}
+
+/// Occurrences of `e` overlapping `[from, to)`.
+pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: usize) -> Vec<EventView> {
+    let Some(start) = utc(&e.start_at) else { return Vec::new() };
+    let end = e.end_at.as_deref().and_then(utc);
+    let duration = end.map(|x| x - start).filter(|d| *d >= Duration::zero()).unwrap_or_else(Duration::zero);
+    let in_range = |s: DateTime<Utc>| s < to && s + duration.max(Duration::seconds(1)) > from;
+    match e.rrule.as_deref().map(|r| RRule::parse(r, tz)) {
+        Some(Ok(rule)) => rule
+            .occurrences(start, duration, tz, from, to, max)
+            .into_iter()
+            .map(|s| view(e, s, end.map(|_| s + duration), true))
+            .collect(),
+        // Unsupported synced rule: show the first instance only, flagged.
+        Some(Err(err)) => {
+            helix_core::recurrence::warn_unsupported_once(e.id, &err);
+            if in_range(start) { vec![view(e, start, end, true)] } else { Vec::new() }
+        }
+        None => {
+            if in_range(start) {
+                vec![view(e, start, end, e.rrule.is_some())]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct EventQuery {
+    from: Option<String>,
+    to: Option<String>,
+    #[serde(default)]
+    include_hidden: bool,
+}
+
+fn parse_bound(raw: Option<&str>, default: DateTime<Utc>, tz: Tz) -> Result<DateTime<Utc>, AppError> {
+    let Some(raw) = raw else { return Ok(default) };
+    if let Some(d) = utc(raw) {
+        return Ok(d);
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| to_utc(tz, d.and_time(NaiveTime::MIN)))
+        .ok_or_else(|| AppError::bad("date de filtre invalide"))
+}
+
+pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) -> Result<Json<Vec<EventView>>, AppError> {
+    let tz = state.notifier.timezone();
+    let from = parse_bound(q.from.as_deref(), Utc::now() - Duration::days(30), tz)?;
+    let to = parse_bound(q.to.as_deref(), Utc::now() + Duration::days(120), tz)?;
+    if to <= from {
+        return Err(AppError::bad("la fin de la période doit suivre son début"));
+    }
+    if to - from > Duration::days(800) {
+        return Err(AppError::bad("période trop longue (800 jours max)"));
+    }
+    // A synced event without its own description shows its item's body.
+    let rows: Vec<Event> = sqlx::query_as(
+        "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, category, labels,
+                created_at, color, reminder_minutes, hidden, note, manual, updated_at,
+                coalesce(description, (SELECT body_md FROM items WHERE items.id = events.item_id)) AS description
+         FROM events
+         WHERE (? OR hidden = 0)
+           AND julianday(start_at) < julianday(?)
+           AND (rrule IS NOT NULL OR julianday(coalesce(end_at, start_at)) >= julianday(?))
+         ORDER BY julianday(start_at)",
+    )
+    .bind(q.include_hidden)
+    .bind(to.to_rfc3339())
+    .bind(from.to_rfc3339())
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out: Vec<EventView> = Vec::new();
+    for e in &rows {
+        out.extend(expand(e, tz, from, to, 500));
+        if out.len() >= 3000 {
+            break;
+        }
+    }
+    out.sort_by(|a, b| a.occurrence_start.cmp(&b.occurrence_start).then(a.id.cmp(&b.id)));
+    out.truncate(3000);
+    let library = state.enrichment.library();
+    for v in &mut out {
+        let extra = library.event(&v.title, v.description.as_deref());
+        v.note_title = extra.note_title;
+        v.note_excerpt = extra.note_excerpt;
+        v.module = extra.module;
+        v.module_label = extra.module_label;
+    }
+    Ok(Json(out))
+}
+
+async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
+    sqlx::query_as("SELECT * FROM events WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(AppError::not_found)
+}
+
+pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<EventView>, AppError> {
+    Ok(Json(series_view(&fetch(&state.pool, id).await?)))
+}
+
+pub async fn linked_tasks(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Vec<TaskView>>, AppError> {
+    fetch(&state.pool, id).await?;
+    let ids: Vec<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE event_id = ? ORDER BY status, position, id")
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+    let mut out = Vec::new();
+    for (task_id,) in ids {
+        out.push(crate::tasks::load(&state.pool, state.notifier.timezone(), task_id).await?);
+    }
+    Ok(Json(out))
+}
+
+// ---------- validation ----------
+
+/// A start or end: ISO datetime, or `YYYY-MM-DD` (all-day, local midnight).
+fn parse_when(raw: &str, tz: Tz) -> Result<(DateTime<Utc>, bool), AppError> {
+    if let Some(d) = utc(raw) {
+        return Ok((d, false));
+    }
+    let d = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
+        .map_err(|_| AppError::bad("date invalide : ISO avec fuseau, ou AAAA-MM-JJ pour une journée entière"))?;
+    let at = to_utc(tz, d.and_time(NaiveTime::MIN)).ok_or_else(|| AppError::bad("date invalide"))?;
+    Ok((at, true))
+}
+
+/// Resolve start/end. For all-day events the end date is inclusive in the
+/// API and stored exclusive (next local midnight), like iCalendar.
+/// (start, end, all_day)
+type Span = (DateTime<Utc>, Option<DateTime<Utc>>, bool);
+
+fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result<Span, AppError> {
+    let (s, s_is_date) = parse_when(start, tz)?;
+    let all_day = all_day || s_is_date;
+    let e = match end {
+        Some(raw) => {
+            let (e, e_is_date) = parse_when(raw, tz)?;
+            Some(if all_day && e_is_date { e + Duration::days(1) } else { e })
+        }
+        None if all_day => Some(s + Duration::days(1)),
+        None => None,
+    };
+    if e.is_some_and(|e| e < s) {
+        return Err(AppError::bad("la fin doit être après le début"));
+    }
+    if e.is_some_and(|e| e - s > Duration::days(366)) {
+        return Err(AppError::bad("un événement dure au plus un an"));
+    }
+    Ok((s, e, all_day))
+}
+
+fn clean_title(raw: &str) -> Result<String, AppError> {
+    let t = raw.trim();
+    if t.is_empty() || t.chars().count() > 240 {
+        return Err(AppError::bad("le titre doit contenir de 1 à 240 caractères"));
+    }
+    Ok(t.to_string())
+}
+
+fn clean_text(raw: Option<String>, max: usize, what: &str) -> Result<Option<String>, AppError> {
+    let Some(v) = raw.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else { return Ok(None) };
+    if v.chars().count() > max {
+        return Err(AppError::bad(format!("{what} trop long ({max} caractères max)")));
+    }
+    Ok(Some(v))
+}
+
+fn clean_color(raw: Option<String>) -> Result<Option<String>, AppError> {
+    let Some(c) = raw.map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty()) else { return Ok(None) };
+    let ok = c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    if !ok {
+        return Err(AppError::bad("couleur invalide (format #rrggbb)"));
+    }
+    Ok(Some(c))
+}
+
+fn clean_reminder(m: Option<i64>) -> Result<Option<i64>, AppError> {
+    if m.is_some_and(|m| !(0..=10_080).contains(&m)) {
+        return Err(AppError::bad("rappel entre 0 minute et 7 jours avant"));
+    }
+    Ok(m)
+}
+
+fn clean_rrule(raw: Option<String>, tz: Tz) -> Result<Option<String>, AppError> {
+    let Some(r) = raw.filter(|r| !r.trim().is_empty()) else { return Ok(None) };
+    let rule = RRule::parse(&r, tz).map_err(AppError::bad)?;
+    Ok(Some(rule.to_rrule_string()))
+}
+
+// ---------- create ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventCreate {
+    title: String,
+    start_at: String,
+    #[serde(default)]
+    end_at: Option<String>,
+    #[serde(default)]
+    all_day: bool,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    rrule: Option<String>,
+    #[serde(default)]
+    reminder_minutes: Option<i64>,
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    body: Result<Json<EventCreate>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<EventView>), AppError> {
+    let Json(req) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let tz = state.notifier.timezone();
+    let title = clean_title(&req.title)?;
+    let (start, end, all_day) = resolve_span(&req.start_at, req.end_at.as_deref(), req.all_day, tz)?;
+    let uid = format!("manual-{}@helix", helix_core::config::random_hex(12));
+    let (id,): (i64,) = sqlx::query_as(
+        "INSERT INTO events
+         (uid, title, start_at, end_at, all_day, location, description, category, color, rrule,
+          reminder_minutes, manual, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+         RETURNING id",
+    )
+    .bind(uid)
+    .bind(title)
+    .bind(fmt(start))
+    .bind(end.map(fmt))
+    .bind(all_day)
+    .bind(clean_text(req.location, 200, "lieu")?)
+    .bind(clean_text(req.description, 20_000, "description")?)
+    .bind(clean_category(req.category)?)
+    .bind(clean_color(req.color)?)
+    .bind(clean_rrule(req.rrule, tz)?)
+    .bind(clean_reminder(req.reminder_minutes)?)
+    .fetch_one(&state.pool)
+    .await?;
+    let _ = state.tx.send("refresh".into());
+    Ok((StatusCode::CREATED, Json(series_view(&fetch(&state.pool, id).await?))))
+}
+
+// ---------- update ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventPatch {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    start_at: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    end_at: Option<Option<String>>,
+    #[serde(default)]
+    all_day: Option<bool>,
+    #[serde(default, deserialize_with = "nullable")]
+    location: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    category: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    rrule: Option<Option<String>>,
+    // Allowed on synced events too:
+    #[serde(default, deserialize_with = "nullable")]
+    color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    reminder_minutes: Option<Option<i64>>,
+    #[serde(default)]
+    hidden: Option<bool>,
+    #[serde(default, deserialize_with = "nullable")]
+    note: Option<Option<String>>,
+}
+
+impl EventPatch {
+    fn touches_synced_fields(&self) -> bool {
+        self.title.is_some()
+            || self.start_at.is_some()
+            || self.end_at.is_some()
+            || self.all_day.is_some()
+            || self.location.is_some()
+            || self.description.is_some()
+            || self.category.is_some()
+            || self.rrule.is_some()
+    }
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Result<Json<EventPatch>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<EventView>, AppError> {
+    let Json(p) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let current = fetch(&state.pool, id).await?;
+    if current.manual == 0 && p.touches_synced_fields() {
+        return Err(AppError::bad(
+            "événement synchronisé : seuls masquer, note, rappel et couleur sont modifiables",
+        ));
+    }
+    let tz = state.notifier.timezone();
+
+    // Recompute the span from the merged values so all-day stays coherent.
+    let span = if p.start_at.is_some() || p.end_at.is_some() || p.all_day.is_some() {
+        let all_day = p.all_day.unwrap_or(current.all_day != 0);
+        let start_raw = match (&p.start_at, all_day) {
+            (Some(s), _) => s.clone(),
+            (None, true) => utc(&current.start_at)
+                .map(|d| d.with_timezone(&tz).date_naive().to_string())
+                .unwrap_or_else(|| current.start_at.clone()),
+            (None, false) => current.start_at.clone(),
+        };
+        let end_raw = match &p.end_at {
+            Some(e) => e.clone(),
+            None if all_day && p.all_day.is_some() => None,
+            None => current.end_at.clone(),
+        };
+        Some(resolve_span(&start_raw, end_raw.as_deref(), all_day, tz)?)
+    } else {
+        None
+    };
+
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> =
+        sqlx::QueryBuilder::new("UPDATE events SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')");
+    if let Some(t) = p.title {
+        qb.push(", title = ").push_bind(clean_title(&t)?);
+    }
+    if let Some((s, e, all_day)) = span {
+        qb.push(", start_at = ").push_bind(fmt(s));
+        qb.push(", end_at = ").push_bind(e.map(fmt));
+        qb.push(", all_day = ").push_bind(all_day);
+    }
+    if let Some(v) = p.location {
+        qb.push(", location = ").push_bind(clean_text(v, 200, "lieu")?);
+    }
+    if let Some(v) = p.description {
+        qb.push(", description = ").push_bind(clean_text(v, 20_000, "description")?);
+    }
+    if let Some(v) = p.category {
+        qb.push(", category = ").push_bind(clean_category(v)?);
+    }
+    if let Some(v) = p.rrule {
+        qb.push(", rrule = ").push_bind(clean_rrule(v, tz)?);
+    }
+    if let Some(v) = p.color {
+        qb.push(", color = ").push_bind(clean_color(v)?);
+    }
+    if let Some(v) = p.reminder_minutes {
+        qb.push(", reminder_minutes = ").push_bind(clean_reminder(v)?);
+    }
+    if let Some(v) = p.hidden {
+        qb.push(", hidden = ").push_bind(v);
+    }
+    if let Some(v) = p.note {
+        qb.push(", note = ").push_bind(clean_text(v, 5_000, "note")?);
+    }
+    qb.push(" WHERE id = ").push_bind(id);
+    qb.build().execute(&state.pool).await?;
+    // Times, rule, reminder or visibility may have changed: the worker
+    // re-creates the right pending reminders on its next tick.
+    helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(series_view(&fetch(&state.pool, id).await?)))
+}
+
+pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
+    let current = fetch(&state.pool, id).await?;
+    if current.manual == 0 {
+        return Err(AppError::bad("événement synchronisé : masque-le au lieu de le supprimer"));
+    }
+    helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
+    sqlx::query("DELETE FROM events WHERE id = ?").bind(id).execute(&state.pool).await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TZ: Tz = chrono_tz::Europe::Zurich;
+
+    #[test]
+    fn all_day_end_is_inclusive_in_api_and_exclusive_in_storage() {
+        let (s, e, all_day) = resolve_span("2026-12-24", Some("2026-12-26"), false, TZ).unwrap();
+        assert!(all_day);
+        assert_eq!(fmt(s), "2026-12-23T23:00:00Z");
+        assert_eq!(e.map(fmt).unwrap(), "2026-12-26T23:00:00Z");
+        let (_, e1, _) = resolve_span("2026-12-24", None, false, TZ).unwrap();
+        assert_eq!(e1.map(fmt).unwrap(), "2026-12-24T23:00:00Z");
+        assert!(resolve_span("2026-12-24T10:00:00Z", Some("2026-12-24T09:00:00Z"), false, TZ).is_err());
+    }
+
+    #[test]
+    fn colors_are_strict() {
+        assert_eq!(clean_color(Some("#FF5268".into())).unwrap().as_deref(), Some("#ff5268"));
+        assert!(clean_color(Some("red".into())).is_err());
+        assert!(clean_color(Some("#12345".into())).is_err());
+    }
+}
