@@ -371,7 +371,10 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {    Json(jso
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
         "ntfy_configured": state.notifier.ntfy_configured(),
-        "sync_interval_minutes": db::effective_sync_interval(&state.pool, &state.cfg.sync).await,
+        "sync_interval_minutes": helix_core::schedule::load_settings(&state.pool, &state.cfg.sync)
+            .await
+            .map(|s| s.interval_minutes)
+            .unwrap_or(state.cfg.sync.interval_minutes),
     }))
 }
 
@@ -704,6 +707,24 @@ async fn patch_item(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Remind later: keep the due date, hide the task from the active lists until
+/// `remind` (a still-open overdue task becomes "late" so it leaves the inbox).
+async fn snooze_until(pool: &sqlx::SqlitePool, task: &Task, remind: DateTime<Utc>) -> Result<(), AppError> {
+    let status = if task.status == "open" && task_is_overdue(task.due_at.as_deref()) {
+        "late"
+    } else {
+        task.status.as_str()
+    };
+    sqlx::query("UPDATE tasks SET status = ?, remind_at = ? WHERE id = ?")
+        .bind(status)
+        .bind(remind.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .bind(task.id)
+        .execute(pool)
+        .await?;
+    cancel_pending_task_reminders(pool, task.id).await?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct TaskActionRequest {
     action: String,
@@ -797,21 +818,7 @@ async fn task_action(
             if remind <= Utc::now() {
                 return Err(AppError::bad("le rappel doit être dans le futur"));
             }
-            let remind_at = remind.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-            let next_status = if current.status == "open"
-                && task_is_overdue(current.due_at.as_deref())
-            {
-                "late"
-            } else {
-                current.status.as_str()
-            };
-            sqlx::query("UPDATE tasks SET status = ?, remind_at = ? WHERE id = ?")
-                .bind(next_status)
-                .bind(remind_at)
-                .bind(id)
-                .execute(&state.pool)
-                .await?;
-            cancel_pending_task_reminders(&state.pool, id).await?;
+            snooze_until(&state.pool, &current, remind).await?;
         }
         "cancel_reminder" => {
             require_active_task(&current)?;
@@ -1471,7 +1478,7 @@ async fn notification_action(
             } else {
                 tasks::Snooze::Tomorrow
             };
-            tasks::reschedule_to(&state.pool, tz, task_id, preset.target(Utc::now(), tz)).await?;
+            snooze_until(&state.pool, &task, preset.target(Utc::now(), tz)).await?;
             format!("Reporté {} : {}", preset.label(), task.title)
         }
         _ => return Err(AppError::bad("action inconnue")),

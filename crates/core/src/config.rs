@@ -119,8 +119,8 @@ impl Default for NotificationsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncConfig {
-    /// Full refresh cadence in minutes, always clamped to 15..=30. The
-    /// `sync_interval_minutes` setting (PUT /api/settings) overrides it.
+    /// Default full refresh cadence in minutes (15 min to 7 days). The `sync`
+    /// setting (PUT /api/sync/settings) overrides it.
     pub interval_minutes: i64,
     pub run_on_start: bool,
     /// Hard timeout per source, seconds.
@@ -135,7 +135,7 @@ impl Default for SyncConfig {
 
 /// Bounds of the sync cadence, in minutes.
 pub const SYNC_INTERVAL_MIN: i64 = 15;
-pub const SYNC_INTERVAL_MAX: i64 = 30;
+pub const SYNC_INTERVAL_MAX: i64 = 7 * 24 * 60;
 
 pub fn clamp_sync_interval(minutes: i64) -> i64 {
     minutes.clamp(SYNC_INTERVAL_MIN, SYNC_INTERVAL_MAX)
@@ -421,13 +421,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sync_interval_is_clamped_to_15_30_minutes() {
+    fn sync_interval_is_clamped_to_15_minutes_7_days() {
         assert_eq!(clamp_sync_interval(0), 15);
         assert_eq!(clamp_sync_interval(14), 15);
         assert_eq!(clamp_sync_interval(15), 15);
         assert_eq!(clamp_sync_interval(22), 22);
         assert_eq!(clamp_sync_interval(30), 30);
-        assert_eq!(clamp_sync_interval(99), 30);
+        assert_eq!(clamp_sync_interval(99), 99);
+        assert_eq!(clamp_sync_interval(99_999), SYNC_INTERVAL_MAX);
     }
 
     #[test]
