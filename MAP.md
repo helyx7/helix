@@ -1,0 +1,60 @@
+# MAP — Helix
+Updated: 2026-11-29 (deployed in Proxmox CT 101; UHD UI + notifications merged as `6b28fb7`; docs refreshed)
+
+## What it is
+Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
+
+## Run / build / test
+- check: `cargo check --workspace --all-targets` (must stay silent)
+- test: `cargo test --workspace`
+- run (dev): `cargo run -p helix-cli -- serve` (http://127.0.0.1:8787) or `npm run helix` (http://helix.localhost:8790)
+- build: `npm run build` = `cargo build --release -p helix-cli`
+- install as service: `./scripts/install.sh` (user service) or `./scripts/install.sh system` (system service, used on the server)
+- other scripts: `scripts/update.sh`, `scripts/backup.sh`, `scripts/first-run.sh`
+- readiness: `helix doctor`; CI: `.github/workflows/ci.yml`
+
+## Layout
+- `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness
+- `crates/core/migrations/` — append-only schema (never edit an applied file)
+- `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry; `src/reminders.rs` = reminders, digest, dispatcher
+- `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
+- `crates/server/` — axum API, sessions, SSE, ICS export; `src/dashboard.html` = PWA shell
+- `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
+- `crates/cli/src/main.rs` — `helix` binary (serve, user, source, sync, doctor, notify, connect)
+- `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`
+- `deploy/` — `helix.service` (system), `helix-user.service`, `Caddyfile`, `wg0.conf.example`
+- `docs/` — ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
+- `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
+
+## Where to change things
+- new source kind → `crates/ingest/src/sources/<kind>.rs` + `sources/mod.rs` (recipe: `docs/ADDING-A-SOURCE.md`)
+- DB schema → new `crates/core/migrations/000N_*.sql`
+- API route → `crates/server/src/lib.rs`
+- UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
+- notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
+- CLI command → `crates/cli/src/main.rs`
+- config keys → `crates/core/src/config.rs`
+
+## Live deployment
+- Proxmox CT 101 `helix` (Debian 13 LXC) at `192.168.1.51`, on host `pve` (`192.168.1.50`). Host docs: `~/tools/proxmox` (repo `helyx7/proxmox-homelab`).
+- HTTPS: https://pve.<tailnet>.ts.net (`tailscale serve` on the Proxmox host, tailnet only). LAN: http://192.168.1.51:8787.
+- Source `/root/helix` (read-only deploy key), binary `/usr/local/bin/helix`, unit `helix.service`, data + config `/srv/helix` (`config.toml`, `data/`).
+- Update (in the CT via `pct enter 101`):
+  1. snapshot first on the host: `pct snapshot 101 <name>`
+  2. `cd /root/helix && git pull && ./scripts/install.sh system`
+  3. `systemctl restart helix` (install.sh does not restart a running service yet)
+- Rollback: `pct rollback 101 <name>` (clean install snapshot: `helix-installed`).
+- PC notifications: `~/.local/bin/helix-notify` + user service `helix-notify` (ntfy subscriber).
+
+## Gotchas
+- No secrets in Git or docs: ntfy topic, tokens, passwords stay in `config.toml` / env on the server only.
+- `HELIX_PORT`, `HELIX_BASE_URL`, `HELIX_DATA_DIR` are never written back to `config.toml`.
+- Never expose 8787 publicly; no Tailscale Funnel (notification action endpoint must stay private).
+- PWA only installs over HTTPS (tailscale serve / Caddy), not `http://192.168.x.x`.
+- `notify-send` does not work from a system service: server uses ntfy only.
+- `helix user add` asks the password interactively; never pass it as an argument.
+- `gh` must be on account **helyx7**.
+
+## History & next
+- Session history + decisions: Obsidian `~/Note-Zoko/Work/Helix/Helix History.md` (this map is linked there as `Helix MAP.md`).
+- Open work: `~/Note-Zoko/Work/Helix/Helix Next.md`.

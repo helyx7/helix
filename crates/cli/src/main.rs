@@ -156,13 +156,19 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         }
     });
 
+    let stopper = state.clone();
     let app = helix_server::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .with_context(|| format!("binding {addr}"))?;
     tracing::info!("helix listening on http://{addr}");
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Close open SSE streams, otherwise graceful shutdown waits for
+            // every dashboard tab until systemd kills the process.
+            stopper.begin_shutdown();
+        })
         .await?;
     Ok(())
 }
