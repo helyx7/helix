@@ -1329,3 +1329,60 @@ dialog.palette { width: min(640px, calc(100vw - 24px)); margin: 12vh auto auto; 
 .task-card > .move-menu > summary { width: 32px; min-height: 32px; }
 kbd { white-space: nowrap; }
 .board-column-cards, .task-card, .task-card-head { min-width: 0; }
+
+/* ---------- Today timeline (impeccable layout + animate) ---------- */
+.tl-allday, .tl-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: var(--space-3); }
+.tl-allday .event-card { flex: 1 1 220px; }
+.tl-tray .agenda-task { flex: 0 1 auto; max-width: 100%; }
+.tl-grid { position: relative; margin-top: var(--space-2); padding-left: 56px; }
+.tl-hour { position: absolute; left: 0; width: 100%; transform: translateY(-50%); color: var(--faint); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; pointer-events: none; }
+.tl-hour::after { content: ""; position: absolute; left: 52px; right: 0; top: 50%; border-top: var(--hairline) solid var(--line-soft); }
+.tl-track { position: absolute; inset: 0 0 0 56px; }
+.tl-event { --hue: 350; position: absolute; display: grid; align-content: start; gap: 1px; overflow: hidden; padding: 6px 10px; border: 1px solid hsl(var(--hue) 32% 34%); border-radius: var(--radius-sm); background: hsl(var(--hue) 28% 13%); color: var(--text); text-align: start; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+.tl-event:hover { background: hsl(var(--hue) 30% 17%); border-color: hsl(var(--hue) 40% 46%); }
+.tl-event.is-past { opacity: .6; }
+.tl-event-time { color: hsl(var(--hue) 70% 82%); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; font-weight: 700; }
+.tl-event-title { overflow: hidden; font-size: var(--fs-sm); font-weight: 650; line-height: 1.3; text-overflow: ellipsis; }
+.tl-event-place { overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.tl-task { position: absolute; right: 4px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; max-width: 46%; min-height: 28px; padding: 2px 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text-soft); font-size: var(--fs-2xs); }
+.tl-task svg { flex: 0 0 auto; width: 14px; height: 14px; color: var(--warn); }
+.tl-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-task time { color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-task:hover { border-style: solid; color: var(--text); }
+/* The only red in the panel: where you are in the day. */
+.tl-now { position: absolute; left: -8px; right: 0; z-index: 3; height: 0; border-top: 2px solid var(--accent); pointer-events: none; transition: top .6s var(--ease); }
+.tl-now::before { content: ""; position: absolute; left: -4px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.tl-now span { position: absolute; right: 0; top: -22px; padding: 1px 6px; border-radius: var(--radius-xs); background: var(--accent); color: var(--accent-ink); font-size: var(--fs-2xs); font-weight: 750; font-variant-numeric: tabular-nums; }
+.tl-list { display: none; }
+.tl-now-row { position: relative; height: 2px; margin: var(--space-2) 0; background: var(--accent); }
+.tl-now-row span { position: absolute; left: 0; top: -10px; padding: 1px 6px; border-radius: var(--radius-xs); background: var(--accent); color: var(--accent-ink); font-size: var(--fs-2xs); font-weight: 750; }
+@media (max-width: 800px) {
+  .tl-grid { display: none; }
+  .tl-list { display: grid; }
+}
+
+/* Next class: live countdown; place in its own line. */
+.next-event.is-running { border-color: hsl(var(--hue) 40% 40%); }
+.next-event-place { display: flex; align-items: center; gap: 6px; margin: var(--space-1) 0 0; color: var(--text); font-size: var(--fs-md); font-weight: 640; }
+.next-event-place svg { width: 18px; height: 18px; color: var(--rose); }
+
+/* Snooze presets */
+.snooze-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.snooze-row button { min-height: 36px; padding: 4px 12px; border: 1px solid #715c38; border-radius: var(--radius-pill); background: #302819; color: #ffe0a1; font-size: var(--fs-xs); font-weight: 620; }
+.snooze-row button:hover { background: #3c321f; }
+.snooze-row button:disabled { opacity: .5; }
+.reschedule-form .snooze-row { flex: 1 1 100%; }
+@media (pointer: coarse) { .snooze-row button { min-height: var(--tap); } }
+
+/* Sheet footer: one main row, destructive choices behind an explained menu. */
+.sheet-foot { align-items: center; justify-content: space-between; }
+.sheet-foot-main { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.sheet-danger .move-menu-list { bottom: calc(100% + 6px); right: 0; min-width: 260px; }
+.sheet-danger .move-menu-list button { display: grid; gap: 2px; min-height: 52px; padding: 6px var(--space-3); }
+.sheet-danger .move-menu-list small { color: var(--faint); font-size: var(--fs-2xs); font-weight: 500; }
+.sheet-danger .source-remove { color: var(--danger-text); }
+
+/* Phone Today: decisions first; sync lives in the palette and Réglages. */
+@media (max-width: 800px) {
+  .today-intro .page-actions { display: none; }
+}

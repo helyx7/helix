@@ -358,7 +358,7 @@
           </div>
           <span class="topbar-actions">
             <button class="btn btn-icon btn-quiet" type="button" onclick="HelixUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
-            <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
+            <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelixUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
           </span>
         </header>
         <main class="app-main">
@@ -392,6 +392,7 @@
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
       bindShortcuts();
+      setInterval(() => { if (document.visibilityState === "visible") tickClock(); }, 30000);
       document.addEventListener("focusout", flushPendingRefresh);
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
       // Never lose a decision that is still inside its "Annuler" window.
@@ -438,7 +439,14 @@
     root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
+    const primary = root.querySelector("#topbarPrimary span");
+    if (primary) primary.textContent = view === "calendar" ? "Nouvel événement" : "Nouvelle tâche";
     refresh();
+  }
+
+  function primaryAction() {
+    if (state.view === "calendar") openEventDialog();
+    else openTaskComposer();
   }
 
   // quiet: background refresh (timer, SSE, after an action). No skeleton, scroll kept,
@@ -631,7 +639,8 @@
         </details>
       </div>
       <div class="reschedule-form" id="reschedule-${prefix}-${id}" hidden>
-        <label>Nouvelle échéance
+        <div class="snooze-row">${[["1h", "Dans 1 h"], ["evening", "Ce soir"], ["tomorrow", "Demain 8 h"], ["monday", "Lundi 8 h"]].map(([preset, label]) => `<button type="button" onclick="HelixUI.snoozeTask(${id},'${preset}',this,'${prefix}')">${label}</button>`).join("")}</div>
+        <label>Ou une date précise
         <input id="reschedule-date-${prefix}-${id}" type="datetime-local" value="${rescheduleDateValue(task.due_at)}">
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
@@ -754,6 +763,7 @@
 
       <div class="today-grid">
         <div class="today-primary">
+          ${nextEvent && isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
           <section class="panel ${needsDecision.length ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des tâches dont la date est passée.</p></div>
@@ -762,14 +772,7 @@
             <div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("") || `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}</div>
           </section>
 
-          <section class="panel" aria-labelledby="todayHeading">
-            <header class="panel-header">
-              <div><h2 class="panel-title" id="todayHeading">Aujourd'hui</h2><p class="panel-description">${dueToday.length + todayEvents.length} élément${dueToday.length + todayEvents.length === 1 ? "" : "s"} dans ton agenda.</p></div>
-              <span class="panel-count">${dueToday.length + todayEvents.length}</span>
-            </header>
-            <div class="list">${todayRows.map((row) => row.type === "task" ? taskRow(row.task) : eventRow(row.event, linkedItemIds)).join("") || `
-              <div class="empty-state"><strong>La journée est dégagée.</strong><p>Ajoute une tâche ou consulte ton calendrier pour préparer la suite.</p><button class="btn btn-small empty-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}</div>
-          </section>
+          ${dayTimeline(todayEvents, dueToday, linkedItemIds, now)}
 
           <section class="panel" aria-labelledby="weekHeading">
             <header class="panel-header">
@@ -781,7 +784,7 @@
         </div>
 
         <aside class="today-secondary">
-          ${nextEventPanel(nextEvent, now)}
+          ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
@@ -829,14 +832,109 @@
     return `${capitalize(new Intl.DateTimeFormat("fr-CH", { weekday: "long", day: "numeric", month: "short" }).format(start))} à ${timeLabel(start)}`;
   }
 
+  // Running now, or starting within 3 hours: the next class leads Today.
+  function isSoon(event, now) {
+    const start = new Date(occStart(event)).getTime();
+    return !event.all_day && start - now.getTime() < 3 * 3600000;
+  }
+
+  // Live label for the next event, refreshed by the clock tick without a re-render.
+  function countdownText(event, now = new Date()) {
+    const start = new Date(occStart(event));
+    const end = occEnd(event) ? new Date(occEnd(event)) : null;
+    if (!event.all_day && start <= now && end && end > now) return `En cours · finit à ${timeLabel(end)}`;
+    return relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, now);
+  }
+
   function nextEventPanel(event, now) {
     if (!event) return "";
-    return `<section class="panel next-event" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}Prochain événement</h2></div><span class="next-event-when">${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, now))}</span></header>
+    const running = countdownText(event, now).startsWith("En cours");
+    return `<section class="panel next-event ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : "Prochain cours"}</h2></div>
+        <span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(countdownText(event, now))}</span></header>
       <p class="next-event-title">${esc(event.title)}</p>
-      <p class="next-event-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>
-      <div class="settings-actions"><button class="btn btn-small" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></div>
+      ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
+      <p class="next-event-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")} · ${event.all_day ? "toute la journée" : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`}</p>
+      <div class="settings-actions"><button class="btn btn-small" type="button" onclick="HelixUI.openEventDialog(${Number(event.id)})">Détails</button><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></div>
     </section>`;
+  }
+
+  // ---------- Today timeline ----------
+  // Events as blocks on an hour axis, timed tasks at their hour, untimed tasks in
+  // an "À caser" tray, and a red "now" line (the only red in this panel).
+  const HOUR_PX = 56;
+  function dayTimeline(events, tasks, linkedItems, now) {
+    const timedEvents = events.filter((event) => !event.all_day);
+    const allDay = events.filter((event) => event.all_day);
+    const timedTasks = tasks.filter((task) => !task.due_all_day);
+    const tray = tasks.filter((task) => task.due_all_day);
+    const day = startOfLocalDay(now);
+    const minutesOf = (value) => Math.max(0, Math.round((new Date(value) - day) / 60000));
+    const starts = [...timedEvents.map((e) => minutesOf(occStart(e))), ...timedTasks.map((t) => minutesOf(t.due_at)), now.getHours() * 60];
+    const ends = [...timedEvents.map((e) => minutesOf(occEnd(e) || occStart(e)) + 30), ...timedTasks.map((t) => minutesOf(t.due_at) + 30), now.getHours() * 60 + 60];
+    const first = Math.min(8, Math.floor(Math.min(...starts) / 60));
+    const last = Math.min(24, Math.max(18, Math.ceil(Math.max(...ends) / 60)));
+    const top = (minutes) => ((minutes - first * 60) / 60) * HOUR_PX;
+    // Overlapping events share the width in lanes.
+    const placed = timedEvents
+      .map((event) => ({ event, start: minutesOf(occStart(event)), end: Math.max(minutesOf(occEnd(event) || occStart(event)), minutesOf(occStart(event)) + 30) }))
+      .sort((a, b) => a.start - b.start);
+    const lanes = [];
+    placed.forEach((item) => {
+      let lane = lanes.findIndex((laneEnd) => laneEnd <= item.start);
+      if (lane === -1) { lane = lanes.length; lanes.push(0); }
+      lanes[lane] = item.end;
+      item.lane = lane;
+    });
+    const laneCount = Math.max(1, lanes.length);
+    const count = timedEvents.length + allDay.length + tasks.length;
+    const hours = [];
+    for (let h = first; h <= last; h += 1) hours.push(`<span class="tl-hour" style="top:${top(h * 60)}px">${String(h).padStart(2, "0")}:00</span>`);
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const nowLine = nowMinutes >= first * 60 && nowMinutes <= last * 60
+      ? `<div class="tl-now" data-now-line data-first="${first}" style="top:${top(nowMinutes)}px"><span>${timeLabel(now)}</span></div>` : "";
+    const eventBlocks = placed.map(({ event, start, end, lane }) => `<button class="tl-event ${new Date(occEnd(event) || occStart(event)) < now ? "is-past" : ""}" type="button" style="--hue:${eventHue(event)};top:${top(start)}px;height:${Math.max(((end - start) / 60) * HOUR_PX - 4, 40)}px;left:calc(${(lane / laneCount) * 100}% + 2px);width:calc(${100 / laneCount}% - 4px)" onclick="HelixUI.openEventDialog(${Number(event.id)})">
+        <span class="tl-event-time">${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}</span>
+        <span class="tl-event-title">${esc(event.title)}</span>
+        ${event.location ? `<span class="tl-event-place">${esc(event.location)}</span>` : ""}
+      </button>`).join("");
+    const taskMarks = timedTasks.map((task) => `<button class="tl-task" type="button" style="top:${top(minutesOf(task.due_at)) - 14}px" onclick="HelixUI.openTaskDetail(${Number(task.id)})">${icons.check}<span>${esc(task.title)}</span><time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time></button>`).join("");
+    // Phone: the same day as a vertical list, with the "now" marker between items.
+    const rows = [
+      ...timedEvents.map((event) => ({ at: new Date(occStart(event)), html: eventRow(event, linkedItems) })),
+      ...timedTasks.map((task) => ({ at: new Date(task.due_at), html: taskRow(task) })),
+    ].sort((a, b) => a.at - b.at);
+    let nowPlaced = false;
+    const list = rows.map((row) => {
+      let html = "";
+      if (!nowPlaced && row.at > now) { html += `<div class="tl-now-row" aria-label="Maintenant, ${timeLabel(now)}"><span>${timeLabel(now)}</span></div>`; nowPlaced = true; }
+      return html + row.html;
+    }).join("") + (!nowPlaced && rows.length ? `<div class="tl-now-row"><span>${timeLabel(now)}</span></div>` : "");
+    return `<section class="panel day-panel" aria-labelledby="todayHeading">
+      <header class="panel-header">
+        <div><h2 class="panel-title" id="todayHeading">Ma journée</h2><p class="panel-description">${count ? `${plural(timedEvents.length + allDay.length, "événement")} · ${plural(tasks.length, "tâche")} aujourd’hui.` : "Rien de prévu aujourd’hui."}</p></div>
+        <span class="panel-count">${count}</span>
+      </header>
+      ${allDay.length ? `<div class="tl-allday">${allDay.map((event) => eventCard(event, linkedItems)).join("")}</div>` : ""}
+      ${tray.length ? `<div class="tl-tray" aria-label="À caser aujourd’hui"><span class="agenda-tasks-label">À caser</span>${tray.map(agendaTaskChip).join("")}</div>` : ""}
+      ${timedEvents.length || timedTasks.length
+        ? `<div class="tl-grid" style="height:${(last - first) * HOUR_PX + 8}px">${hours.join("")}<div class="tl-track">${eventBlocks}${taskMarks}${nowLine}</div></div>
+          <div class="tl-list list">${list}</div>`
+        : `<div class="empty-state"><strong>La journée est dégagée.</strong><p>Ajoute une tâche ou un événement pour la remplir.</p><button class="btn btn-small empty-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
+    </section>`;
+  }
+
+  // Moves the "now" line and countdowns every 30 s without re-rendering the page.
+  function tickClock() {
+    const now = new Date();
+    document.querySelectorAll("[data-now-line]").forEach((line) => {
+      const first = Number(line.dataset.first);
+      line.style.top = `${((now.getHours() * 60 + now.getMinutes() - first * 60) / 60) * HOUR_PX}px`;
+      line.querySelector("span").textContent = timeLabel(now);
+    });
+    document.querySelectorAll("[data-countdown]").forEach((node) => {
+      node.textContent = countdownText({ occurrence_start: node.dataset.countdown, occurrence_end: node.dataset.countdownEnd || null, all_day: node.dataset.allDay === "1" }, now);
+    });
   }
 
   function taskRowAction(task) {
@@ -991,8 +1089,8 @@
     const count = [filters.priority !== "", filters.category, filters.tag].filter(Boolean).length;
     const wide = window.matchMedia("(min-width: 801px)").matches;
     return `<div class="task-toolbar">
-      <label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher dans les tâches</span><input id="taskSearch" type="search" placeholder="Rechercher une tâche, une catégorie, une étiquette…" value="${esc(state.taskQuery)}"></label>
-      <details class="filters-disclosure" ${wide || count ? "open" : ""}><summary>Filtres${count ? ` (${count})` : ""}</summary>
+      <label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher dans les tâches</span><input id="taskSearch" type="search" placeholder="Rechercher…" value="${esc(state.taskQuery)}"></label>
+      <details class="filters-disclosure disclosure" ${wide || count ? "open" : ""}><summary>Filtres${count ? ` (${count})` : ""}</summary>
       <div class="task-toolbar-filters">
         <label class="form-field compact-field">Priorité<select data-task-filter="priority">${option("", "Toutes", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
         <label class="form-field compact-field">Catégorie<select data-task-filter="category">${option("", "Toutes", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
@@ -1391,6 +1489,23 @@
     else flushPendingRefresh();
   }
 
+  async function snoozeTask(id, preset, button, context) {
+    button.disabled = true;
+    try {
+      const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
+      if (context === "dialog" && document.getElementById("overdueDialog")?.open) {
+        await refresh({ quiet: true });
+        await updateOverdueDialog();
+      } else {
+        await refresh({ quiet: true });
+      }
+      toast(`Reportée : ${updated?.due_at ? formatDate(updated.due_at, { weekday: "long" }) : button.textContent}.`);
+    } catch (failure) {
+      button.disabled = false;
+      toast(failure.message);
+    }
+  }
+
   async function saveReschedule(id, prefix, button) {
     return taskAction(id, "reschedule", button, prefix);
   }
@@ -1485,6 +1600,7 @@
             <label class="form-field">Heure (facultative)<input name="due_time" type="time" value="${task.due_all_day ? "" : timeInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
           </div>
           ${editable ? dueShortcuts("sheet") : ""}
+          ${editable ? `<div class="snooze-row" aria-label="Reporter rapidement"><span class="agenda-tasks-label">Reporter</span>${[["1h", "Dans 1 h"], ["evening", "Ce soir 18:00"], ["tomorrow", "Demain 08:00"], ["monday", "Lundi 08:00"]].map(([preset, label]) => `<button type="button" data-snooze="${preset}">${label}</button>`).join("")}</div>` : ""}
         </section>
         <section class="sheet-section">
           <h3>Priorité</h3>
@@ -1501,15 +1617,21 @@
         ${caps.checklist ? checklistEditor(task) : ""}
         ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence" ${editable ? "" : "disabled"}>
           ${recurrenceOptions(task.recurrence)}
-        </select></label><p class="field-hint">Quand tu termines une tâche répétée, la suivante est créée avec la prochaine date.</p></section>` : ""}
+        </select></label>
+          ${task.recurrence ? `<label class="form-field">Compter à partir de<select name="recurrence_from" ${editable ? "" : "disabled"}><option value="due" ${task.recurrence.from !== "completion" ? "selected" : ""}>La date prévue (calendrier fixe)</option><option value="completion" ${task.recurrence.from === "completion" ? "selected" : ""}>Le jour où je la termine</option></select></label>` : ""}
+          <p class="field-hint">Quand tu termines une tâche répétée, la suivante est créée avec la prochaine date.</p></section>` : ""}
         <p class="form-error" id="taskSheetError" role="alert"></p>
         <p class="save-status" id="taskSheetStatus" role="status" aria-live="polite">Chaque modification s’enregistre automatiquement.</p>
       </div>
       <footer class="sheet-foot">
-        ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>Terminée</span></button>` : ""}
-        ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
-        ${editable ? '<button class="btn btn-quiet task-dismiss" type="button" data-sheet-action="dismiss">Retirer de Helix</button>' : ""}
-        ${task.deletable ? '<button class="btn btn-quiet source-remove" type="button" data-sheet-action="delete">Supprimer</button>' : ""}
+        <div class="sheet-foot-main">
+          ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>Terminée</span></button>` : `<button class="btn" type="button" data-sheet-action="reopen">${icons.sync}<span>Rouvrir</span></button>`}
+          ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
+        </div>
+        ${editable || task.deletable ? `<details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
+          ${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helix<small>La source reste intacte.</small></button>' : ""}
+          ${task.deletable ? '<button type="button" class="source-remove" data-sheet-action="delete">Supprimer définitivement<small>Efface la tâche et sa liste.</small></button>' : ""}
+        </div></details>` : ""}
       </footer>
     </form>`;
     document.body.appendChild(sheet);
@@ -1561,6 +1683,8 @@
         patch({ description: field.value.trim() || null });
       } else if (field.name === "recurrence") {
         patch({ recurrence: recurrenceFromChoice(field.value, task) });
+      } else if (field.name === "recurrence_from" && task.recurrence) {
+        patch({ recurrence: { ...task.recurrence, from: field.value } });
       }
     });
     form.addEventListener("submit", (event) => event.preventDefault());
@@ -1621,6 +1745,17 @@
       });
     };
     bindChecklist();
+    sheet.querySelectorAll("[data-snooze]").forEach((button) => button.addEventListener("click", async () => {
+      error.textContent = "";
+      try {
+        const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
+        sheet.close();
+        toast(`Reportée : ${updated?.due_at ? formatDate(updated.due_at, { weekday: "long" }) : button.textContent}.`);
+        refresh({ quiet: true });
+      } catch (failure) {
+        error.textContent = failure.message;
+      }
+    }));
     sheet.querySelector("[data-sheet-reschedule]")?.addEventListener("click", () => {
       const date = form.elements.due_date;
       date.scrollIntoView({ block: "center" });
@@ -1637,6 +1772,18 @@
           sheet.close();
           toast("Tâche supprimée.");
           refresh({ quiet: true });
+        } catch (failure) {
+          error.textContent = failure.message;
+        }
+        return;
+      }
+      if (action === "reopen") {
+        try {
+          await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "reopen" }) });
+          sheet.close();
+          toast("Tâche rouverte.");
+          refresh({ quiet: true });
+          setTimeout(() => openTaskDetail(task.id), 300);
         } catch (failure) {
           error.textContent = failure.message;
         }
@@ -1893,7 +2040,7 @@
 
   // ---------- Agenda: week grid (desktop) and day list (phone) ----------
   // Category colours are data, not decoration: a small fixed palette, hashed by name.
-  const CATEGORY_HUES = [350, 22, 42, 285, 205, 150];
+  const CATEGORY_HUES = [350, 12, 28, 42, 318, 285];
   function hexHue(hex) {
     const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
     if (!match) return null;
@@ -2022,7 +2169,7 @@
         <button type="button" aria-pressed="${mode === "week"}" onclick="HelixUI.setAgendaMode('week')">${icons.calendar}<span>Semaine</span></button>
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelixUI.setAgendaMode('list')">${icons.tasks}<span>Liste</span></button>
       </div>
-      ${caps.write ? `<button class="btn btn-primary" type="button" onclick="HelixUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
+      ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     const body = days.map(dayHtml).join("");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Agenda", "Cours, rendez-vous et échéances de la semaine. Transforme un événement en tâche quand une action est nécessaire.", actions)}
@@ -2064,7 +2211,7 @@
 
   // One dialog for every event. Manual events (editable) are fully editable;
   // synced ones keep the source as reference: hide, note, reminder and colour only.
-  const EVENT_COLORS = ["#ff5268", "#ff875e", "#e0b44a", "#9d6bd6", "#4f9bd9", "#4fbf8c"];
+  const EVENT_COLORS = ["#ff5268", "#ff7a4d", "#e09a4a", "#e0b44a", "#d6589c", "#9d6bd6"];
   const REMINDERS = [["", "Aucun rappel"], ["0", "À l’heure"], ["10", "10 min avant"], ["30", "30 min avant"], ["60", "1 h avant"], ["1440", "La veille"]];
   const EVENT_REPEAT = [["", "Ne se répète pas"], ["FREQ=DAILY", "Chaque jour"], ["FREQ=WEEKLY", "Chaque semaine"], ["FREQ=MONTHLY", "Chaque mois"]];
 
@@ -2886,7 +3033,7 @@
       <span class="source-dot ${dot}" aria-hidden="true"></span>
       <span class="settings-source-copy">
         <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
-        <span class="settings-source-detail">${esc(source.kind_label || source.kind)} · ${esc(source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
+        <span class="settings-source-detail" title="${esc(source.location || "")}">${esc(source.kind_label || source.kind)} · ${esc(String(source.location || "").split("/").filter(Boolean).pop() || source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
         ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
       </span>
@@ -3113,7 +3260,7 @@
       const found = query
         ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query))
           .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).slice(0, 6)
-          .map((task) => ({ label: task.title, hint: task.due_at ? dueLabel(task, { weekday: "short" }) : "Tâche", icon: "tasks", run: () => openTaskDetail(task.id) }))
+          .map((task) => ({ label: task.title, hint: `${task.status === "done" ? "Terminée" : task.status === "late" ? "En retard" : "Tâche"}${task.due_at ? ` · ${dueLabel(task, { weekday: "short" })}` : ""}`, icon: task.status === "done" ? "check" : "tasks", run: () => openTaskDetail(task.id) }))
         : [];
       items = query ? [...found, ...views, ...actions] : [...views, ...actions];
       index = Math.min(index, Math.max(items.length - 1, 0));
@@ -3176,6 +3323,8 @@
     toggleHiddenEvents,
     openEventDialog,
     openPalette,
+    snoozeTask,
+    primaryAction,
     openSourceDialog,
     openTaskComposer,
     refresh,
