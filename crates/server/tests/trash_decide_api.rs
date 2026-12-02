@@ -392,3 +392,23 @@ async fn documents_support_limit_offset_search_and_source_filter() {
     assert_eq!(src2.as_array().unwrap().len(), 116);
     assert!(src2.as_array().unwrap().iter().all(|d| d["item_id"] == 3));
 }
+
+#[tokio::test]
+async fn all_day_event_without_end_is_not_past_until_its_day_is_over() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    // ICS all-day events may carry no DTEND: one day long. Started 2 h ago
+    // (today) = still running; started 30 h ago = over.
+    for (id, started) in [(21, Duration::hours(2)), (22, Duration::hours(30))] {
+        sqlx::query("INSERT INTO events (id, uid, title, start_at, all_day) VALUES (?, ?, 'Jour', ?, 1)")
+            .bind(id)
+            .bind(format!("uid-{id}"))
+            .bind(ago(started))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), vec![22]);
+    assert_eq!(app.ok("GET", "/api/dashboard", None).await["past_events"], 1);
+}
