@@ -14,6 +14,7 @@ use helix_core::{config::Config, models::Source};
 
 pub mod ics;
 pub mod local;
+pub mod vault_tasks;
 
 pub use ics::IcsFeed;
 pub use local::LocalFolder;
@@ -112,7 +113,7 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
         .parse()
         .unwrap_or(chrono_tz::Europe::Zurich);
     match source.kind.as_str() {
-        "local" => Ok(Box::new(LocalFolder::from_config(&source.config)?)),
+        "local" => Ok(Box::new(LocalFolder::from_config(&source.config, tz)?)),
         "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz, cfg.sources.allow_private_ics)?)),
         other => bail!("source kind '{other}' is not implemented yet"),
     }
