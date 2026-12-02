@@ -17,7 +17,8 @@
     documentKind: "all",
     taskFilter: "active",
     taskQuery: "",
-    reviewSeen: new Set(),
+    pastEvents: null, // inbox of past events (null: endpoint missing on this server)
+    pastEventIds: new Set(),
     focusTask: null,
     quietRefresh: false,
     pendingAction: null,
@@ -33,11 +34,12 @@
     refreshPending: false,
     taskIndex: new Map(), // tasks as last rendered, read by the edit form
     ptrBusy: false,
+    counts: { trash: 0 },
   };
   const UNDO_DELAY = 5000;
-  const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
-  const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v17";
+  const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
+  const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "trash", "settings"];
+  const PWA_CACHE_VERSION = "helix-shell-v18";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -63,6 +65,7 @@
     bellOff: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 7.2A5.5 5.5 0 0 1 17.5 11v4.2M17 18.3H5l1.5-1.8V11c0-.6.1-1.2.3-1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0M4 4l16 16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     alert: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4 21 19.5H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 6.5h15M9.5 6.5V4.8h5v1.7M6.5 6.5l.9 13h9.2l.9-13M10 10.5v6M14 10.5v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     moon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
   };
 
@@ -179,7 +182,7 @@
     // A field hidden with its form keeps focus for a moment: only a visible field counts.
     if (active && view.contains(active) && active.matches(TEXT_FIELDS) && active.getClientRects().length) return true;
     if (view.querySelector(".reschedule-form:not([hidden]), form[data-dirty]")) return true;
-    return Boolean(document.querySelector("dialog[open]:not(#overdueDialog)"));
+    return Boolean(document.querySelector("dialog[open]"));
   }
 
   function showLogin(message = "") {
@@ -296,7 +299,6 @@
       state.user = user;
       if (state.offlineTimer) clearInterval(state.offlineTimer);
       state.offlineTimer = null;
-      state.reviewSeen.clear();
       await showApp();
       toast("Helix est reconnecté.");
     } catch (failure) {
@@ -315,7 +317,29 @@
   }
 
   function navButton(view, label, icon, extra = "") {
-    return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span></button>`;
+    const badge = view === "trash" ? badgeHtml("trash") : "";
+    return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
+  }
+
+  // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
+  function badgeHtml(name) {
+    return `<span class="nav-badge" data-badge="${name}" hidden></span>`;
+  }
+
+  function setBadge(name, count) {
+    const value = Number(count) || 0;
+    state.counts[name] = value;
+    document.querySelectorAll(`[data-badge="${name}"]`).forEach((node) => {
+      node.textContent = String(value);
+      node.hidden = value === 0;
+      node.setAttribute("aria-label", plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
+    });
+  }
+
+  // Fire-and-forget: keeps the Corbeille badge honest after actions made elsewhere. A 404 just leaves it blank.
+  async function loadTrashCount() {
+    const dashboard = await optionalApi("/api/dashboard").catch(() => null);
+    if (dashboard) setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
   }
 
   async function showApp() {
@@ -340,6 +364,7 @@
             <div class="nav-label">Retrouver</div>
             ${navButton("documents", "Documents", "documents")}
             ${navButton("notes", "Notes", "notes")}
+            ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
           <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher…</span><kbd>Ctrl K</kbd></button>
@@ -377,9 +402,8 @@
           ${navButton("tasks", "Tâches", "tasks")}
           ${navButton("calendar", "Agenda", "calendar")}
           ${navButton("inbox", "Boîte", "inbox")}
-          <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span></button>
+          <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}</button>
         </nav>
-        <dialog id="overdueDialog" aria-labelledby="overdueTitle"></dialog>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
         <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
@@ -391,10 +415,6 @@
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
     setupPullToRefresh(root.querySelector(".app-main"));
-    document.getElementById("overdueDialog").addEventListener("cancel", (event) => {
-      event.preventDefault();
-      deferOverdueReview();
-    });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
       bindShortcuts();
@@ -418,7 +438,6 @@
       if (document.visibilityState === "visible") {
         if (state.serverOnline) {
           refresh({ quiet: true });
-          checkOverdueTasks();
         } else {
           retryConnection();
         }
@@ -429,9 +448,7 @@
     state.stream.addEventListener("error", () => setServerOnline(false));
     state.stream.addEventListener("refresh", () => {
       refresh({ quiet: true });
-      checkOverdueTasks();
     });
-    checkOverdueTasks();
   }
 
   // Pull down at the top of the page: sync, then refresh. Passive listeners, so normal scrolling is never blocked.
@@ -519,7 +536,7 @@
       button.setAttribute("aria-current", active ? "page" : "false");
     });
     // The phone tab bar has no tab for these views: mark "Plus" as the current place.
-    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "settings"].includes(view) ? "page" : "false");
+    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
     const primary = root.querySelector("#topbarPrimary span");
@@ -557,11 +574,13 @@
       inbox: viewInbox,
       documents: viewDocuments,
       notes: viewNotes,
+      trash: viewTrash,
       settings: viewSettings,
     };
     try {
       await (loaders[state.view] || viewToday)(seq);
       if (seq !== state.refreshSeq) return;
+      if (!quiet && state.view !== "today" && state.view !== "trash") loadTrashCount();
       hidePendingRows();
       if (openDescriptions?.size) {
         root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });
@@ -736,16 +755,17 @@
     const id = Number(task.id);
     // "dialog" rows live in the overdue dialog while the same task is also on Today:
     // each context needs its own element ids.
-    const review = context === "review" || context === "dialog";
-    const prefix = context === "dialog" ? "dialog" : review ? "review" : "list";
+    const review = context === "review";
+    const prefix = review ? "review" : "list";
     const active = task.status === "open" || task.status === "late";
+    const done = task.status === "done";
     state.taskIndex.set(id, task);
     const due = task.due_at
-      ? `<time datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
+      ? `<time class="${isOverdue(task) ? "is-overdue" : ""}" datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
-        <button class="btn btn-small ${context === "dialog" ? "btn-primary" : "btn-complete"}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
+        <button class="btn btn-small btn-complete" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
         ${review ? `<button class="btn btn-small" type="button" onclick="HelixUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
         <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
         <details class="row-more"><summary aria-label="Plus d’actions pour « ${esc(task.title)} »">${icons.more}<span>Plus</span></summary>
@@ -762,12 +782,12 @@
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
-    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
+    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
       ${review
         ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
           ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
-          : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
+          : `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelixUI.taskAction(${id},'reopen',this,'${prefix}')">${icons.check}</button>`}
       <div class="task-copy">
         <button class="task-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
         ${descriptionBlock(task.description, taskFallback(task), `task-${id}`)}
@@ -811,15 +831,18 @@
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour");
-    const [dashboard, tasks, events, sources, notices, notifyStatus] = await Promise.all([
+    const [dashboard, tasks, events, sources, notices, notifyStatus, pastEvents] = await Promise.all([
       api("/api/dashboard"),
-      api("/api/tasks?view=active"),
+      api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
       api("/api/sources"),
       optionalApi("/api/notifications?limit=20"),
       loadNotifyStatus(),
+      optionalApi("/api/events/past"),
     ]);
     state.events = events;
+    setPastEvents(pastEvents);
+    setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
     const now = new Date();
     const todayStart = startOfLocalDay(now);
     const tomorrow = new Date(todayStart);
@@ -827,6 +850,7 @@
     const weekEnd = new Date(todayStart);
     weekEnd.setDate(weekEnd.getDate() + 7);
     const needsDecision = tasks.filter(isOverdue);
+    const decideTotal = needsDecision.length + (pastEvents?.length || 0);
     const late = tasks.filter((task) => task.status === "late");
     const dueToday = tasks.filter((task) =>
       task.status === "open" && task.due_at && sameDay(task.due_at, now) && !isOverdue(task),
@@ -837,6 +861,8 @@
       return time >= tomorrow.getTime() && time < weekEnd.getTime();
     });
     const unscheduled = tasks.filter((task) => task.status === "open" && !task.due_at);
+    // Done in the last 24 h: stays struck through in the day timeline, then leaves the list.
+    const doneToday = tasks.filter((task) => task.status === "done" && task.due_at && sameDay(task.due_at, now));
     // Recurring events come expanded: each occurrence carries its own occurrence_start.
     const todayEvents = events.filter((event) => !event.hidden && eventOnDay(event, now));
     const nextEvent = events
@@ -867,9 +893,9 @@
         </div>
       </header>
       <nav class="overview-strip" aria-label="Résumé du jour">
-        <button class="overview-cell ${needsDecision.length ? "is-danger" : ""}" type="button" onclick="HelixUI.openTasks('review')">
-          <span class="overview-label"><strong>À décider</strong><span>Échéances dépassées</span></span>
-          <span class="overview-value">${needsDecision.length}</span>
+        <button class="overview-cell ${decideTotal ? "is-danger" : ""}" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
+          <span class="overview-label"><strong>À décider</strong><span>Dates passées</span></span>
+          <span class="overview-value">${decideTotal}</span>
         </button>
         <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.openTasks('today')">
           <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
@@ -884,15 +910,17 @@
       <div class="today-grid">
         <div class="today-primary">
           ${nextEvent && isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
-          <section class="panel ${needsDecision.length ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
+          <section class="panel ${decideTotal ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des tâches dont la date est passée.</p></div>
-              <span class="panel-count ${needsDecision.length ? "is-danger" : ""}">${needsDecision.length}</span>
+              <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des éléments dont la date est passée. Rien ne bloque l’écran.</p></div>
+              <span class="panel-count ${decideTotal ? "is-danger" : ""}">${decideTotal}</span>
             </header>
-            <div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("") || `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}</div>
+            ${needsDecision.length ? `<div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("")}</div>` : ""}
+            ${pastEventsBlock(pastEvents)}
+            ${decideTotal ? "" : `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}
           </section>
 
-          ${dayTimeline(todayEvents, dueToday, linkedItemIds, now)}
+          ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
 
           <section class="panel" aria-labelledby="weekHeading">
             <header class="panel-header">
@@ -937,6 +965,92 @@
         </aside>
       </div>`;
     focusTaskRow();
+  }
+
+  // ---------- À décider: past events (inbox) ----------
+  // The inbox is a section on Today, never a blocking dialog. null = endpoint missing (older server): hidden.
+  function setPastEvents(list) {
+    state.pastEvents = Array.isArray(list) ? list : null;
+    state.pastEventIds = new Set((state.pastEvents || []).map((event) => Number(event.id)));
+  }
+
+  function pastEventsBlock(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    return `<div class="decide-sub">
+      <div class="decide-sub-head">
+        <h3 class="decide-sub-title">Événements passés <span class="panel-count is-danger">${list.length}</span></h3>
+        ${list.length > 1 ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.archiveAllPastEvents(this)">Tout archiver</button>' : ""}
+      </div>
+      <div class="list">${list.map(pastEventRow).join("")}</div>
+    </div>`;
+  }
+
+  function pastEventRow(event) {
+    const id = Number(event.id);
+    const ended = occEnd(event) || occStart(event);
+    const title = esc(event.title);
+    return `<article class="event-decide-row" data-past-event-id="${id}">
+      <span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>
+      <div class="event-decide-copy">
+        <div class="event-title">${title}</div>
+        <div class="event-meta"><time class="is-overdue" datetime="${esc(ended)}">Passé · ${esc(formatDate(ended))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
+      </div>
+      <div class="task-actions event-decide-actions">
+        <button class="btn btn-small" type="button" onclick="HelixUI.createTaskFromPastEvent(${id})">${icons.add}<span>Créer une tâche</span></button>
+        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.decideEvent(${id},'archive',this)">Archiver</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.decideEvent(${id},'trash',this)">Supprimer</button>
+      </div>
+    </article>`;
+  }
+
+  // Archive or trash one past event now; "Annuler" in the toast restores it (5 s).
+  async function decideEvent(id, action, button) {
+    const event = (state.pastEvents || []).find((entry) => Number(entry.id) === Number(id));
+    const title = event?.title || "L’événement";
+    if (button) button.disabled = true;
+    try {
+      await api(`/api/events/${id}/decide`, { method: "POST", body: JSON.stringify({ action }) });
+      await refresh({ quiet: true });
+      const undo = { label: "Annuler", run: () => restoreEvents([id]) };
+      if (action === "trash") toast("Mis à la corbeille.", undo);
+      else toast(`« ${title} » archivé.`, undo);
+    } catch (failure) {
+      if (button) button.disabled = false;
+      toast(failure.message);
+    }
+  }
+
+  async function archiveAllPastEvents(button) {
+    const ids = (state.pastEvents || []).map((event) => Number(event.id));
+    if (!ids.length) return;
+    if (button) button.disabled = true;
+    try {
+      const result = await api("/api/events/past/decide-all", { method: "POST", body: JSON.stringify({ action: "archive" }) });
+      await refresh({ quiet: true });
+      const count = Number(result?.count ?? ids.length);
+      toast(`${plural(count, "événement")} archivé${count > 1 ? "s" : ""}.`, { label: "Annuler", run: () => restoreEvents(ids) });
+    } catch (failure) {
+      if (button) button.disabled = false;
+      toast(failure.message);
+    }
+  }
+
+  async function restoreEvents(ids) {
+    try {
+      for (const id of ids) await api(`/api/trash/event/${id}/restore`, { method: "POST" });
+      await refresh({ quiet: true });
+      toast("Restauré.");
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  // "Créer une tâche": the composer opens prefilled; on save it goes through the event's decide route,
+  // so the task is linked to the event and the event leaves the inbox.
+  function createTaskFromPastEvent(eventId) {
+    const event = (state.pastEvents || []).find((entry) => Number(entry.id) === Number(eventId));
+    if (!event) return toast("Événement introuvable. Actualise la page.");
+    return openTaskComposer({ title: event.title, category: event.category || "", decide_event: Number(eventId) });
   }
 
   // "dans 35 min", "en cours", "demain à 10:00", "jeudi à 08:15"
@@ -1182,13 +1296,13 @@
     const bucket = taskBucket(task);
     const done = task.status === "done";
     const due = task.due_at
-      ? `<time class="task-card-due ${bucket === "overdue" ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
+      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
       : '<span class="task-card-due is-none">Sans date</span>';
     const moveTargets = BOARD_COLUMNS.filter(([key]) => key !== bucket && key !== "overdue");
-    return `<article class="task-card ${done ? "is-done" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
+    return `<article class="task-card ${done ? "is-done" : ""} ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
       <div class="task-card-head">
         ${done
-          ? `<span class="task-mark" aria-hidden="true">${icons.check}</span>`
+          ? `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelixUI.taskAction(${id},'reopen',this,'list')">${icons.check}</button>`
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
@@ -1225,7 +1339,7 @@
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des tâches");
     const [tasks, categories] = await Promise.all([
-      api("/api/tasks?view=all"),
+      api("/api/tasks?view=all&recent_done=true"),
       state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -1419,7 +1533,7 @@
         : state.taskFilter === "review"
           ? ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture."]
           : state.taskFilter === "done"
-            ? ["Aucune tâche terminée pour l’instant.", "Les tâches que tu marques comme terminées resteront consultables ici."]
+            ? ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille."]
             : state.taskFilter === "dismissed"
               ? ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte."]
               : ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète."];
@@ -1435,56 +1549,12 @@
     refresh();
   }
 
-  async function checkOverdueTasks() {
-    const dialog = document.getElementById("overdueDialog");
-    if (!dialog || dialog.open) return;
-    try {
-      const tasks = await api("/api/tasks?view=review");
-      const newTasks = tasks.filter((task) => !state.reviewSeen.has(task.id));
-      if (!newTasks.length) return;
-      newTasks.forEach((task) => state.reviewSeen.add(task.id));
-      renderOverdueDialog(newTasks);
-      dialog.showModal();
-    } catch (failure) {
-      if (!failure.offline) toast(`Impossible de vérifier les échéances : ${failure.message}`);
-    }
-  }
-
-  function renderOverdueDialog(tasks) {
-    const dialog = document.getElementById("overdueDialog");
-    if (!dialog) return;
-    dialog.innerHTML = `<div class="dialog-panel">
-      <header class="dialog-head">
-        <div><h2 id="overdueTitle">${tasks.length === 1 ? "Une date est passée." : `${tasks.length} dates sont passées.`}</h2><p>Pour chaque tâche, choisis une suite. Rien n’est supprimé de la source.</p></div>
-        <button class="btn btn-icon btn-quiet" type="button" aria-label="Remettre à plus tard" onclick="HelixUI.deferOverdueReview()">${icons.close}<span>Plus tard</span></button>
-      </header>
-      <div class="dialog-body list">${tasks.map((task) => taskRow(task, "dialog")).join("")}</div>
-      <footer class="dialog-footer"><span class="page-subtitle">Tu pourras revenir aux tâches à tout moment.</span><button class="btn btn-quiet" type="button" onclick="HelixUI.deferOverdueReview()">Décider plus tard</button></footer>
-    </div>`;
-  }
-
-  function deferOverdueReview() {
-    const dialog = document.getElementById("overdueDialog");
-    if (dialog?.open) dialog.close();
-  }
-
-  async function updateOverdueDialog() {
-    const dialog = document.getElementById("overdueDialog");
-    if (!dialog?.open) return;
-    const tasks = await api("/api/tasks?view=review");
-    if (!tasks.length) {
-      dialog.close();
-      toast("Toutes les échéances ont une suite.");
-      return;
-    }
-    renderOverdueDialog(tasks);
-  }
-
   const TASK_MESSAGES = {
     complete: "Tâche terminée.",
     keep_overdue: "Tâche gardée dans « En retard ».",
     reschedule: "Nouvelle échéance enregistrée.",
     dismiss: "Tâche retirée de Helix. La source n’a pas été modifiée.",
+    reopen: "Tâche rouverte.",
   };
   const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
 
@@ -1535,7 +1605,7 @@
     try { unsent = JSON.parse(localStorage.getItem(UNSENT_KEY) || "null"); } catch { return; }
     if (!unsent) return;
     try {
-      const tasks = await api("/api/tasks?view=all");
+      const tasks = await api("/api/tasks?view=all&recent_done=true");
       const task = tasks.find((item) => Number(item.id) === Number(unsent.id));
       storeUnsentAction(null);
       if (task && task.status !== ACTION_RESULT[unsent.action]) {
@@ -1585,12 +1655,7 @@
         method: "POST",
         body: JSON.stringify({ action, ...(dueAt ? { due_at: dueAt } : {}) }),
       });
-      if (context === "dialog" && document.getElementById("overdueDialog")?.open) {
-        await refresh({ quiet: true });
-        await updateOverdueDialog();
-      } else {
-        await refresh({ quiet: true });
-      }
+      await refresh({ quiet: true });
       toast(TASK_MESSAGES[action] || "Tâche mise à jour.");
     } catch (failure) {
       toast(failure.message);
@@ -1613,12 +1678,7 @@
     button.disabled = true;
     try {
       const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
-      if (context === "dialog" && document.getElementById("overdueDialog")?.open) {
-        await refresh({ quiet: true });
-        await updateOverdueDialog();
-      } else {
-        await refresh({ quiet: true });
-      }
+      await refresh({ quiet: true });
       toast(`Reportée : ${updated?.due_at ? formatDate(updated.due_at, { weekday: "long" }) : button.textContent}.`);
     } catch (failure) {
       button.disabled = false;
@@ -1688,7 +1748,7 @@
     try {
       const fresh = await optionalApi(`/api/tasks/${Number(id)}`);
       if (fresh && fresh.id) task = fresh.task || fresh;
-      if (!task) task = (await api("/api/tasks?view=all")).find((entry) => Number(entry.id) === Number(id));
+      if (!task) task = (await api("/api/tasks?view=all&recent_done=true")).find((entry) => Number(entry.id) === Number(id));
     } catch (failure) {
       if (!task) return toast(failure.message);
     }
@@ -1748,10 +1808,10 @@
           ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>Terminée</span></button>` : `<button class="btn" type="button" data-sheet-action="reopen">${icons.sync}<span>Rouvrir</span></button>`}
           ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
         </div>
-        ${editable || task.deletable ? `<details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
+        <details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
           ${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helix<small>La source reste intacte.</small></button>' : ""}
-          ${task.deletable ? '<button type="button" class="source-remove" data-sheet-action="delete">Supprimer définitivement<small>Efface la tâche et sa liste.</small></button>' : ""}
-        </div></details>` : ""}
+          <button type="button" class="source-remove" data-sheet-action="delete">Mettre à la corbeille<small>Restaurable pendant 30 jours.</small></button>
+        </div></details>
       </footer>
     </form>`;
     document.body.appendChild(sheet);
@@ -1885,13 +1945,12 @@
     sheet.querySelectorAll("[data-sheet-action]").forEach((button) => button.addEventListener("click", async () => {
       const action = button.dataset.sheetAction;
       if (action === "delete") {
-        const ok = await confirmDialog({ title: `Supprimer « ${task.title} » ?`, message: "La tâche et sa liste de contrôle seront effacées de Helix. Cette action est définitive.", confirmLabel: "Supprimer la tâche" });
-        if (!ok) return;
         try {
           await api(`/api/tasks/${task.id}`, { method: "DELETE" });
           sheet.close();
-          toast("Tâche supprimée.");
+          toast("Mis à la corbeille.", { label: "Annuler", run: () => restoreTrashItem("task", task.id) });
           refresh({ quiet: true });
+          loadTrashCount();
         } catch (failure) {
           error.textContent = failure.message;
         }
@@ -2041,7 +2100,7 @@
     const tagsSupported = Array.isArray(tagList) || Boolean(state.taskCaps?.tags);
     const seedText = seed.title || "";
     dialog.innerHTML = `<form class="task-form quick-add" id="taskForm" novalidate>
-      <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Écris librement : la date, la priorité et les étiquettes sont reconnues.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
+      <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.decide_event ? "Tâche depuis un événement passé" : seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Écris librement : la date, la priorité et les étiquettes sont reconnues.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
       <label class="form-field">Tâche
         <input name="quick" maxlength="300" autocomplete="off" value="${esc(seedText)}" placeholder="Ex. rapport lundi 14h !2 #stage" aria-describedby="quickHelp quickPreview">
       </label>
@@ -2058,6 +2117,7 @@
         <datalist id="composerCategories">${categories.map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
       </details>
       <input name="item_id" type="hidden" value="${seed.item_id ? Number(seed.item_id) : ""}">
+      <input name="decide_event" type="hidden" value="${seed.decide_event ? Number(seed.decide_event) : ""}">
       <p class="form-error" id="taskFormError" role="alert"></p>
       <div class="form-actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter la tâche</span></button></div>
     </form>`;
@@ -2115,7 +2175,23 @@
       submit.disabled = true;
       submit.textContent = "Ajout…";
       try {
-        await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
+        const decideId = form.elements.decide_event?.value;
+        if (decideId) {
+          // Through the event's decide route (creates the linked task), then the composer's other fields.
+          const decided = await api(`/api/events/${decideId}/decide`, {
+            method: "POST",
+            body: JSON.stringify({ action: "task", title, ...(body.due_at ? { due_at: body.due_at } : body.due_date ? { due_at: combineDue(body.due_date, "09:00") } : {}) }),
+          });
+          const extra = {};
+          if (body.category) extra.category = body.category;
+          if (body.priority) extra.priority = body.priority;
+          if (body.tags) extra.tags = body.tags;
+          if (decided?.task?.id && Object.keys(extra).length) {
+            await api(`/api/tasks/${decided.task.id}`, { method: "PATCH", body: JSON.stringify(extra) });
+          }
+        } else {
+          await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
+        }
         dialog.close();
         await refresh({ quiet: true });
         const created = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
@@ -2226,19 +2302,20 @@
       : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`;
     const linked = event.item_id && linkedItems.has(event.item_id);
     const manual = event.editable === true || event.manual === true;
-    return `<article class="event-card ${event.hidden ? "is-hidden" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
+    const undecided = state.pastEventIds.has(Number(event.id));
+    return `<article class="event-card ${event.hidden ? "is-hidden" : ""} ${undecided ? "is-overdue" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
       <button class="event-card-main" type="button" onclick="HelixUI.openEventDialog(${Number(event.id)})">
-        <span class="event-card-time"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
+        <span class="event-card-time ${undecided ? "is-overdue" : ""}"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
         <span class="event-card-title">${esc(event.title)}</span>
         <span class="event-card-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${esc(event.location)}` : ""}</span>
         ${event.note ? `<span class="event-card-note">${esc(event.note)}</span>` : ""}
       </button>
-      <span class="event-card-flags">${manual ? '<span class="tag is-quiet">Manuel</span>' : ""}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}${linked ? '<span class="tag is-done">Tâche liée</span>' : ""}</span>
+      <span class="event-card-flags">${undecided ? '<span class="tag is-overdue">À décider</span>' : ""}${manual ? '<span class="tag is-quiet">Manuel</span>' : ""}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}${linked ? '<span class="tag is-done">Tâche liée</span>' : ""}</span>
     </article>`;
   }
 
   function agendaTaskChip(task) {
-    return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
+    return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "done" ? "is-done" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
       ${icons.check}<span>${esc(task.title)}</span>${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
     </button>`;
   }
@@ -2253,12 +2330,14 @@
     const weekStart = state.agendaWeek ? new Date(state.agendaWeek) : mondayOf(new Date());
     const weekEnd = addDays(weekStart, 7);
     const range = `from=${encodeURIComponent(weekStart.toISOString())}&to=${encodeURIComponent(weekEnd.toISOString())}`;
-    const [events, tasks] = await Promise.all([
+    const [events, tasks, pastEvents] = await Promise.all([
       api(`/api/events?${range}&include_hidden=true`),
-      api("/api/tasks?view=all"),
+      api("/api/tasks?view=all&recent_done=true"),
+      optionalApi("/api/events/past"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.events = events;
+    setPastEvents(pastEvents);
     state.allTasks = tasks;
     const caps = { write: true };
     state.eventCaps = caps;
@@ -2268,7 +2347,7 @@
     const weekEvents = events.filter((event) => showHidden || !event.hidden)
       .sort((a, b) => (Number(b.all_day) - Number(a.all_day)) || String(occStart(a)).localeCompare(String(occStart(b))));
     const hiddenCount = events.filter((event) => event.hidden && inWeek(occStart(event))).length;
-    const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late") && task.due_at && inWeek(task.due_at));
+    const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late" || task.status === "done") && task.due_at && inWeek(task.due_at));
     const mode = state.agendaMode || readPref("agenda-mode", window.matchMedia("(min-width: 1100px)").matches ? "week" : "list");
     state.agendaMode = mode;
     const days = [...Array(7)].map((_, index) => addDays(weekStart, index));
@@ -2392,7 +2471,7 @@
       <div class="form-actions event-actions">
         ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>Créer une tâche</span></button>` : ""}
         ${event && !editable ? `<button class="btn btn-quiet" type="button" data-event-hide>${event.hidden ? "Ne plus masquer" : "Masquer"}</button>` : ""}
-        ${event && editable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Supprimer</button>' : ""}
+        ${event && editable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Mettre à la corbeille</button>' : ""}
         <button class="btn btn-primary" type="submit">${icons.check}<span>${creating ? "Ajouter" : "Enregistrer"}</span></button>
       </div>
     </form>`;
@@ -2428,8 +2507,17 @@
     form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
       send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? "Événement de nouveau visible." : "Événement masqué. Tu peux le réafficher depuis l’agenda."));
     form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
-      if (!(await confirmDialog({ title: `Supprimer « ${event.title} » ?`, message: event.rrule ? "Toutes les répétitions de cet événement seront effacées." : "Cet événement ajouté à la main sera effacé.", confirmLabel: "Supprimer l’événement" }))) return;
-      send(`/api/events/${event.id}`, { method: "DELETE" }, "Événement supprimé.");
+      // Reversible: the event goes to the Corbeille, and "Annuler" in the toast restores it.
+      try {
+        await api(`/api/events/${event.id}`, { method: "DELETE" });
+        delete form.dataset.dirty;
+        dialog.close();
+        toast("Mis à la corbeille.", { label: "Annuler", run: () => restoreTrashItem("event", event.id) });
+        refresh({ quiet: true });
+        loadTrashCount();
+      } catch (failure) {
+        errorBox.textContent = failure.message;
+      }
     });
     form.addEventListener("submit", (submitEvent) => {
       submitEvent.preventDefault();
@@ -2540,6 +2628,136 @@
         body: JSON.stringify({ title: "Note", body_md: content.trim(), item_id: itemId }),
       });
       toast("Note enregistrée.");
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  // ---------- Corbeille: deleted tasks/events, archived past events, done tasks ----------
+  // Everything here can be taken back, except "Supprimer définitivement" and "Vider la corbeille" (both confirmed).
+  async function viewTrash(seq = state.refreshSeq) {
+    const page = document.getElementById("pageView");
+    showSkeleton(page, "Chargement de la corbeille");
+    // An older server has no trash route: show a plain note instead of an error page.
+    const data = await optionalApi("/api/trash");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    if (!data) {
+      page.innerHTML = `${pageHeader("Corbeille", "Retrouve ce que tu as supprimé, archivé ou terminé.")}
+        <section class="panel"><div class="empty-state"><strong>La corbeille n’est pas disponible.</strong><p>Mets Helix à jour sur le serveur pour l’utiliser.</p></div></section>`;
+      return;
+    }
+    const deleted = [
+      ...(data.tasks || []).map((task) => ({ kind: "task", item: task })),
+      ...(data.events || []).map((event) => ({ kind: "event", item: event })),
+    ];
+    const archived = data.archived || [];
+    const done = data.done || [];
+    const days = Number(data.purge_days) || 30;
+    setBadge("trash", deleted.length);
+    const trashRow = ({ kind, item }) => `<article class="trash-row" data-trash-kind="${kind}" data-trash-id="${Number(item.id)}">
+      <div class="trash-copy">
+        <div class="trash-title">${esc(item.title)}</div>
+        <div class="trash-meta"><span class="tag">${kind === "task" ? "Tâche" : "Événement"}</span>${item.trashed_at ? `<time datetime="${esc(item.trashed_at)}">Supprimé le ${esc(formatDate(item.trashed_at))}</time>` : ""}</div>
+      </div>
+      <div class="trash-actions">
+        <button class="btn btn-small" type="button" data-trash-action="restore">Restaurer</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" data-trash-action="purge">Supprimer définitivement</button>
+      </div>
+    </article>`;
+    const archivedRow = (event) => `<article class="trash-row" data-trash-kind="event" data-trash-id="${Number(event.id)}">
+      <div class="trash-copy">
+        <div class="trash-title">${esc(event.title)}</div>
+        <div class="trash-meta"><span class="tag">Événement archivé</span><time datetime="${esc(occStart(event))}">${esc(formatDate(occStart(event)))}</time></div>
+      </div>
+      <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="restore">Restaurer</button></div>
+    </article>`;
+    const doneRow = (task) => `<article class="trash-row" data-trash-kind="task" data-trash-id="${Number(task.id)}">
+      <div class="trash-copy">
+        <div class="trash-title is-done">${esc(task.title)}</div>
+        <div class="trash-meta"><span class="tag is-done">Terminée</span>${task.done_at ? `<time datetime="${esc(task.done_at)}">Le ${esc(formatDate(task.done_at))}</time>` : ""}</div>
+      </div>
+      <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="reopen">Rouvrir</button></div>
+    </article>`;
+    const section = (id, title, description, count, body, empty) => `<section class="panel" aria-labelledby="${id}">
+      <header class="panel-header"><div><h2 class="panel-title" id="${id}">${title}</h2><p class="panel-description">${description}</p></div><span class="panel-count">${count}</span></header>
+      ${count ? `<div class="list">${body}</div>` : `<div class="empty-state"><strong>${empty[0]}</strong><p>${empty[1]}</p></div>`}
+    </section>`;
+    const actions = deleted.length
+      ? '<button class="btn btn-quiet source-remove" type="button" data-trash-empty>Vider la corbeille</button>'
+      : "";
+    page.innerHTML = `${pageHeader("Corbeille", "Retrouve ce que tu as supprimé, archivé ou terminé.", actions)}
+      <p class="trash-note">Les éléments supprimés partent définitivement après ${days} jours.</p>
+      <div class="trash-sections">
+        ${section("trashDeletedHeading", "Supprimés", "Restaure-les, ou supprime-les pour de bon.", deleted.length,
+          deleted.map(trashRow).join(""),
+          ["Rien dans la corbeille.", "Les tâches et événements que tu supprimes arrivent ici."])}
+        ${section("trashArchivedHeading", "Événements archivés", "Passés et mis de côté. Ils ne sont plus dans l’agenda.", archived.length,
+          archived.map(archivedRow).join(""),
+          ["Aucun événement archivé.", "Un événement passé que tu archives reste ici."])}
+        ${section("trashDoneHeading", "Terminées", "Tâches terminées il y a plus de 24 h.", done.length,
+          done.map(doneRow).join(""),
+          ["Aucune tâche terminée ici.", "Une tâche terminée disparaît des listes après 24 h et reste visible ici."])}
+      </div>`;
+    page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
+      const row = button.closest("[data-trash-id]");
+      const kind = row.dataset.trashKind;
+      const id = Number(row.dataset.trashId);
+      const title = row.querySelector(".trash-title")?.textContent || "";
+      const action = button.dataset.trashAction;
+      if (action === "restore") restoreTrashItem(kind, id);
+      else if (action === "reopen") reopenDoneTask(id);
+      else if (action === "purge") purgeTrashItem(kind, id, title);
+    }));
+    page.querySelector("[data-trash-empty]")?.addEventListener("click", () => emptyTrash(deleted.length));
+  }
+
+  async function restoreTrashItem(kind, id) {
+    try {
+      await api(`/api/trash/${kind}/${id}/restore`, { method: "POST" });
+      toast(kind === "task" ? "Tâche restaurée." : "Élément restauré.");
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function reopenDoneTask(id) {
+    try {
+      await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "reopen" }) });
+      toast("Tâche rouverte.");
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function purgeTrashItem(kind, id, title) {
+    const ok = await confirmDialog({
+      title: `Supprimer définitivement « ${title} » ?`,
+      message: "Cette action est définitive : rien ne pourra être restauré.",
+      confirmLabel: "Supprimer définitivement",
+    });
+    if (!ok) return;
+    try {
+      await api(`/api/trash/${kind}/${id}`, { method: "DELETE" });
+      toast("Supprimé définitivement.");
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function emptyTrash(count) {
+    const ok = await confirmDialog({
+      title: "Vider la corbeille ?",
+      message: `${plural(count, "élément supprimé", "éléments supprimés")} partira${count > 1 ? "nt" : ""} définitivement. Les événements archivés et les tâches terminées restent.`,
+      confirmLabel: "Vider la corbeille",
+    });
+    if (!ok) return;
+    try {
+      const result = await api("/api/trash", { method: "DELETE" });
+      toast(`${plural(result.count ?? count, "élément")} supprimé${(result.count ?? count) > 1 ? "s" : ""} définitivement.`);
+      await refresh();
     } catch (failure) {
       toast(failure.message);
     }
@@ -2959,10 +3177,15 @@
     }
   }
 
-  async function syncAll(button) {
-    const old = button.innerHTML;
-    button.disabled = true;
-    button.textContent = "Synchronisation…";
+  // button is optional: Ctrl+R / F5 call it without one (the toast carries the progress).
+  async function syncAll(button = null) {
+    const old = button?.innerHTML;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Synchronisation…";
+    } else {
+      toast("Synchronisation lancée…");
+    }
     try {
       const result = await api("/api/sync", { method: "POST" });
       if (!result.sources) {
@@ -2975,10 +3198,13 @@
       }
       await refresh({ quiet: true });
     } catch (failure) {
-      toast(`La synchronisation a échoué : ${failure.message}`);
+      if (failure.status === 409) toast("Une synchronisation tourne déjà. Helix actualisera les données à la fin.");
+      else toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
-      button.disabled = false;
-      button.innerHTML = old;
+      if (button) {
+        button.disabled = false;
+        button.innerHTML = old;
+      }
     }
   }
 
@@ -3247,6 +3473,7 @@
     dialog.innerHTML = `<header class="dialog-head"><div><h2>Autres espaces</h2><p>Documents, notes et réglages.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('moreDialog').close()">${icons.close}<span>Fermer</span></button></header>
       ${navButton("documents", "Documents", "documents")}
       ${navButton("notes", "Notes", "notes")}
+      ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
       <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`;
     dialog.querySelectorAll("[data-view]").forEach((button) => {
@@ -3263,7 +3490,6 @@
       await api("/api/logout", { method: "POST" });
     } finally {
       state.user = null;
-      state.reviewSeen.clear();
       showLogin();
     }
   }
@@ -3537,7 +3763,7 @@
   // ---------- Command palette (Ctrl+K, "/") and shortcuts ----------
   const PALETTE_VIEWS = [
     ["today", "Aujourd’hui", "today"], ["tasks", "Tâches", "tasks"], ["calendar", "Agenda", "calendar"],
-    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["settings", "Réglages", "settings"],
+    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["trash", "Corbeille", "trash"], ["settings", "Réglages", "settings"],
   ];
 
   function typingTarget(target) {
@@ -3608,6 +3834,15 @@
   function bindShortcuts() {
     document.addEventListener("keydown", (event) => {
       if (!state.user) return;
+      // Ctrl+R and F5 = sync all sources, then refresh (issue #11). Ctrl+Shift+R stays the browser's hard reload.
+      const syncKey = (event.key === "F5" && !event.ctrlKey && !event.altKey && !event.shiftKey)
+        || ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "r");
+      if (syncKey) {
+        event.preventDefault();
+        if (!state.serverOnline) toast("Serveur inaccessible : impossible de synchroniser pour le moment.");
+        else syncAll(null);
+        return;
+      }
       const typing = typingTarget(event.target);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -3623,12 +3858,13 @@
   window.HelixUI = {
     addNote,
     autoSetupNtfy,
-    checkOverdueTasks,
     copyNtfyUrl,
     copyCalendarUrl,
+    archiveAllPastEvents,
     createTaskFromEvent,
     createTaskFromItem,
-    deferOverdueReview,
+    createTaskFromPastEvent,
+    decideEvent,
     logout,
     markRead,
     navigate,
@@ -3638,6 +3874,7 @@
     openTasks,
     openTaskDetail,
     moveTask,
+    restoreTrashItem,
     setTaskMode,
     clearTaskFilters,
     shiftAgenda,
