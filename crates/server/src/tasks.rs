@@ -36,6 +36,7 @@ pub struct TaskView {
     pub title: String,
     pub description: Option<String>,
     pub due_at: Option<String>,
+    pub remind_at: Option<String>,
     pub due_all_day: bool,
     pub done_at: Option<String>,
     pub priority: i64,
@@ -88,6 +89,7 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
         title: t.title,
         description: t.description,
         due_at: t.due_at,
+        remind_at: t.remind_at,
         due_all_day: t.due_all_day != 0,
         done_at: t.done_at,
         priority: t.priority,
@@ -157,7 +159,8 @@ fn clean_description(raw: Option<String>) -> Result<Option<String>, AppError> {
     if d.chars().count() > 20_000 {
         return Err(AppError::bad("description trop longue (20 000 caractères max)"));
     }
-    Ok(Some(d).filter(|d| !d.trim().is_empty()))
+    let d = d.trim();
+    Ok(Some(d.to_string()).filter(|d| !d.is_empty()))
 }
 
 fn clean_priority(p: i64) -> Result<i64, AppError> {
@@ -566,7 +569,6 @@ pub async fn update(
         || due_change.is_some()
         || p.category.is_some()
         || p.priority.is_some()
-        || p.description.is_some()
         || p.tags.is_some();
 
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')");
@@ -574,7 +576,8 @@ pub async fn update(
         qb.push(", title = ").push_bind(clean_title(&t)?);
     }
     if let Some(d) = p.description {
-        qb.push(", description = ").push_bind(clean_description(d)?);
+        // Explicit clear stores '' (NULL would fall back to the item body).
+        qb.push(", description = ").push_bind(clean_description(d)?.unwrap_or_default());
     }
     if let Some(due) = &due_change {
         qb.push(", due_at = ").push_bind(due.as_ref().map(|d| d.0.clone()));

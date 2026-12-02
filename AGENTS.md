@@ -146,7 +146,7 @@ les erreurs et les logs, plus copiées dans `items.url`. Dossiers ajoutables
 depuis le web seulement sous `[sources] local_roots` (le CLI n'est pas limité).
 
 Synchro automatique réglable (`GET/PUT /api/sync/settings` : toutes les N
-minutes, 15 min à 7 jours, ou chaque jour à HH:MM ; 60 min par défaut),
+minutes, 15 min à 7 jours, ou chaque jour à HH:MM ; 15 min par défaut, `[sync] interval_minutes`),
 `next_sync_at` dans `/api/sources` et `/api/dashboard`. Tâches complètes
 (description Markdown, échéance date ou date+heure, priorité 0–3, catégorie,
 étiquettes, liste de contrôle ordonnée, répétition quotidienne/hebdo/mensuelle

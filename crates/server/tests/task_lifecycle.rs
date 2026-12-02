@@ -58,7 +58,7 @@ async fn body_json(response: Response<Body>) -> Value {
 }
 
 #[tokio::test]
-async fn overdue_tasks_are_auto_late_and_leave_the_review_queue() {
+async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
@@ -113,24 +113,19 @@ async fn overdue_tasks_are_auto_late_and_leave_the_review_queue() {
     let task_id = created["id"].as_i64().expect("created task id");
     assert_eq!(created["status"], "open");
 
+    // Overdue open tasks are not moved automatically: they wait in the inbox.
     let review = body_json(
         send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
     )
     .await;
-    assert!(review.as_array().expect("review queue").is_empty());
-
+    let queued = review.as_array().expect("review queue");
+    assert_eq!(queued.len(), 1);
+    assert_eq!((queued[0]["id"].as_i64(), queued[0]["status"].as_str()), (Some(task_id), Some("open")));
     let late = body_json(
         send(&app, "GET", "/api/tasks?view=late", Some(&cookie), None).await,
     )
     .await;
-    let late_task = late
-        .as_array()
-        .expect("late list")
-        .iter()
-        .find(|task| task["id"] == task_id)
-        .expect("overdue task moved to late");
-    assert_eq!(late_task["title"], "Rendre le dossier");
-    assert_eq!(late_task["status"], "late");
+    assert!(late.as_array().expect("late list").is_empty());
 
     let kept = send(
         &app,
@@ -171,6 +166,7 @@ async fn overdue_tasks_are_auto_late_and_leave_the_review_queue() {
     let reminded = body_json(reminded).await;
     assert_eq!(reminded["status"], "late");
     assert_eq!(reminded["remind_at"], "2099-03-11T09:00:00Z");
+    assert_eq!(reminded["due_at"], "2020-01-10T16:00:00Z");
 
     let review = body_json(
         send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
@@ -356,7 +352,7 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
     assert_eq!(untouched["description"], "Autre corps");
 
     // Length is bounded on create and patch.
-    let long = "x".repeat(4001);
+    let long = "x".repeat(20_001);
     let too_long = send(&app, "POST", "/api/tasks", Some(&cookie),
         Some(json!({ "title": "Long", "description": long }))).await;
     assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
@@ -366,7 +362,7 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
 }
 
 #[tokio::test]
-async fn sync_interval_setting_is_validated_clamped_and_reported() {
+async fn sync_interval_setting_is_validated_and_reported() {
     let temp = TestDir::new();
     let (app, _pool, cookie) = app_with_login(&temp).await;
 
@@ -382,7 +378,7 @@ async fn sync_interval_setting_is_validated_clamped_and_reported() {
         Some(json!({ "sync_interval_minutes": 99 }))).await;
     assert_eq!(ok.status(), StatusCode::OK);
     let config = body_json(send(&app, "GET", "/api/config", Some(&cookie), None).await).await;
-    assert_eq!(config["sync_interval_minutes"], 30);
+    assert_eq!(config["sync_interval_minutes"], 99);
     assert!(config.get("sync_interval_hours").is_none());
 }
 

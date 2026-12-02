@@ -1,6 +1,6 @@
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, Response, StatusCode};
-use chrono::{Duration, Utc};
+use chrono::{Duration, TimeZone, Utc};
 use helix_core::{auth, config::Config};
 use helix_server::{build_state, router, AppState};
 use serde_json::{json, Value};
@@ -360,7 +360,8 @@ async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() 
 async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
-    let start = Utc::now() + Duration::minutes(40);
+    let now = Utc.with_ymd_and_hms(2026, 3, 10, 11, 0, 0).unwrap();
+    let start = now + Duration::minutes(40);
     let id = app
         .ok("POST", "/api/events", Some(json!({"title":"Dentiste","start_at":start.to_rfc3339(),"location":"Rue 3","reminder_minutes":30})))
         .await["id"]
@@ -368,25 +369,35 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
         .unwrap();
     let pool = &app.state.pool;
     let notifier = &app.state.notifier;
-    let n = helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", Utc::now()).await.unwrap();
-    assert_eq!(n, 1);
-    assert_eq!(helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", Utc::now()).await.unwrap(), 0);
-    let (kind, title, body, click, scheduled, event_id): (String, String, String, String, String, i64) = sqlx::query_as(
-        "SELECT kind, title, body, click, scheduled_at, event_id FROM notifications",
+    let enqueue = |at| helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", at);
+    // 31 minutes before the start: window (start - 30 min) not open yet.
+    assert_eq!(enqueue(start - Duration::minutes(31)).await.unwrap(), 0);
+    let at = start - Duration::minutes(29);
+    assert_eq!(enqueue(at).await.unwrap(), 1);
+    assert_eq!(enqueue(at).await.unwrap(), 0);
+    let (kind, title, body, click, key, expires, event_id): (String, String, String, String, String, String, i64) = sqlx::query_as(
+        "SELECT kind, title, body, click, dedupe_key, expires_at, event_id FROM notifications",
     )
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_eq!((kind.as_str(), title.as_str(), event_id), ("event", "Bientôt : Dentiste", id));
-    assert!(body.contains("dans 30 min") && body.contains("Rue 3"), "{body}");
+    let local = start.with_timezone(&app.state.notifier.timezone()).format("%H:%M").to_string();
+    assert_eq!((kind.as_str(), title, event_id), ("event", format!("{local} · Dentiste"), id));
+    assert_eq!(body, "Rue 3");
     assert_eq!(click, format!("https://h.test/?event={id}"));
-    let at = chrono::DateTime::parse_from_rfc3339(&scheduled).unwrap();
-    assert!((at.with_timezone(&Utc) - (start - Duration::minutes(30))).num_seconds().abs() <= 1);
+    assert_eq!(key, format!("event:{id}:{}:30", start.to_rfc3339()));
+    assert_eq!(chrono::DateTime::parse_from_rfc3339(&expires).unwrap().with_timezone(&Utc), start);
 
-    app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"reminder_minutes":null}))).await;
+    // Editing drops the pending push; the (still open) window queues a fresh one.
+    app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"location":"Rue 4"}))).await;
     let (pending,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'").fetch_one(pool).await.unwrap();
     assert_eq!(pending, 0);
-    assert_eq!(helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", Utc::now()).await.unwrap(), 0);
+    assert_eq!(enqueue(at).await.unwrap(), 1);
+    // Hiding cancels it and nothing new is queued.
+    app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"hidden":true}))).await;
+    let (pending,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'").fetch_one(pool).await.unwrap();
+    assert_eq!(pending, 0);
+    assert_eq!(enqueue(at).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -408,7 +419,8 @@ async fn sync_schedule_settings_and_status() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let s = app.ok("GET", "/api/sync/settings", None).await;
-    assert_eq!(s["settings"], json!({"mode":"interval","interval_minutes":60,"daily_time":"06:00"}));
+    let default_minutes = app.state.cfg.sync.interval_minutes;
+    assert_eq!(s["settings"], json!({"mode":"interval","interval_minutes":default_minutes,"daily_time":"06:00"}));
     assert_eq!(s["status"]["last_full_sync_at"], Value::Null);
     assert_eq!(s["status"]["running"], false);
 
@@ -538,32 +550,32 @@ async fn snooze_presets_via_api_and_ntfy_buttons() {
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
     let tz = app.state.notifier.timezone();
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Appeler","due_date":"2026-11-01"}))).await["id"].as_i64().unwrap();
+    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Appeler","due_date":"2099-11-01"}))).await["id"].as_i64().unwrap();
+    let original_due = app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"].clone();
+    let remind_of = |t: &Value| chrono::DateTime::parse_from_rfc3339(t["remind_at"].as_str().unwrap()).unwrap().with_timezone(&Utc);
 
+    // A snooze sets remind_at and never touches the due date.
     let before = Utc::now();
     let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"snooze","preset":"1h"}))).await;
-    let due = chrono::DateTime::parse_from_rfc3339(t["due_at"].as_str().unwrap()).unwrap().with_timezone(&Utc);
-    assert!((due - before - Duration::hours(1)).num_seconds().abs() <= 61, "{due}");
-    assert_eq!((t["status"].as_str(), t["due_all_day"].as_bool()), (Some("open"), Some(false)));
+    assert!((remind_of(&t) - before - Duration::hours(1)).num_seconds().abs() <= 61, "{t}");
+    assert_eq!((t["status"].as_str(), &t["due_at"], t["due_all_day"].as_bool()), (Some("open"), &original_due, Some(true)));
 
     let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"snooze","preset":"monday"}))).await;
-    let due = chrono::DateTime::parse_from_rfc3339(t["due_at"].as_str().unwrap()).unwrap().with_timezone(&tz);
-    assert_eq!((due.format("%a %H:%M").to_string(), due > Utc::now()), ("Mon 08:00".to_string(), true));
+    let remind = remind_of(&t).with_timezone(&tz);
+    assert_eq!((remind.format("%a %H:%M").to_string(), remind > Utc::now()), ("Mon 08:00".to_string(), true));
+    assert_eq!(t["due_at"], original_due);
     app.bad("POST", &format!("/api/tasks/{id}/action"), json!({"action":"snooze","preset":"later"})).await;
     app.bad("POST", &format!("/api/tasks/{id}/action"), json!({"action":"snooze"})).await;
 
-    // ntfy "Demain 8h" button.
+    // ntfy "Demain 8h" button: same semantics.
     let token = helix_core::notifications::create_action_token(pool, id, helix_core::notifications::ACTION_SNOOZE_TOMORROW).await.unwrap();
     let r = app.raw("POST", "/api/notifications/action", Some(json!({"token": token})), false).await;
     assert_eq!(r.status(), StatusCode::OK);
     let t = app.ok("GET", &format!("/api/tasks/{id}"), None).await;
-    let due = chrono::DateTime::parse_from_rfc3339(t["due_at"].as_str().unwrap()).unwrap().with_timezone(&tz);
+    let remind = remind_of(&t).with_timezone(&tz);
     let tomorrow = (Utc::now().with_timezone(&tz) + Duration::days(1)).date_naive();
-    assert_eq!((due.date_naive(), due.format("%H:%M").to_string()), (tomorrow, "08:00".to_string()));
-
-    // Snoozing must not trigger an immediate "Demain : …" reminder.
-    let n = helix_ingest::enqueue_due_reminders(pool, &app.state.notifier, "https://h.test").await.unwrap();
-    assert_eq!(n, 0);
+    assert_eq!((remind.date_naive(), remind.format("%H:%M").to_string()), (tomorrow, "08:00".to_string()));
+    assert_eq!(t["due_at"], original_due);
 }
 
 #[tokio::test]

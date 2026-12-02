@@ -809,6 +809,7 @@ pub async fn run_cycle(pool: &SqlitePool, notifier: &Notifier, base_url: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use helix_core::config::NotificationsConfig;
     use serde_json::Value;
     use sqlx::sqlite::SqlitePoolOptions;
@@ -1177,13 +1178,12 @@ mod tests {
     #[tokio::test]
     async fn event_reminder_is_one_push_inside_the_30_minute_window_only() {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
-        let now = Utc::now();
+        let now = Utc.with_ymd_and_hms(2026, 3, 10, 11, 0, 0).unwrap();
         insert_event(&pool, "in-window", now + Duration::minutes(10), 0).await;
         insert_event(&pool, "edge", now + Duration::minutes(30), 0).await;
         insert_event(&pool, "too-far", now + Duration::minutes(31), 0).await;
         insert_event(&pool, "starts-now", now, 0).await;
         insert_event(&pool, "past", now - Duration::minutes(5), 0).await;
-        insert_event(&pool, "all-day", now + Duration::minutes(10), 1).await;
 
         assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, now).await.unwrap(), 2);
         // A repeated sync never resends the same event.
@@ -1201,9 +1201,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn all_day_event_is_announced_at_0700_local_on_its_day_only() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        // Europe/Zurich, winter: local midnight of 2026-03-10 = 23:00Z the day before.
+        let midnight = Utc.with_ymd_and_hms(2026, 3, 9, 23, 0, 0).unwrap();
+        insert_event(&pool, "all-day", midnight, 1).await;
+
+        let at = |h, m| Utc.with_ymd_and_hms(2026, 3, 10, h, m, 0).unwrap();
+        // 06:59 local: too early. The day before: too early.
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, at(5, 59)).await.unwrap(), 0);
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, midnight - Duration::hours(3)).await.unwrap(), 0);
+        // 07:00 local: one push, then idempotent.
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, at(6, 0)).await.unwrap(), 1);
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, at(10, 0)).await.unwrap(), 0);
+        // Expires at the end of the local day.
+        let (expires,): (String,) = sqlx::query_as("SELECT expires_at FROM notifications WHERE kind = 'event'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            DateTime::parse_from_rfc3339(&expires).unwrap().with_timezone(&Utc),
+            Utc.with_ymd_and_hms(2026, 3, 10, 23, 0, 0).unwrap()
+        );
+    }
+
+    #[tokio::test]
     async fn event_push_has_local_time_location_and_sanitized_description() {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
-        let now = Utc::now();
+        let now = Utc.with_ymd_and_hms(2026, 3, 10, 11, 0, 0).unwrap();
         let start = now + Duration::minutes(10);
         let (item_id,): (i64,) = sqlx::query_as(
             "INSERT INTO items (external_id, title, body_md)
@@ -1229,7 +1254,7 @@ mod tests {
         let hhmm = start.with_timezone(&tz).format("%H:%M").to_string();
         assert_eq!(title, format!("{hhmm} · Cours"));
         assert_eq!(body, "Salle B12\nOrdre du jour");
-        assert_eq!(click, format!("{BASE}/?view=today"));
+        assert_eq!(click, format!("{BASE}/?event=1"));
     }
 
     #[tokio::test]
