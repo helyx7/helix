@@ -1519,7 +1519,7 @@ kbd { white-space: nowrap; }
 }
 .nav-badge[hidden] { display: none; }
 .mobile-nav [data-more] { position: relative; }
-.mobile-nav [data-more] .nav-badge { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; font-size: 11px; }
+.mobile-nav [data-more] .nav-badge { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 18px; height: 18px; padding: 0 5px; font-size: var(--fs-2xs); }
 .trash-note { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--fs-sm); }
 .trash-sections { display: grid; gap: var(--space-4); }
 .trash-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3) 2px; border-top: 1px solid var(--line-soft); }
