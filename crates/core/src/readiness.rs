@@ -171,22 +171,16 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         }
     }
 
-    let https = cfg.server.base_url.starts_with("https://");
-    checks.push(Check::new(
-        "https",
-        "HTTPS / PWA",
-        if https { Status::Ok } else { Status::Missing },
-        if https {
-            format!("{} — installable sur Android et iOS", cfg.server.base_url)
-        } else {
-            "adresse en http:// : la PWA ne peut pas s'installer".to_string()
-        },
-        if https {
-            None
-        } else {
-            Some("tailscale serve (gratuit) ou Caddy + domaine — docs/REMOTE-ACCESS.md")
-        },
-    ));
+    // HTTPS, Tailscale, WireGuard and remote access all derive from the same
+    // facts, so they cannot contradict each other. `base_url` is the source of
+    // truth: Tailscale often runs on the Proxmox host (`tailscale serve` -> CT),
+    // so the local binaries are only hints.
+    let wg = on_path("wg");
+    let ts_installed = on_path("tailscale");
+    let ts_up = ts_installed && cmd_ok("tailscale", &["status"]);
+    let remote = remote_checks(&cfg.server.base_url, wg, ts_installed, ts_up);
+    let https = remote.https_ok;
+    checks.push(remote.https);
 
     let ntfy = cfg.notifications.ntfy_enabled && !cfg.notifications.ntfy_topic.is_empty();
     let token = if cfg.notifications.ntfy_token.trim().is_empty() { "sans jeton" } else { "jeton configuré" };
@@ -264,61 +258,9 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if failed == 0 { None } else { Some("voir : helix notify history") },
     ));
 
-    let wg = on_path("wg");
-    checks.push(Check::new(
-        "wireguard",
-        "WireGuard",
-        if wg { Status::Ok } else { Status::Warn },
-        if wg {
-            "wireguard-tools installé".to_string()
-        } else {
-            "non installé : accès distant auto-hébergé indisponible".to_string()
-        },
-        if wg {
-            None
-        } else {
-            Some("sudo apt install wireguard-tools, puis deploy/wg0.conf.example")
-        },
-    ));
-
-    let tailscale = on_path("tailscale");
-    let ts_up = tailscale && cmd_ok("tailscale", &["status"]);
-    checks.push(Check::new(
-        "tailscale",
-        "Tailscale",
-        if ts_up { Status::Ok } else { Status::Warn },
-        if ts_up {
-            "connecté : HTTPS mobile disponible via tailscale serve".to_string()
-        } else if tailscale {
-            "installé mais non connecté".to_string()
-        } else {
-            "non installé : pas de solution HTTPS immédiate".to_string()
-        },
-        if ts_up {
-            None
-        } else {
-            Some("installer Tailscale puis : sudo tailscale up && sudo tailscale serve --bg <port Helix>")
-        },
-    ));
-
-    let remote_ok = wg || ts_up || https;
-    checks.push(Check::new(
-        "remote",
-        "Accès distant",
-        if remote_ok { Status::Ok } else { Status::Missing },
-        if remote_ok {
-            "au moins un chemin existe (WireGuard, Tailscale ou HTTPS public)".to_string()
-        } else {
-            "aucun chemin : le hub n'est joignable que sur ce réseau".to_string()
-        },
-        if remote_ok {
-            None
-        } else {
-            Some(
-                "WireGuard + redirection UDP 51820 si IPv4 publique ; sinon Tailscale ; VPS relais (~6 CHF/mois) en dernier recours",
-            )
-        },
-    ));
+    checks.push(remote.wireguard);
+    checks.push(remote.tailscale);
+    checks.push(remote.remote);
 
     checks.push(Check::new(
         "vps",
@@ -530,6 +472,191 @@ fn human_age(days: f64) -> String {
     }
 }
 
+/// The four access checks, computed together from `base_url` and the local
+/// hints (is `wg` / `tailscale` installed and connected here).
+struct RemoteChecks {
+    https_ok: bool,
+    https: Check,
+    wireguard: Check,
+    tailscale: Check,
+    remote: Check,
+}
+
+/// Host part of a URL, lowercased, without scheme, port, path or userinfo.
+fn url_host(url: &str) -> String {
+    let rest = url.trim().split_once("://").map(|(_, r)| r).unwrap_or(url.trim());
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host.to_ascii_lowercase()
+}
+
+/// True for hosts only reachable on this machine or the local network:
+/// loopback, private and link-local IPs, and local-only DNS suffixes.
+fn is_local_host(host: &str) -> bool {
+    use std::net::IpAddr;
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
+            IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (first & 0xfe00) == 0xfc00 // fc00::/7 unique local
+                    || (first & 0xffc0) == 0xfe80 // fe80::/10 link-local
+            }
+        };
+    }
+    host == "localhost"
+        || [".localhost", ".lan", ".local", ".internal", ".home.arpa"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+}
+
+fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> RemoteChecks {
+    let url = base_url.trim();
+    let host = url_host(url);
+    let is_https = url.to_ascii_lowercase().starts_with("https://") && !host.is_empty();
+    let local_only = is_local_host(&host);
+    let https_ok = is_https && !local_only;
+    let ts_net = https_ok && host.ends_with(".ts.net");
+
+    let https = if https_ok {
+        Check::new(
+            "https",
+            "HTTPS / PWA",
+            Status::Ok,
+            if ts_net {
+                format!("{url} — via Tailscale, installable sur Android et iOS")
+            } else {
+                format!("{url} — installable sur Android et iOS")
+            },
+            None,
+        )
+    } else if is_https {
+        Check::new(
+            "https",
+            "HTTPS / PWA",
+            Status::Warn,
+            format!("{url} — adresse locale seulement : pas joignable hors du réseau local"),
+            Some("mettre server.base_url sur l'adresse https publique ou *.ts.net"),
+        )
+    } else {
+        Check::new(
+            "https",
+            "HTTPS / PWA",
+            Status::Missing,
+            "adresse en http:// : la PWA ne peut pas s'installer",
+            Some(if ts_up {
+                "tailscale serve --bg <port Helix>, puis server.base_url = \"https://<machine>.ts.net\""
+            } else {
+                "tailscale serve (gratuit) ou Caddy + domaine, puis server.base_url en https — docs/REMOTE-ACCESS.md"
+            }),
+        )
+    };
+
+    let tailscale = if ts_net {
+        Check::new(
+            "tailscale",
+            "Tailscale",
+            Status::Ok,
+            if ts_up {
+                "connecté : HTTPS mobile via tailscale serve".to_string()
+            } else {
+                // Normal when tailscale runs on the Proxmox host, not in the CT.
+                format!("HTTPS mobile via tailscale serve ({host}) ; tailscale absent ici, normal s'il tourne sur l'hôte")
+            },
+            None,
+        )
+    } else if https_ok {
+        Check::new(
+            "tailscale",
+            "Tailscale",
+            Status::Ok,
+            format!("optionnel : HTTPS déjà fourni par {host}"),
+            None,
+        )
+    } else if ts_up {
+        Check::new(
+            "tailscale",
+            "Tailscale",
+            Status::Warn,
+            "connecté, mais server.base_url n'est pas en https : pas encore de HTTPS mobile",
+            Some("tailscale serve --bg <port Helix>, puis server.base_url = \"https://<machine>.ts.net\""),
+        )
+    } else {
+        Check::new(
+            "tailscale",
+            "Tailscale",
+            Status::Warn,
+            if ts_installed {
+                "installé mais non connecté ici, et server.base_url n'est pas en https"
+            } else {
+                "non installé ici et server.base_url n'est pas en https : pas de solution HTTPS immédiate"
+            },
+            Some(
+                "tailscale up && tailscale serve --bg <port Helix> (ici ou sur l'hôte Proxmox), \
+                 puis server.base_url = \"https://<machine>.ts.net\"",
+            ),
+        )
+    };
+
+    let mut paths = Vec::new();
+    if ts_net {
+        paths.push(format!("Tailscale ({host})"));
+    } else if https_ok {
+        paths.push(format!("HTTPS ({host})"));
+    }
+    if ts_up && !ts_net {
+        paths.push("Tailscale (connecté ici)".to_string());
+    }
+    if wg {
+        paths.push("WireGuard".to_string());
+    }
+    let remote_ok = !paths.is_empty();
+    let remote = if remote_ok {
+        Check::new("remote", "Accès distant", Status::Ok, format!("via {}", paths.join(", ")), None)
+    } else {
+        Check::new(
+            "remote",
+            "Accès distant",
+            Status::Missing,
+            "aucun chemin : le hub n'est joignable que sur ce réseau",
+            Some(
+                "WireGuard + redirection UDP 51820 si IPv4 publique ; sinon Tailscale ; VPS relais (~6 CHF/mois) en dernier recours",
+            ),
+        )
+    };
+
+    // WireGuard is one remote path among others: optional when another exists.
+    let other_path = https_ok || ts_up;
+    let wireguard = if wg {
+        Check::new("wireguard", "WireGuard", Status::Ok, "wireguard-tools installé", None)
+    } else if other_path {
+        Check::new(
+            "wireguard",
+            "WireGuard",
+            Status::Ok,
+            "optionnel : non installé, l'accès distant passe déjà par un autre chemin",
+            None,
+        )
+    } else {
+        Check::new(
+            "wireguard",
+            "WireGuard",
+            Status::Warn,
+            "non installé : accès distant auto-hébergé indisponible",
+            Some("sudo apt install wireguard-tools, puis deploy/wg0.conf.example"),
+        )
+    };
+
+    RemoteChecks { https_ok, https, wireguard, tailscale, remote }
+}
+
 fn on_path(bin: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).any(|p| p.join(bin).is_file()))
@@ -583,6 +710,87 @@ fn newest_backup_age_days(dir: &Path) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn statuses(r: &RemoteChecks) -> [Status; 4] {
+        [r.https.status, r.tailscale.status, r.wireguard.status, r.remote.status]
+    }
+
+    #[test]
+    fn url_host_strips_scheme_port_path() {
+        assert_eq!(url_host("https://Pve-Helix.tail1234.ts.net/"), "pve-helix.tail1234.ts.net");
+        assert_eq!(url_host("http://127.0.0.1:8787"), "127.0.0.1");
+        assert_eq!(url_host("https://u@helix.example.ch:8443/x"), "helix.example.ch");
+        assert_eq!(url_host("https://[::1]:8443"), "::1");
+    }
+
+    #[test]
+    fn ts_net_base_url_is_ready_even_without_local_tailscale() {
+        // Real deployment: tailscale serve runs on the Proxmox host, not in the CT.
+        let r = remote_checks("https://helix.tail1234.ts.net", false, false, false);
+        assert!(r.https_ok);
+        assert_eq!(statuses(&r), [Status::Ok; 4]);
+        assert!(r.tailscale.detail.contains("hôte"));
+        assert!(r.wireguard.detail.starts_with("optionnel"));
+        assert!(r.remote.detail.contains("Tailscale (helix.tail1234.ts.net)"));
+    }
+
+    #[test]
+    fn local_tailscale_with_http_base_url_is_not_https() {
+        let r = remote_checks("http://127.0.0.1:8787", false, true, true);
+        assert!(!r.https_ok);
+        assert_eq!(r.https.status, Status::Missing);
+        assert!(r.https.action.as_deref().unwrap().contains("ts.net"));
+        // No more "HTTPS mobile disponible" next to a red HTTPS check.
+        assert_eq!(r.tailscale.status, Status::Warn);
+        assert!(!r.tailscale.detail.contains("disponible"));
+        assert_eq!(r.remote.status, Status::Ok);
+        assert_eq!(r.wireguard.status, Status::Ok);
+    }
+
+    #[test]
+    fn other_https_host_makes_tailscale_and_wireguard_optional() {
+        let r = remote_checks("https://helix.example.ch", false, false, false);
+        assert_eq!(statuses(&r), [Status::Ok; 4]);
+        assert!(r.tailscale.detail.starts_with("optionnel"));
+        assert!(r.remote.detail.contains("HTTPS (helix.example.ch)"));
+    }
+
+    #[test]
+    fn nothing_configured_is_missing_and_warned() {
+        let r = remote_checks("http://127.0.0.1:8787", false, false, false);
+        assert_eq!(statuses(&r), [Status::Missing, Status::Warn, Status::Warn, Status::Missing]);
+    }
+
+    #[test]
+    fn wireguard_alone_is_a_remote_path_but_not_https() {
+        let r = remote_checks("http://192.0.2.x:8787", true, false, false);
+        assert_eq!(statuses(&r), [Status::Missing, Status::Warn, Status::Ok, Status::Ok]);
+        assert_eq!(r.remote.detail, "via WireGuard");
+    }
+
+    #[test]
+    fn https_on_localhost_is_not_reachable_from_the_phone() {
+        let r = remote_checks("https://localhost:8443", false, false, false);
+        assert!(!r.https_ok);
+        assert_eq!(r.https.status, Status::Warn);
+        assert_eq!(r.remote.status, Status::Missing);
+    }
+
+    #[test]
+    fn private_lan_addresses_are_local_only() {
+        for url in ["https://192.0.2.x", "https://helix.home.lan", "https://10.0.0.5:8443", "https://[fd00::5]"] {
+            let r = remote_checks(url, false, false, false);
+            assert!(!r.https_ok, "{url}");
+            assert_eq!(r.https.status, Status::Warn, "{url}");
+            assert_eq!(r.remote.status, Status::Missing, "{url}");
+        }
+        for host in ["172.16.0.1", "172.31.255.1", "169.254.1.1", "fe80::1", "pve.local", "x.internal", "h.home.arpa"] {
+            assert!(is_local_host(host), "{host}");
+        }
+        for host in ["172.32.0.1", "8.8.8.8", "helix.example.ch", "helix.tail1234.ts.net", "2001:db8::1"] {
+            assert!(!is_local_host(host), "{host}");
+        }
+    }
 
     #[test]
     fn human_age_units() {
