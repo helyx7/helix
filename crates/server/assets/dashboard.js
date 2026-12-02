@@ -1012,7 +1012,7 @@
       await api(`/api/events/${id}/decide`, { method: "POST", body: JSON.stringify({ action }) });
       await refresh({ quiet: true });
       const undo = { label: "Annuler", run: () => restoreEvents([id]) };
-      if (action === "trash") toast(`« ${title} » : mis à la corbeille.`, undo);
+      if (action === "trash") toast("Mis à la corbeille.", undo);
       else toast(`« ${title} » archivé.`, undo);
     } catch (failure) {
       if (button) button.disabled = false;
@@ -1808,10 +1808,10 @@
           ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>Terminée</span></button>` : `<button class="btn" type="button" data-sheet-action="reopen">${icons.sync}<span>Rouvrir</span></button>`}
           ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
         </div>
-        ${editable || task.deletable ? `<details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
+        <details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
           ${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helix<small>La source reste intacte.</small></button>' : ""}
-          ${task.deletable ? '<button type="button" class="source-remove" data-sheet-action="delete">Supprimer définitivement<small>Efface la tâche et sa liste.</small></button>' : ""}
-        </div></details>` : ""}
+          <button type="button" class="source-remove" data-sheet-action="delete">Mettre à la corbeille<small>Restaurable pendant 30 jours.</small></button>
+        </div></details>
       </footer>
     </form>`;
     document.body.appendChild(sheet);
@@ -1945,13 +1945,12 @@
     sheet.querySelectorAll("[data-sheet-action]").forEach((button) => button.addEventListener("click", async () => {
       const action = button.dataset.sheetAction;
       if (action === "delete") {
-        const ok = await confirmDialog({ title: `Supprimer « ${task.title} » ?`, message: "La tâche et sa liste de contrôle seront effacées de Helix. Cette action est définitive.", confirmLabel: "Supprimer la tâche" });
-        if (!ok) return;
         try {
           await api(`/api/tasks/${task.id}`, { method: "DELETE" });
           sheet.close();
-          toast("Tâche supprimée.");
+          toast("Mis à la corbeille.", { label: "Annuler", run: () => restoreTrashItem("task", task.id) });
           refresh({ quiet: true });
+          loadTrashCount();
         } catch (failure) {
           error.textContent = failure.message;
         }
@@ -2472,7 +2471,7 @@
       <div class="form-actions event-actions">
         ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>Créer une tâche</span></button>` : ""}
         ${event && !editable ? `<button class="btn btn-quiet" type="button" data-event-hide>${event.hidden ? "Ne plus masquer" : "Masquer"}</button>` : ""}
-        ${event && editable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Supprimer</button>' : ""}
+        ${event && editable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Mettre à la corbeille</button>' : ""}
         <button class="btn btn-primary" type="submit">${icons.check}<span>${creating ? "Ajouter" : "Enregistrer"}</span></button>
       </div>
     </form>`;
@@ -2508,8 +2507,17 @@
     form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
       send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? "Événement de nouveau visible." : "Événement masqué. Tu peux le réafficher depuis l’agenda."));
     form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
-      if (!(await confirmDialog({ title: `Supprimer « ${event.title} » ?`, message: event.rrule ? "Toutes les répétitions de cet événement seront effacées." : "Cet événement ajouté à la main sera effacé.", confirmLabel: "Supprimer l’événement" }))) return;
-      send(`/api/events/${event.id}`, { method: "DELETE" }, "Événement supprimé.");
+      // Reversible: the event goes to the Corbeille, and "Annuler" in the toast restores it.
+      try {
+        await api(`/api/events/${event.id}`, { method: "DELETE" });
+        delete form.dataset.dirty;
+        dialog.close();
+        toast("Mis à la corbeille.", { label: "Annuler", run: () => restoreTrashItem("event", event.id) });
+        refresh({ quiet: true });
+        loadTrashCount();
+      } catch (failure) {
+        errorBox.textContent = failure.message;
+      }
     });
     form.addEventListener("submit", (submitEvent) => {
       submitEvent.preventDefault();
