@@ -57,4 +57,4 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 
 ## History & next
 - Session history + decisions: Obsidian `~/Note-Zoko/Work/Helix/Helix History.md` (this map is linked there as `Helix MAP.md`).
-- Open work: `~/Note-Zoko/Work/Helix/Helix Next.md`.
+- Open work: `docs/NEXT.md` (same list as `~/Note-Zoko/Work/Helix/Helix Next.md`; issues labelled `next-session`).
