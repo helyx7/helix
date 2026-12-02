@@ -1509,3 +1509,27 @@ kbd { white-space: nowrap; }
 @media (max-width: 800px) {
   .today-intro .page-actions { display: none; }
 }
+
+/* ---------- Corbeille ---------- */
+.nav-badge {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-inline-start: auto;
+  padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
+  background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-2xs); font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+.nav-badge[hidden] { display: none; }
+.mobile-nav [data-more] { position: relative; }
+.mobile-nav [data-more] .nav-badge { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; font-size: 11px; }
+.trash-note { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--fs-sm); }
+.trash-sections { display: grid; gap: var(--space-4); }
+.trash-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3) 2px; border-top: 1px solid var(--line-soft); }
+.trash-row:first-child { border-top: 0; }
+.trash-copy { display: grid; gap: 4px; min-width: 0; }
+.trash-title { color: var(--text); font-size: var(--fs-sm); font-weight: 640; overflow-wrap: anywhere; }
+.trash-title.is-done { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.trash-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.trash-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+@media (max-width: 640px) {
+  .trash-row { grid-template-columns: minmax(0, 1fr); }
+  .trash-actions { justify-content: flex-start; }
+}
