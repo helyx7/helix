@@ -47,7 +47,7 @@ pub fn today_link(base_url: &str) -> String {
 }
 
 /// Dedupe key of the overdue push. Whole seconds, UTC, "+00:00": migration
-/// 0008 builds the same string in SQL, keep both in sync.
+/// 0011 builds the same string in SQL, keep both in sync.
 pub fn overdue_key(task_id: i64, due: DateTime<Utc>) -> String {
     format!("task:{task_id}:{}:overdue", due.format("%Y-%m-%dT%H:%M:%S+00:00"))
 }

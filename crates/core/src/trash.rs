@@ -18,12 +18,15 @@ pub const INBOX_MAX_DAYS: i64 = 60;
 /// Done tasks stay in the lists (struck through) for this many hours.
 pub const RECENT_DONE_HOURS: i64 = 24;
 
-/// Events that ended in the window and wait for a decision. Table alias `e`;
+/// Events that ended in the window and wait for a decision (an all-day event
+/// without an end lasts one day). Table alias `e`;
 /// two binds: `now`, then the start of the window (RFC 3339).
 pub const PAST_EVENT_FILTER: &str = "e.rrule IS NULL AND e.hidden = 0 AND e.purged = 0
     AND e.archived = 0 AND e.trashed_at IS NULL AND e.decided_at IS NULL
-    AND julianday(coalesce(e.end_at, e.start_at)) < julianday(?)
-    AND julianday(coalesce(e.end_at, e.start_at)) >= julianday(?)
+    AND (CASE WHEN e.end_at IS NULL AND e.all_day = 1 THEN julianday(e.start_at) + 1
+              ELSE julianday(coalesce(e.end_at, e.start_at)) END) < julianday(?)
+    AND (CASE WHEN e.end_at IS NULL AND e.all_day = 1 THEN julianday(e.start_at) + 1
+              ELSE julianday(coalesce(e.end_at, e.start_at)) END) >= julianday(?)
     AND NOT EXISTS (SELECT 1 FROM tasks t
                     WHERE t.event_id = e.id OR (e.item_id IS NOT NULL AND t.item_id = e.item_id))";
 
