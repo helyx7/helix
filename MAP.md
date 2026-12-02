@@ -1,5 +1,5 @@
 # MAP — Helix
-Updated: 2026-11-29 (deployed in Proxmox CT 101; UHD UI + notifications merged as `6b28fb7`; docs refreshed)
+Updated: 2026-12-02 (task board/agenda merged, À décider inbox, Corbeille, Obsidian deadlines; migrations up to 0012)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -16,14 +16,14 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 ## Layout
 - `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness
 - `crates/core/migrations/` — append-only schema (never edit an applied file)
-- `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry; `src/reminders.rs` = reminders, digest, dispatcher
+- `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
-- `crates/server/` — axum API, sessions, SSE, ICS export; `src/dashboard.html` = PWA shell
+- `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox); `src/dashboard.html` = PWA shell
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helix` binary (serve, user, source, sync, doctor, notify, connect)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`
 - `deploy/` — `helix.service` (system), `helix-user.service`, `Caddyfile`, `wg0.conf.example`
-- `docs/` — ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
+- `docs/` — SPEC-trash-decide (À décider / Corbeille contract), ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
 - `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
 
 ## Where to change things
