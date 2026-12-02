@@ -645,6 +645,13 @@
     return task.status === "open" && task.due_at && new Date(task.due_at).getTime() < Date.now();
   }
 
+  // view=all returns every done task; the lists only keep those finished in the last 24 h (older ones live in the Corbeille).
+  async function recentTasks() {
+    const tasks = await api("/api/tasks?view=all&recent_done=true");
+    const limit = Date.now() - 24 * 3600 * 1000;
+    return tasks.filter((task) => task.status !== "done" || !task.done_at || new Date(task.done_at).getTime() >= limit);
+  }
+
   function sameDay(a, b) {
     if (!a || !b) return false;
     const left = new Date(a);
@@ -985,6 +992,14 @@
     </div>`;
   }
 
+  // All-day events end at the next midnight (exclusive): show their last day, without a time.
+  function pastEventWhen(event) {
+    const ended = occEnd(event) || occStart(event);
+    if (!event.all_day) return formatDate(ended);
+    const last = new Date(new Date(ended).getTime() - 60000);
+    return formatDate(Number.isNaN(last.getTime()) ? ended : last, { dateOnly: true });
+  }
+
   function pastEventRow(event) {
     const id = Number(event.id);
     const ended = occEnd(event) || occStart(event);
@@ -993,7 +1008,7 @@
       <span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>
       <div class="event-decide-copy">
         <div class="event-title">${title}</div>
-        <div class="event-meta"><time class="is-overdue" datetime="${esc(ended)}">Passé · ${esc(formatDate(ended))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
+        <div class="event-meta"><time class="is-overdue" datetime="${esc(ended)}">Passé · ${esc(pastEventWhen(event))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
       </div>
       <div class="task-actions event-decide-actions">
         <button class="btn btn-small" type="button" onclick="HelixUI.createTaskFromPastEvent(${id})">${icons.add}<span>Créer une tâche</span></button>
@@ -1339,7 +1354,7 @@
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des tâches");
     const [tasks, categories] = await Promise.all([
-      api("/api/tasks?view=all&recent_done=true"),
+      recentTasks(),
       state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -2332,7 +2347,7 @@
     const range = `from=${encodeURIComponent(weekStart.toISOString())}&to=${encodeURIComponent(weekEnd.toISOString())}`;
     const [events, tasks, pastEvents] = await Promise.all([
       api(`/api/events?${range}&include_hidden=true`),
-      api("/api/tasks?view=all&recent_done=true"),
+      recentTasks(),
       optionalApi("/api/events/past"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -2667,7 +2682,7 @@
     const archivedRow = (event) => `<article class="trash-row" data-trash-kind="event" data-trash-id="${Number(event.id)}">
       <div class="trash-copy">
         <div class="trash-title">${esc(event.title)}</div>
-        <div class="trash-meta"><span class="tag">Événement archivé</span><time datetime="${esc(occStart(event))}">${esc(formatDate(occStart(event)))}</time></div>
+        <div class="trash-meta"><span class="tag">Événement archivé</span><time datetime="${esc(occStart(event))}">${esc(formatDate(occStart(event), event.all_day ? { dateOnly: true } : {}))}</time></div>
       </div>
       <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="restore">Restaurer</button></div>
     </article>`;

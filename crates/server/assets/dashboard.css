@@ -1364,8 +1364,11 @@ span.task-mark.is-decide svg { width: 15px; height: 15px; }
 .all-clear-mark svg { width: 26px; height: 26px; }
 @keyframes clear-in { from { transform: scale(.7); opacity: 0; } }
 
-/* Board: all five columns fit from 1200px; dates in the rose of the time system. */
+/* Board: all five columns fit from 1500px (the sidebar eats 230px); below, the board scrolls sideways with readable columns. */
 @media (min-width: 1200px) {
+  .task-board { grid-auto-columns: minmax(230px, 1fr); }
+}
+@media (min-width: 1500px) {
   .task-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: visible; }
 }
 .board-column[data-column="today"] { border-color: var(--line-active); }

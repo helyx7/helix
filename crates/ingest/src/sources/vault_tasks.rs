@@ -13,7 +13,7 @@
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use std::hash::{Hash, Hasher};
+use sha2::{Digest, Sha256};
 
 use super::IncomingItem;
 
@@ -163,9 +163,10 @@ fn clean_title(raw: &str) -> Option<String> {
 
 /// Stable id from the text, so a changed date updates the same task.
 fn key(kind: &str, title: &str) -> String {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    title.to_lowercase().hash(&mut h);
-    format!("{kind}-{:016x}", h.finish())
+    // SHA-256, not `DefaultHasher`: the std hasher may change between Rust
+    // releases, which would re-create every imported task after a rebuild.
+    let digest = Sha256::digest(title.to_lowercase().as_bytes());
+    format!("{kind}-{}", hex::encode(&digest[..8]))
 }
 
 #[cfg(test)]
@@ -195,6 +196,12 @@ mod tests {
 - [x] Déjà fait 📅 2026-12-03
 - [ ] Sans date
 ";
+
+    #[test]
+    fn keys_are_stable_across_builds() {
+        assert_eq!(key("todo", "Rendre le dossier"), "todo-98b3adec704742aa");
+        assert_eq!(key("todo", "ÉCOLE"), key("todo", "école"));
+    }
 
     #[test]
     fn reads_the_deadline_table_and_dated_checkboxes() {
