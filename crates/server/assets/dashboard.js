@@ -766,9 +766,10 @@
     const review = context === "review" || context === "dialog";
     const prefix = context === "dialog" ? "dialog" : review ? "review" : "list";
     const active = task.status === "open" || task.status === "late";
+    const done = task.status === "done";
     state.taskIndex.set(id, task);
     const due = task.due_at
-      ? `<time datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
+      ? `<time class="${isOverdue(task) ? "is-overdue" : ""}" datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
@@ -789,12 +790,12 @@
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
-    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
+    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
       ${review
         ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
           ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
-          : `<span class="task-mark" aria-hidden="true">${icons.check}</span>`}
+          : `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelixUI.taskAction(${id},'reopen',this,'${prefix}')">${icons.check}</button>`}
       <div class="task-copy">
         <button class="task-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
         ${descriptionBlock(task.description, taskFallback(task), `task-${id}`)}
@@ -840,7 +841,7 @@
     showSkeleton(page, "Chargement de la vue du jour");
     const [dashboard, tasks, events, sources, notices, notifyStatus] = await Promise.all([
       api("/api/dashboard"),
-      api("/api/tasks?view=active"),
+      api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
       api("/api/sources"),
       optionalApi("/api/notifications?limit=20"),
@@ -865,6 +866,8 @@
       return time >= tomorrow.getTime() && time < weekEnd.getTime();
     });
     const unscheduled = tasks.filter((task) => task.status === "open" && !task.due_at);
+    // Done in the last 24 h: stays struck through in the day timeline, then leaves the list.
+    const doneToday = tasks.filter((task) => task.status === "done" && task.due_at && sameDay(task.due_at, now));
     // Recurring events come expanded: each occurrence carries its own occurrence_start.
     const todayEvents = events.filter((event) => !event.hidden && eventOnDay(event, now));
     const nextEvent = events
@@ -920,7 +923,7 @@
             <div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("") || `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}</div>
           </section>
 
-          ${dayTimeline(todayEvents, dueToday, linkedItemIds, now)}
+          ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
 
           <section class="panel" aria-labelledby="weekHeading">
             <header class="panel-header">
@@ -1210,13 +1213,13 @@
     const bucket = taskBucket(task);
     const done = task.status === "done";
     const due = task.due_at
-      ? `<time class="task-card-due ${bucket === "overdue" ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
+      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
       : '<span class="task-card-due is-none">Sans date</span>';
     const moveTargets = BOARD_COLUMNS.filter(([key]) => key !== bucket && key !== "overdue");
-    return `<article class="task-card ${done ? "is-done" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
+    return `<article class="task-card ${done ? "is-done" : ""} ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
       <div class="task-card-head">
         ${done
-          ? `<span class="task-mark" aria-hidden="true">${icons.check}</span>`
+          ? `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelixUI.taskAction(${id},'reopen',this,'list')">${icons.check}</button>`
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
@@ -1253,7 +1256,7 @@
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des tâches");
     const [tasks, categories] = await Promise.all([
-      api("/api/tasks?view=all"),
+      api("/api/tasks?view=all&recent_done=true"),
       state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -1513,6 +1516,7 @@
     keep_overdue: "Tâche gardée dans « En retard ».",
     reschedule: "Nouvelle échéance enregistrée.",
     dismiss: "Tâche retirée de Helix. La source n’a pas été modifiée.",
+    reopen: "Tâche rouverte.",
   };
   const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
 
@@ -1563,7 +1567,7 @@
     try { unsent = JSON.parse(localStorage.getItem(UNSENT_KEY) || "null"); } catch { return; }
     if (!unsent) return;
     try {
-      const tasks = await api("/api/tasks?view=all");
+      const tasks = await api("/api/tasks?view=all&recent_done=true");
       const task = tasks.find((item) => Number(item.id) === Number(unsent.id));
       storeUnsentAction(null);
       if (task && task.status !== ACTION_RESULT[unsent.action]) {
@@ -1716,7 +1720,7 @@
     try {
       const fresh = await optionalApi(`/api/tasks/${Number(id)}`);
       if (fresh && fresh.id) task = fresh.task || fresh;
-      if (!task) task = (await api("/api/tasks?view=all")).find((entry) => Number(entry.id) === Number(id));
+      if (!task) task = (await api("/api/tasks?view=all&recent_done=true")).find((entry) => Number(entry.id) === Number(id));
     } catch (failure) {
       if (!task) return toast(failure.message);
     }
@@ -2266,7 +2270,7 @@
   }
 
   function agendaTaskChip(task) {
-    return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
+    return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "done" ? "is-done" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
       ${icons.check}<span>${esc(task.title)}</span>${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
     </button>`;
   }
@@ -2283,7 +2287,7 @@
     const range = `from=${encodeURIComponent(weekStart.toISOString())}&to=${encodeURIComponent(weekEnd.toISOString())}`;
     const [events, tasks] = await Promise.all([
       api(`/api/events?${range}&include_hidden=true`),
-      api("/api/tasks?view=all"),
+      api("/api/tasks?view=all&recent_done=true"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.events = events;
@@ -2296,7 +2300,7 @@
     const weekEvents = events.filter((event) => showHidden || !event.hidden)
       .sort((a, b) => (Number(b.all_day) - Number(a.all_day)) || String(occStart(a)).localeCompare(String(occStart(b))));
     const hiddenCount = events.filter((event) => event.hidden && inWeek(occStart(event))).length;
-    const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late") && task.due_at && inWeek(task.due_at));
+    const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late" || task.status === "done") && task.due_at && inWeek(task.due_at));
     const mode = state.agendaMode || readPref("agenda-mode", window.matchMedia("(min-width: 1100px)").matches ? "week" : "list");
     state.agendaMode = mode;
     const days = [...Array(7)].map((_, index) => addDays(weekStart, index));

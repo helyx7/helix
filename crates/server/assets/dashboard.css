@@ -1533,3 +1533,19 @@ kbd { white-space: nowrap; }
   .trash-row { grid-template-columns: minmax(0, 1fr); }
   .trash-actions { justify-content: flex-start; }
 }
+
+/* ---------- Dates passées (rouge) et tâches terminées ---------- */
+/* Overdue: a salmon bar on the left edge plus red date text. Status colour only, never decoration. */
+.task-row.is-overdue, .task-card.is-overdue, .event-card.is-overdue { position: relative; }
+.task-row.is-overdue::before, .task-card.is-overdue::before, .event-card.is-overdue::before {
+  content: ""; position: absolute; left: -10px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: var(--danger);
+}
+.task-card.is-overdue::before { left: -8px; top: 14px; bottom: 14px; }
+.task-meta time.is-overdue, .event-card-time.is-overdue { color: var(--danger-text); font-weight: 650; }
+.event-card.is-overdue { border-color: var(--danger-line); }
+.event-card-time.is-overdue { color: var(--danger); }
+.task-row.is-done .task-title { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.task-row.is-done { opacity: .78; }
+button.task-mark.is-checked { border-color: #3f6b55; background: #172d25; color: var(--good); }
+button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a2f; }
+.agenda-task.is-done { opacity: .7; text-decoration: line-through; text-decoration-color: var(--faint); }
