@@ -17,7 +17,8 @@
     documentKind: "all",
     taskFilter: "active",
     taskQuery: "",
-    reviewSeen: new Set(),
+    pastEvents: null, // inbox of past events (null: endpoint missing on this server)
+    pastEventIds: new Set(),
     focusTask: null,
     quietRefresh: false,
     pendingAction: null,
@@ -181,7 +182,7 @@
     // A field hidden with its form keeps focus for a moment: only a visible field counts.
     if (active && view.contains(active) && active.matches(TEXT_FIELDS) && active.getClientRects().length) return true;
     if (view.querySelector(".reschedule-form:not([hidden]), form[data-dirty]")) return true;
-    return Boolean(document.querySelector("dialog[open]:not(#overdueDialog)"));
+    return Boolean(document.querySelector("dialog[open]"));
   }
 
   function showLogin(message = "") {
@@ -298,7 +299,6 @@
       state.user = user;
       if (state.offlineTimer) clearInterval(state.offlineTimer);
       state.offlineTimer = null;
-      state.reviewSeen.clear();
       await showApp();
       toast("Helix est reconnecté.");
     } catch (failure) {
@@ -404,7 +404,6 @@
           ${navButton("inbox", "Boîte", "inbox")}
           <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}</button>
         </nav>
-        <dialog id="overdueDialog" aria-labelledby="overdueTitle"></dialog>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
         <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
@@ -416,10 +415,6 @@
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
     setupPullToRefresh(root.querySelector(".app-main"));
-    document.getElementById("overdueDialog").addEventListener("cancel", (event) => {
-      event.preventDefault();
-      deferOverdueReview();
-    });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
       bindShortcuts();
@@ -443,7 +438,6 @@
       if (document.visibilityState === "visible") {
         if (state.serverOnline) {
           refresh({ quiet: true });
-          checkOverdueTasks();
         } else {
           retryConnection();
         }
@@ -454,9 +448,7 @@
     state.stream.addEventListener("error", () => setServerOnline(false));
     state.stream.addEventListener("refresh", () => {
       refresh({ quiet: true });
-      checkOverdueTasks();
     });
-    checkOverdueTasks();
   }
 
   // Pull down at the top of the page: sync, then refresh. Passive listeners, so normal scrolling is never blocked.
@@ -763,8 +755,8 @@
     const id = Number(task.id);
     // "dialog" rows live in the overdue dialog while the same task is also on Today:
     // each context needs its own element ids.
-    const review = context === "review" || context === "dialog";
-    const prefix = context === "dialog" ? "dialog" : review ? "review" : "list";
+    const review = context === "review";
+    const prefix = review ? "review" : "list";
     const active = task.status === "open" || task.status === "late";
     const done = task.status === "done";
     state.taskIndex.set(id, task);
@@ -773,7 +765,7 @@
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
-        <button class="btn btn-small ${context === "dialog" ? "btn-primary" : "btn-complete"}" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
+        <button class="btn btn-small btn-complete" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
         ${review ? `<button class="btn btn-small" type="button" onclick="HelixUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
         <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
         <details class="row-more"><summary aria-label="Plus d’actions pour « ${esc(task.title)} »">${icons.more}<span>Plus</span></summary>
@@ -839,15 +831,17 @@
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour");
-    const [dashboard, tasks, events, sources, notices, notifyStatus] = await Promise.all([
+    const [dashboard, tasks, events, sources, notices, notifyStatus, pastEvents] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
       api("/api/sources"),
       optionalApi("/api/notifications?limit=20"),
       loadNotifyStatus(),
+      optionalApi("/api/events/past"),
     ]);
     state.events = events;
+    setPastEvents(pastEvents);
     setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
     const now = new Date();
     const todayStart = startOfLocalDay(now);
@@ -856,6 +850,7 @@
     const weekEnd = new Date(todayStart);
     weekEnd.setDate(weekEnd.getDate() + 7);
     const needsDecision = tasks.filter(isOverdue);
+    const decideTotal = needsDecision.length + (pastEvents?.length || 0);
     const late = tasks.filter((task) => task.status === "late");
     const dueToday = tasks.filter((task) =>
       task.status === "open" && task.due_at && sameDay(task.due_at, now) && !isOverdue(task),
@@ -898,9 +893,9 @@
         </div>
       </header>
       <nav class="overview-strip" aria-label="Résumé du jour">
-        <button class="overview-cell ${needsDecision.length ? "is-danger" : ""}" type="button" onclick="HelixUI.openTasks('review')">
-          <span class="overview-label"><strong>À décider</strong><span>Échéances dépassées</span></span>
-          <span class="overview-value">${needsDecision.length}</span>
+        <button class="overview-cell ${decideTotal ? "is-danger" : ""}" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
+          <span class="overview-label"><strong>À décider</strong><span>Dates passées</span></span>
+          <span class="overview-value">${decideTotal}</span>
         </button>
         <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.openTasks('today')">
           <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
@@ -915,12 +910,14 @@
       <div class="today-grid">
         <div class="today-primary">
           ${nextEvent && isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
-          <section class="panel ${needsDecision.length ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
+          <section class="panel ${decideTotal ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des tâches dont la date est passée.</p></div>
-              <span class="panel-count ${needsDecision.length ? "is-danger" : ""}">${needsDecision.length}</span>
+              <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des éléments dont la date est passée. Rien ne bloque l’écran.</p></div>
+              <span class="panel-count ${decideTotal ? "is-danger" : ""}">${decideTotal}</span>
             </header>
-            <div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("") || `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}</div>
+            ${needsDecision.length ? `<div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("")}</div>` : ""}
+            ${pastEventsBlock(pastEvents)}
+            ${decideTotal ? "" : `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}
           </section>
 
           ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
@@ -968,6 +965,92 @@
         </aside>
       </div>`;
     focusTaskRow();
+  }
+
+  // ---------- À décider: past events (inbox) ----------
+  // The inbox is a section on Today, never a blocking dialog. null = endpoint missing (older server): hidden.
+  function setPastEvents(list) {
+    state.pastEvents = Array.isArray(list) ? list : null;
+    state.pastEventIds = new Set((state.pastEvents || []).map((event) => Number(event.id)));
+  }
+
+  function pastEventsBlock(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    return `<div class="decide-sub">
+      <div class="decide-sub-head">
+        <h3 class="decide-sub-title">Événements passés <span class="panel-count is-danger">${list.length}</span></h3>
+        ${list.length > 1 ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.archiveAllPastEvents(this)">Tout archiver</button>' : ""}
+      </div>
+      <div class="list">${list.map(pastEventRow).join("")}</div>
+    </div>`;
+  }
+
+  function pastEventRow(event) {
+    const id = Number(event.id);
+    const ended = occEnd(event) || occStart(event);
+    const title = esc(event.title);
+    return `<article class="event-decide-row" data-past-event-id="${id}">
+      <span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>
+      <div class="event-decide-copy">
+        <div class="event-title">${title}</div>
+        <div class="event-meta"><time class="is-overdue" datetime="${esc(ended)}">Passé · ${esc(formatDate(ended))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
+      </div>
+      <div class="task-actions event-decide-actions">
+        <button class="btn btn-small" type="button" onclick="HelixUI.createTaskFromPastEvent(${id})">${icons.add}<span>Créer une tâche</span></button>
+        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.decideEvent(${id},'archive',this)">Archiver</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.decideEvent(${id},'trash',this)">Supprimer</button>
+      </div>
+    </article>`;
+  }
+
+  // Archive or trash one past event now; "Annuler" in the toast restores it (5 s).
+  async function decideEvent(id, action, button) {
+    const event = (state.pastEvents || []).find((entry) => Number(entry.id) === Number(id));
+    const title = event?.title || "L’événement";
+    if (button) button.disabled = true;
+    try {
+      await api(`/api/events/${id}/decide`, { method: "POST", body: JSON.stringify({ action }) });
+      await refresh({ quiet: true });
+      const undo = { label: "Annuler", run: () => restoreEvents([id]) };
+      if (action === "trash") toast(`« ${title} » : mis à la corbeille.`, undo);
+      else toast(`« ${title} » archivé.`, undo);
+    } catch (failure) {
+      if (button) button.disabled = false;
+      toast(failure.message);
+    }
+  }
+
+  async function archiveAllPastEvents(button) {
+    const ids = (state.pastEvents || []).map((event) => Number(event.id));
+    if (!ids.length) return;
+    if (button) button.disabled = true;
+    try {
+      const result = await api("/api/events/past/decide-all", { method: "POST", body: JSON.stringify({ action: "archive" }) });
+      await refresh({ quiet: true });
+      const count = Number(result?.count ?? ids.length);
+      toast(`${plural(count, "événement")} archivé${count > 1 ? "s" : ""}.`, { label: "Annuler", run: () => restoreEvents(ids) });
+    } catch (failure) {
+      if (button) button.disabled = false;
+      toast(failure.message);
+    }
+  }
+
+  async function restoreEvents(ids) {
+    try {
+      for (const id of ids) await api(`/api/trash/event/${id}/restore`, { method: "POST" });
+      await refresh({ quiet: true });
+      toast("Restauré.");
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  // "Créer une tâche": the composer opens prefilled; on save it goes through the event's decide route,
+  // so the task is linked to the event and the event leaves the inbox.
+  function createTaskFromPastEvent(eventId) {
+    const event = (state.pastEvents || []).find((entry) => Number(entry.id) === Number(eventId));
+    if (!event) return toast("Événement introuvable. Actualise la page.");
+    return openTaskComposer({ title: event.title, category: event.category || "", decide_event: Number(eventId) });
   }
 
   // "dans 35 min", "en cours", "demain à 10:00", "jeudi à 08:15"
@@ -1466,51 +1549,6 @@
     refresh();
   }
 
-  async function checkOverdueTasks() {
-    const dialog = document.getElementById("overdueDialog");
-    if (!dialog || dialog.open) return;
-    try {
-      const tasks = await api("/api/tasks?view=review");
-      const newTasks = tasks.filter((task) => !state.reviewSeen.has(task.id));
-      if (!newTasks.length) return;
-      newTasks.forEach((task) => state.reviewSeen.add(task.id));
-      renderOverdueDialog(newTasks);
-      dialog.showModal();
-    } catch (failure) {
-      if (!failure.offline) toast(`Impossible de vérifier les échéances : ${failure.message}`);
-    }
-  }
-
-  function renderOverdueDialog(tasks) {
-    const dialog = document.getElementById("overdueDialog");
-    if (!dialog) return;
-    dialog.innerHTML = `<div class="dialog-panel">
-      <header class="dialog-head">
-        <div><h2 id="overdueTitle">${tasks.length === 1 ? "Une date est passée." : `${tasks.length} dates sont passées.`}</h2><p>Pour chaque tâche, choisis une suite. Rien n’est supprimé de la source.</p></div>
-        <button class="btn btn-icon btn-quiet" type="button" aria-label="Remettre à plus tard" onclick="HelixUI.deferOverdueReview()">${icons.close}<span>Plus tard</span></button>
-      </header>
-      <div class="dialog-body list">${tasks.map((task) => taskRow(task, "dialog")).join("")}</div>
-      <footer class="dialog-footer"><span class="page-subtitle">Tu pourras revenir aux tâches à tout moment.</span><button class="btn btn-quiet" type="button" onclick="HelixUI.deferOverdueReview()">Décider plus tard</button></footer>
-    </div>`;
-  }
-
-  function deferOverdueReview() {
-    const dialog = document.getElementById("overdueDialog");
-    if (dialog?.open) dialog.close();
-  }
-
-  async function updateOverdueDialog() {
-    const dialog = document.getElementById("overdueDialog");
-    if (!dialog?.open) return;
-    const tasks = await api("/api/tasks?view=review");
-    if (!tasks.length) {
-      dialog.close();
-      toast("Toutes les échéances ont une suite.");
-      return;
-    }
-    renderOverdueDialog(tasks);
-  }
-
   const TASK_MESSAGES = {
     complete: "Tâche terminée.",
     keep_overdue: "Tâche gardée dans « En retard ».",
@@ -1617,12 +1655,7 @@
         method: "POST",
         body: JSON.stringify({ action, ...(dueAt ? { due_at: dueAt } : {}) }),
       });
-      if (context === "dialog" && document.getElementById("overdueDialog")?.open) {
-        await refresh({ quiet: true });
-        await updateOverdueDialog();
-      } else {
-        await refresh({ quiet: true });
-      }
+      await refresh({ quiet: true });
       toast(TASK_MESSAGES[action] || "Tâche mise à jour.");
     } catch (failure) {
       toast(failure.message);
@@ -1645,12 +1678,7 @@
     button.disabled = true;
     try {
       const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
-      if (context === "dialog" && document.getElementById("overdueDialog")?.open) {
-        await refresh({ quiet: true });
-        await updateOverdueDialog();
-      } else {
-        await refresh({ quiet: true });
-      }
+      await refresh({ quiet: true });
       toast(`Reportée : ${updated?.due_at ? formatDate(updated.due_at, { weekday: "long" }) : button.textContent}.`);
     } catch (failure) {
       button.disabled = false;
@@ -2073,7 +2101,7 @@
     const tagsSupported = Array.isArray(tagList) || Boolean(state.taskCaps?.tags);
     const seedText = seed.title || "";
     dialog.innerHTML = `<form class="task-form quick-add" id="taskForm" novalidate>
-      <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Écris librement : la date, la priorité et les étiquettes sont reconnues.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
+      <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.decide_event ? "Tâche depuis un événement passé" : seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Écris librement : la date, la priorité et les étiquettes sont reconnues.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
       <label class="form-field">Tâche
         <input name="quick" maxlength="300" autocomplete="off" value="${esc(seedText)}" placeholder="Ex. rapport lundi 14h !2 #stage" aria-describedby="quickHelp quickPreview">
       </label>
@@ -2090,6 +2118,7 @@
         <datalist id="composerCategories">${categories.map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
       </details>
       <input name="item_id" type="hidden" value="${seed.item_id ? Number(seed.item_id) : ""}">
+      <input name="decide_event" type="hidden" value="${seed.decide_event ? Number(seed.decide_event) : ""}">
       <p class="form-error" id="taskFormError" role="alert"></p>
       <div class="form-actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter la tâche</span></button></div>
     </form>`;
@@ -2147,7 +2176,23 @@
       submit.disabled = true;
       submit.textContent = "Ajout…";
       try {
-        await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
+        const decideId = form.elements.decide_event?.value;
+        if (decideId) {
+          // Through the event's decide route (creates the linked task), then the composer's other fields.
+          const decided = await api(`/api/events/${decideId}/decide`, {
+            method: "POST",
+            body: JSON.stringify({ action: "task", title, ...(body.due_at ? { due_at: body.due_at } : body.due_date ? { due_at: combineDue(body.due_date, "09:00") } : {}) }),
+          });
+          const extra = {};
+          if (body.category) extra.category = body.category;
+          if (body.priority) extra.priority = body.priority;
+          if (body.tags) extra.tags = body.tags;
+          if (decided?.task?.id && Object.keys(extra).length) {
+            await api(`/api/tasks/${decided.task.id}`, { method: "PATCH", body: JSON.stringify(extra) });
+          }
+        } else {
+          await api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
+        }
         dialog.close();
         await refresh({ quiet: true });
         const created = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
@@ -2258,14 +2303,15 @@
       : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`;
     const linked = event.item_id && linkedItems.has(event.item_id);
     const manual = event.editable === true || event.manual === true;
-    return `<article class="event-card ${event.hidden ? "is-hidden" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
+    const undecided = state.pastEventIds.has(Number(event.id));
+    return `<article class="event-card ${event.hidden ? "is-hidden" : ""} ${undecided ? "is-overdue" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
       <button class="event-card-main" type="button" onclick="HelixUI.openEventDialog(${Number(event.id)})">
-        <span class="event-card-time"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
+        <span class="event-card-time ${undecided ? "is-overdue" : ""}"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
         <span class="event-card-title">${esc(event.title)}</span>
         <span class="event-card-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${esc(event.location)}` : ""}</span>
         ${event.note ? `<span class="event-card-note">${esc(event.note)}</span>` : ""}
       </button>
-      <span class="event-card-flags">${manual ? '<span class="tag is-quiet">Manuel</span>' : ""}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}${linked ? '<span class="tag is-done">Tâche liée</span>' : ""}</span>
+      <span class="event-card-flags">${undecided ? '<span class="tag is-overdue">À décider</span>' : ""}${manual ? '<span class="tag is-quiet">Manuel</span>' : ""}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}${linked ? '<span class="tag is-done">Tâche liée</span>' : ""}</span>
     </article>`;
   }
 
@@ -2285,12 +2331,14 @@
     const weekStart = state.agendaWeek ? new Date(state.agendaWeek) : mondayOf(new Date());
     const weekEnd = addDays(weekStart, 7);
     const range = `from=${encodeURIComponent(weekStart.toISOString())}&to=${encodeURIComponent(weekEnd.toISOString())}`;
-    const [events, tasks] = await Promise.all([
+    const [events, tasks, pastEvents] = await Promise.all([
       api(`/api/events?${range}&include_hidden=true`),
       api("/api/tasks?view=all&recent_done=true"),
+      optionalApi("/api/events/past"),
     ]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.events = events;
+    setPastEvents(pastEvents);
     state.allTasks = tasks;
     const caps = { write: true };
     state.eventCaps = caps;
@@ -3426,7 +3474,6 @@
       await api("/api/logout", { method: "POST" });
     } finally {
       state.user = null;
-      state.reviewSeen.clear();
       showLogin();
     }
   }
@@ -3786,12 +3833,13 @@
   window.HelixUI = {
     addNote,
     autoSetupNtfy,
-    checkOverdueTasks,
     copyNtfyUrl,
     copyCalendarUrl,
+    archiveAllPastEvents,
     createTaskFromEvent,
     createTaskFromItem,
-    deferOverdueReview,
+    createTaskFromPastEvent,
+    decideEvent,
     logout,
     markRead,
     navigate,
