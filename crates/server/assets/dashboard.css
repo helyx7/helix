@@ -1285,8 +1285,9 @@ dialog.sheet[open] { animation: sheet-in .22s var(--ease) both; }
 .agenda-week .agenda-day { min-height: 220px; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-soft); }
 .agenda-day.is-today { border-color: var(--line-active); }
 .agenda-week .agenda-day.is-today { background: linear-gradient(180deg, rgba(58, 26, 34, .55), var(--surface-soft) 140px); }
-.agenda-day-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; color: var(--rose); font-size: var(--fs-sm); font-weight: 690; }
-.agenda-day-items { display: grid; gap: var(--space-2); }
+.agenda-day-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; color: var(--rose); font-size: var(--fs-sm); font-weight: 690; }
+.agenda-day-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+.agenda-day-items > *, .agenda-day .agenda-task { min-width: 0; max-width: 100%; }
 
 .event-card { --hue: 350; display: grid; gap: 2px; border: 1px solid hsl(var(--hue) 32% 34%); border-radius: var(--radius-sm); background: hsl(var(--hue) 28% 12%); }
 .event-card-main { display: grid; gap: 3px; width: 100%; min-height: var(--tap); padding: var(--space-2) var(--space-3); border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: start; }

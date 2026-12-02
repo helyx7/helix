@@ -2359,7 +2359,7 @@
     const linkedItems = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const showHidden = state.agendaShowHidden;
     const inWeek = (value) => { const time = new Date(value).getTime(); return time >= weekStart.getTime() && time < weekEnd.getTime(); };
-    const weekEvents = events.filter((event) => showHidden || !event.hidden)
+    const weekEvents = events.filter((event) => !event.archived && (showHidden || !event.hidden))
       .sort((a, b) => (Number(b.all_day) - Number(a.all_day)) || String(occStart(a)).localeCompare(String(occStart(b))));
     const hiddenCount = events.filter((event) => event.hidden && inWeek(occStart(event))).length;
     const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late" || task.status === "done") && task.due_at && inWeek(task.due_at));
