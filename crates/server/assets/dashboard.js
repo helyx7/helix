@@ -33,10 +33,11 @@
     refreshPending: false,
     taskIndex: new Map(), // tasks as last rendered, read by the edit form
     ptrBusy: false,
+    counts: { trash: 0 },
   };
   const UNDO_DELAY = 5000;
-  const LIVE_VIEWS = ["today", "tasks", "calendar", "settings"];
-  const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "settings"];
+  const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
+  const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "trash", "settings"];
   const PWA_CACHE_VERSION = "helix-shell-v17";
 
   const icons = {
@@ -63,6 +64,7 @@
     bellOff: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 7.2A5.5 5.5 0 0 1 17.5 11v4.2M17 18.3H5l1.5-1.8V11c0-.6.1-1.2.3-1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0M4 4l16 16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     alert: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4 21 19.5H3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 6.5h15M9.5 6.5V4.8h5v1.7M6.5 6.5l.9 13h9.2l.9-13M10 10.5v6M14 10.5v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     moon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
   };
 
@@ -315,7 +317,29 @@
   }
 
   function navButton(view, label, icon, extra = "") {
-    return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span></button>`;
+    const badge = view === "trash" ? badgeHtml("trash") : "";
+    return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
+  }
+
+  // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
+  function badgeHtml(name) {
+    return `<span class="nav-badge" data-badge="${name}" hidden></span>`;
+  }
+
+  function setBadge(name, count) {
+    const value = Number(count) || 0;
+    state.counts[name] = value;
+    document.querySelectorAll(`[data-badge="${name}"]`).forEach((node) => {
+      node.textContent = String(value);
+      node.hidden = value === 0;
+      node.setAttribute("aria-label", plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
+    });
+  }
+
+  // Fire-and-forget: keeps the Corbeille badge honest after actions made elsewhere. A 404 just leaves it blank.
+  async function loadTrashCount() {
+    const dashboard = await optionalApi("/api/dashboard").catch(() => null);
+    if (dashboard) setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
   }
 
   async function showApp() {
@@ -340,6 +364,7 @@
             <div class="nav-label">Retrouver</div>
             ${navButton("documents", "Documents", "documents")}
             ${navButton("notes", "Notes", "notes")}
+            ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
           <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher…</span><kbd>Ctrl K</kbd></button>
@@ -377,7 +402,7 @@
           ${navButton("tasks", "Tâches", "tasks")}
           ${navButton("calendar", "Agenda", "calendar")}
           ${navButton("inbox", "Boîte", "inbox")}
-          <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span></button>
+          <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}</button>
         </nav>
         <dialog id="overdueDialog" aria-labelledby="overdueTitle"></dialog>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
@@ -519,7 +544,7 @@
       button.setAttribute("aria-current", active ? "page" : "false");
     });
     // The phone tab bar has no tab for these views: mark "Plus" as the current place.
-    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "settings"].includes(view) ? "page" : "false");
+    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
     const primary = root.querySelector("#topbarPrimary span");
@@ -557,11 +582,13 @@
       inbox: viewInbox,
       documents: viewDocuments,
       notes: viewNotes,
+      trash: viewTrash,
       settings: viewSettings,
     };
     try {
       await (loaders[state.view] || viewToday)(seq);
       if (seq !== state.refreshSeq) return;
+      if (!quiet && state.view !== "today" && state.view !== "trash") loadTrashCount();
       hidePendingRows();
       if (openDescriptions?.size) {
         root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });
@@ -820,6 +847,7 @@
       loadNotifyStatus(),
     ]);
     state.events = events;
+    setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
     const now = new Date();
     const todayStart = startOfLocalDay(now);
     const tomorrow = new Date(todayStart);
@@ -2545,6 +2573,136 @@
     }
   }
 
+  // ---------- Corbeille: deleted tasks/events, archived past events, done tasks ----------
+  // Everything here can be taken back, except "Supprimer définitivement" and "Vider la corbeille" (both confirmed).
+  async function viewTrash(seq = state.refreshSeq) {
+    const page = document.getElementById("pageView");
+    showSkeleton(page, "Chargement de la corbeille");
+    // An older server has no trash route: show a plain note instead of an error page.
+    const data = await optionalApi("/api/trash");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    if (!data) {
+      page.innerHTML = `${pageHeader("Corbeille", "Retrouve ce que tu as supprimé, archivé ou terminé.")}
+        <section class="panel"><div class="empty-state"><strong>La corbeille n’est pas disponible.</strong><p>Mets Helix à jour sur le serveur pour l’utiliser.</p></div></section>`;
+      return;
+    }
+    const deleted = [
+      ...(data.tasks || []).map((task) => ({ kind: "task", item: task })),
+      ...(data.events || []).map((event) => ({ kind: "event", item: event })),
+    ];
+    const archived = data.archived || [];
+    const done = data.done || [];
+    const days = Number(data.purge_days) || 30;
+    setBadge("trash", deleted.length);
+    const trashRow = ({ kind, item }) => `<article class="trash-row" data-trash-kind="${kind}" data-trash-id="${Number(item.id)}">
+      <div class="trash-copy">
+        <div class="trash-title">${esc(item.title)}</div>
+        <div class="trash-meta"><span class="tag">${kind === "task" ? "Tâche" : "Événement"}</span>${item.trashed_at ? `<time datetime="${esc(item.trashed_at)}">Supprimé le ${esc(formatDate(item.trashed_at))}</time>` : ""}</div>
+      </div>
+      <div class="trash-actions">
+        <button class="btn btn-small" type="button" data-trash-action="restore">Restaurer</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" data-trash-action="purge">Supprimer définitivement</button>
+      </div>
+    </article>`;
+    const archivedRow = (event) => `<article class="trash-row" data-trash-kind="event" data-trash-id="${Number(event.id)}">
+      <div class="trash-copy">
+        <div class="trash-title">${esc(event.title)}</div>
+        <div class="trash-meta"><span class="tag">Événement archivé</span><time datetime="${esc(occStart(event))}">${esc(formatDate(occStart(event)))}</time></div>
+      </div>
+      <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="restore">Restaurer</button></div>
+    </article>`;
+    const doneRow = (task) => `<article class="trash-row" data-trash-kind="task" data-trash-id="${Number(task.id)}">
+      <div class="trash-copy">
+        <div class="trash-title is-done">${esc(task.title)}</div>
+        <div class="trash-meta"><span class="tag is-done">Terminée</span>${task.done_at ? `<time datetime="${esc(task.done_at)}">Le ${esc(formatDate(task.done_at))}</time>` : ""}</div>
+      </div>
+      <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="reopen">Rouvrir</button></div>
+    </article>`;
+    const section = (id, title, description, count, body, empty) => `<section class="panel" aria-labelledby="${id}">
+      <header class="panel-header"><div><h2 class="panel-title" id="${id}">${title}</h2><p class="panel-description">${description}</p></div><span class="panel-count">${count}</span></header>
+      ${count ? `<div class="list">${body}</div>` : `<div class="empty-state"><strong>${empty[0]}</strong><p>${empty[1]}</p></div>`}
+    </section>`;
+    const actions = deleted.length
+      ? '<button class="btn btn-quiet source-remove" type="button" data-trash-empty>Vider la corbeille</button>'
+      : "";
+    page.innerHTML = `${pageHeader("Corbeille", "Retrouve ce que tu as supprimé, archivé ou terminé.", actions)}
+      <p class="trash-note">Les éléments supprimés partent définitivement après ${days} jours.</p>
+      <div class="trash-sections">
+        ${section("trashDeletedHeading", "Supprimés", "Restaure-les, ou supprime-les pour de bon.", deleted.length,
+          deleted.map(trashRow).join(""),
+          ["Rien dans la corbeille.", "Les tâches et événements que tu supprimes arrivent ici."])}
+        ${section("trashArchivedHeading", "Événements archivés", "Passés et mis de côté. Ils ne sont plus dans l’agenda.", archived.length,
+          archived.map(archivedRow).join(""),
+          ["Aucun événement archivé.", "Un événement passé que tu archives reste ici."])}
+        ${section("trashDoneHeading", "Terminées", "Tâches terminées il y a plus de 24 h.", done.length,
+          done.map(doneRow).join(""),
+          ["Aucune tâche terminée ici.", "Une tâche terminée disparaît des listes après 24 h et reste visible ici."])}
+      </div>`;
+    page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
+      const row = button.closest("[data-trash-id]");
+      const kind = row.dataset.trashKind;
+      const id = Number(row.dataset.trashId);
+      const title = row.querySelector(".trash-title")?.textContent || "";
+      const action = button.dataset.trashAction;
+      if (action === "restore") restoreTrashItem(kind, id);
+      else if (action === "reopen") reopenDoneTask(id);
+      else if (action === "purge") purgeTrashItem(kind, id, title);
+    }));
+    page.querySelector("[data-trash-empty]")?.addEventListener("click", () => emptyTrash(deleted.length));
+  }
+
+  async function restoreTrashItem(kind, id) {
+    try {
+      await api(`/api/trash/${kind}/${id}/restore`, { method: "POST" });
+      toast(kind === "task" ? "Tâche restaurée." : "Élément restauré.");
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function reopenDoneTask(id) {
+    try {
+      await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "reopen" }) });
+      toast("Tâche rouverte.");
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function purgeTrashItem(kind, id, title) {
+    const ok = await confirmDialog({
+      title: `Supprimer définitivement « ${title} » ?`,
+      message: "Cette action est définitive : rien ne pourra être restauré.",
+      confirmLabel: "Supprimer définitivement",
+    });
+    if (!ok) return;
+    try {
+      await api(`/api/trash/${kind}/${id}`, { method: "DELETE" });
+      toast("Supprimé définitivement.");
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  async function emptyTrash(count) {
+    const ok = await confirmDialog({
+      title: "Vider la corbeille ?",
+      message: `${plural(count, "élément supprimé", "éléments supprimés")} partira${count > 1 ? "nt" : ""} définitivement. Les événements archivés et les tâches terminées restent.`,
+      confirmLabel: "Vider la corbeille",
+    });
+    if (!ok) return;
+    try {
+      const result = await api("/api/trash", { method: "DELETE" });
+      toast(`${plural(result.count ?? count, "élément")} supprimé${(result.count ?? count) > 1 ? "s" : ""} définitivement.`);
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
   async function viewInbox(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la boîte de réception");
@@ -3247,6 +3405,7 @@
     dialog.innerHTML = `<header class="dialog-head"><div><h2>Autres espaces</h2><p>Documents, notes et réglages.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('moreDialog').close()">${icons.close}<span>Fermer</span></button></header>
       ${navButton("documents", "Documents", "documents")}
       ${navButton("notes", "Notes", "notes")}
+      ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
       <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`;
     dialog.querySelectorAll("[data-view]").forEach((button) => {
@@ -3537,7 +3696,7 @@
   // ---------- Command palette (Ctrl+K, "/") and shortcuts ----------
   const PALETTE_VIEWS = [
     ["today", "Aujourd’hui", "today"], ["tasks", "Tâches", "tasks"], ["calendar", "Agenda", "calendar"],
-    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["settings", "Réglages", "settings"],
+    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["trash", "Corbeille", "trash"], ["settings", "Réglages", "settings"],
   ];
 
   function typingTarget(target) {
@@ -3638,6 +3797,7 @@
     openTasks,
     openTaskDetail,
     moveTask,
+    restoreTrashItem,
     setTaskMode,
     clearTaskFilters,
     shiftAgenda,
