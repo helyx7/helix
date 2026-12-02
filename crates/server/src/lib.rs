@@ -863,7 +863,7 @@ async fn task_action(
                          WHEN origin = 'source' AND item_id IS NOT NULL
                               AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
                          THEN 1 ELSE managed_by_source END,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ? AND purged = 0",
                 )
                 .bind(id)
                 .execute(&state.pool)
@@ -881,6 +881,9 @@ async fn task_action(
 }
 
 fn require_active_task(task: &Task) -> Result<(), AppError> {
+    if task.trashed_at.is_some() {
+        return Err(AppError::bad("cette tâche est dans la corbeille : restaure-la d'abord"));
+    }
     if matches!(task.status.as_str(), "open" | "late") {
         Ok(())
     } else {
