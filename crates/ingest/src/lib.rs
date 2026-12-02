@@ -343,13 +343,14 @@ impl Engine {
             if let Some(due_at) = &due {
                 sqlx::query(
                     "INSERT INTO tasks
-                     (item_id, title, due_at, priority, category, labels, managed_by_source)
-                     SELECT ?, ?, ?, 0, ?, ?, 1
+                     (item_id, title, due_at, due_all_day, priority, category, labels, managed_by_source)
+                     SELECT ?, ?, ?, ?, 0, ?, ?, 1
                      WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)",
                 )
                 .bind(id)
                 .bind(&item.title)
                 .bind(due_at)
+                .bind(item.all_day as i64)
                 .bind(&category)
                 .bind(&labels)
                 .bind(id)
@@ -378,17 +379,19 @@ impl Engine {
                     }
                 }
                 sqlx::query(
-                    "UPDATE tasks SET title = ?, due_at = ?, category = ?, labels = ?
+                    "UPDATE tasks SET title = ?, due_at = ?, due_all_day = ?, category = ?, labels = ?
                      WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
-                       AND (title IS NOT ? OR due_at IS NOT ? OR category IS NOT ? OR labels IS NOT ?)",
+                       AND (title IS NOT ? OR due_at IS NOT ? OR due_all_day IS NOT ? OR category IS NOT ? OR labels IS NOT ?)",
                 )
                 .bind(&item.title)
                 .bind(due_at)
+                .bind(item.all_day as i64)
                 .bind(&category)
                 .bind(&labels)
                 .bind(id)
                 .bind(&item.title)
                 .bind(due_at)
+                .bind(item.all_day as i64)
                 .bind(&category)
                 .bind(&labels)
                 .execute(&self.pool)
