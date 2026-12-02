@@ -412,3 +412,26 @@ async fn all_day_event_without_end_is_not_past_until_its_day_is_over() {
     assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), vec![22]);
     assert_eq!(app.ok("GET", "/api/dashboard", None).await["past_events"], 1);
 }
+
+#[tokio::test]
+async fn trashed_or_purged_tasks_cannot_be_completed_or_reopened() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"À jeter"}))).await["id"].as_i64().unwrap();
+    app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
+    for action in ["complete", "keep_overdue", "snooze", "cancel_reminder"] {
+        let (status, _) = app.call("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action": action, "preset": "1h"}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action} on a trashed task");
+    }
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?").bind(id).fetch_one(pool).await.unwrap();
+    assert_eq!(status, "open");
+
+    // A tombstone (deleted for good, source row) stays closed even if reopened by a stale client.
+    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (700, 'Source', 'source')").execute(pool).await.unwrap();
+    app.ok("DELETE", "/api/tasks/700", None).await;
+    app.ok("DELETE", "/api/trash/task/700", None).await;
+    app.call("POST", "/api/tasks/700/action", Some(json!({"action":"reopen"}))).await;
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = 700").fetch_one(pool).await.unwrap();
+    assert_eq!(status, "dismissed");
+}

@@ -125,7 +125,7 @@ pub async fn enqueue_due_reminders_at(
     let snoozed: Vec<(i64, Option<i64>, String, Option<String>, String, Option<String>)> = sqlx::query_as(
         &format!(
             "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL} FROM tasks
-             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL
+             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
                AND julianday(remind_at) <= julianday(?)
              ORDER BY julianday(remind_at) LIMIT 100"
         ),
@@ -167,7 +167,7 @@ pub async fn enqueue_due_reminders_at(
     let rows: Vec<(i64, Option<i64>, String, String, Option<String>, i64)> = sqlx::query_as(
         &format!(
             "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day FROM tasks
-             WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL
+             WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
                AND julianday(due_at) >= julianday(?)
                AND julianday(due_at) <= julianday(?)
              ORDER BY julianday(due_at)"
