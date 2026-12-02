@@ -2,9 +2,12 @@
 //!
 //! This is also the Obsidian adapter for now: point it at a vault and every
 //! `.md` note becomes an item. A dedicated `obsidian` kind will later parse
-//! frontmatter, wikilinks and `- [ ]` tasks.
+//! frontmatter and wikilinks. Deadlines inside notes (« Échéances » table,
+//! dated checkboxes) become tasks: see [`super::vault_tasks`].
 
 use anyhow::{bail, Context, Result};
+use chrono::Utc;
+use chrono_tz::Tz;
 use serde::Deserialize;
 use std::path::PathBuf;
 use walkdir::WalkDir;
@@ -20,12 +23,14 @@ pub struct LocalCfg {
 
 pub struct LocalFolder {
     cfg: LocalCfg,
+    tz: Tz,
 }
 
 impl LocalFolder {
-    pub fn from_config(raw: &str) -> Result<Self> {
+    pub fn from_config(raw: &str, tz: Tz) -> Result<Self> {
         Ok(Self {
             cfg: serde_json::from_str(raw).context("parsing local source config")?,
+            tz,
         })
     }
 }
@@ -42,6 +47,7 @@ impl SourceFetcher for LocalFolder {
             bail!("local folder does not exist: {}", root.display());
         }
         let mut out = Vec::new();
+        let now = Utc::now();
         for entry in WalkDir::new(root)
             .max_depth(6)
             .into_iter()
@@ -78,11 +84,14 @@ impl SourceFetcher for LocalFolder {
                     continue;
                 }
             };
-            let text = if is_text(&mime) {
+            let text: Option<String> = if is_text(&mime) {
                 Some(String::from_utf8_lossy(&bytes).chars().take(200_000).collect())
             } else {
                 None
             };
+            if let Some(md) = text.as_deref().filter(|_| rel.ends_with(".md")) {
+                out.extend(super::vault_tasks::items(&rel, md, self.tz, now, self.cfg.category.as_deref()));
+            }
             let mut item = IncomingItem::new(rel, "document", title);
             item.body_md = text;
             item.category = self.cfg.category.clone();
