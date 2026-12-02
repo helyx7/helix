@@ -1108,6 +1108,9 @@ async fn run_sync(state: &AppState, sources: Vec<Source>) -> Result<Option<Vec<(
             let outcome = engine.sync_source_locked(&guard, &source).await;
             out.push((source.id, source.name.clone(), outcome_json(&outcome)));
         }
+        // Release the lock before the caller can see the result, so a request
+        // sent right after this response never meets a still-held lock (409).
+        drop(guard);
         let _ = tx.send("refresh".into());
         out
     });

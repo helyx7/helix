@@ -224,6 +224,13 @@ catégorie.
   jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
   machine partagée.
 
+- Corbeille : `DELETE` d'une tâche ou d'un événement les met à la corbeille
+  (`trashed_at`), 30 jours avant purge par le worker. « Supprimer pour de bon »
+  efface les lignes manuelles ; une ligne synchronisée garde une pierre
+  tombale (`purged = 1`) sinon la synchro la recréerait. La synchro n'écrit
+  jamais `trashed_at`, `decided_at`, `archived`, `purged`, `hidden`. Règles
+  dans `crates/core/src/trash.rs`.
+
 ## Definition of done
 
 - `cargo check --workspace --all-targets` sans avertissement.
