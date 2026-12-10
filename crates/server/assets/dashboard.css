@@ -1615,3 +1615,16 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 }
 /* Page actions stay on the title's row on desktop (segmented control and button side by side). */
 @media (min-width: 801px) { .page-head > .page-actions { flex: 0 0 auto; flex-wrap: nowrap; } }
+
+/* Lists on desktop: tighter rows, dates right-aligned in tabular figures, row actions on hover or keyboard focus.
+   Touch screens and phones keep every action visible. */
+@media (min-width: 801px) {
+  .task-row, .week-row, .event-row, .item-row { padding-block: var(--space-3); }
+  .week-row > :not(.week-date):not(.week-copy) { order: 2; }
+  .week-row .week-copy { order: 1; flex: 1 1 auto; min-width: 0; }
+  .week-row .week-date { order: 3; margin-inline-start: auto; min-width: 88px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; }
+}
+@media (min-width: 801px) and (hover: hover) {
+  .task-row:not(.review-row) .task-actions { opacity: 0; transition: opacity var(--dur) var(--ease); }
+  .task-row:hover .task-actions, .task-row:focus-within .task-actions, .task-row:has(.row-more[open]) .task-actions { opacity: 1; }
+}
