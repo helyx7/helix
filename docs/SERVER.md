@@ -94,7 +94,8 @@ après la réécriture : elle fait perdre les signatures des tags.
 Publier une version (PC) : `git tag -s v0.4.0 -m v0.4.0 origin/main && git push origin v0.4.0`.
 
 Sauvegarde
-quotidienne : `helix-backup.timer` (même disque : ne protège pas d'une panne).
+quotidienne : `helix-backup.timer` (copie locale, même disque : ne protège pas
+d'une panne) puis copie chiffrée hors site par restic (voir « Sauvegarde hors site »).
 Les paquets Debian restent à mettre à jour à la main. Mise à jour manuelle :
 
 ```bash
@@ -104,6 +105,88 @@ cd /root/helix && git pull && ./scripts/install.sh system
 systemctl restart helix
 helix doctor
 ```
+
+## Sauvegarde hors site (restic)
+
+La copie locale (`scripts/backup.sh`) reste sur le même disque. La copie hors
+site est chiffrée par restic et part après elle, chaque nuit, dans le même
+service `helix-backup.service`. Sans configuration, le service garde la copie
+locale et le dit dans le journal (il ne tombe pas en échec).
+
+### Cibles possibles
+
+| Cible | `RESTIC_REPOSITORY` | Remarque |
+|---|---|---|
+| kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/srv/helix/secrets/rclone.conf` |
+| Disque USB branché sur l'hôte pve | `/mnt/usb/restic` | à monter dans le CT 101 (point de montage) |
+| Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
+
+### Mise en place (une fois, sur le CT 101, root)
+
+```bash
+apt install restic rclone                       # CT Debian 13
+install -d -m 700 -o root -g root /srv/helix/secrets
+install -m 600 -o root -g root /dev/null /srv/helix/secrets/restic.env
+nano /srv/helix/secrets/restic.env              # remplir le modèle ci-dessous
+```
+
+Modèle (valeurs à remplir à la main, jamais dans Git ni dans le chat) :
+
+```bash
+# /srv/helix/secrets/restic.env : root 600 (dossier secrets 700 root)
+RESTIC_REPOSITORY=<cible, voir le tableau>
+RESTIC_PASSWORD=<mot de passe du dépôt, gardé aussi dans un gestionnaire de mots de passe>
+# RCLONE_CONFIG=/srv/helix/secrets/rclone.conf   # seulement pour une cible rclone
+```
+
+Créer le dépôt une seule fois (sans cela, la première sauvegarde échoue) :
+
+```bash
+set -a; . /srv/helix/secrets/restic.env; set +a
+restic init
+systemctl start helix-backup.service           # lance une sauvegarde complète
+journalctl -u helix-backup -n 40 --no-pager
+cat /var/lib/helix-backup/status.json          # résultat de la dernière exécution
+```
+
+Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`, et
+`/srv/helix/davmail` s'il existe (config et jeton DavMail). Rétention : 7 jours
+quotidiens, 4 semaines hebdomadaires (`restic forget --prune`). Si restic
+échoue, l'unité échoue et l'alerte ntfy part.
+
+### Restauration complète
+
+À faire sur un CT vide ou après une panne. Vérifier d'abord la sauvegarde
+(`restic snapshots`, `restic check`).
+
+```bash
+systemctl stop helix                                       # 1. arrêter le service
+set -a; . /srv/helix/secrets/restic.env; set +a
+mkdir -p /var/tmp/helix-restore
+restic restore latest --target /var/tmp/helix-restore      # 2. récupérer le dernier snapshot
+R=/var/tmp/helix-restore/srv/helix
+ls -1t $R/data/backups/helix-*.db | head -1                # le plus récent
+
+# 3. remettre la base, les blobs et la config à leur place (garder l'existant)
+mv /srv/helix/data/helix.db /srv/helix/data/helix.db.avant-restauration 2>/dev/null || true
+cp "$(ls -1t $R/data/backups/helix-*.db | head -1)" /srv/helix/data/helix.db
+tar -C /srv/helix/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
+cp $R/config.toml /srv/helix/config.toml
+[ -d $R/davmail ] && cp -a $R/davmail /srv/helix/
+
+chown -R helix:helix /srv/helix/data /srv/helix/config.toml
+chmod 600 /srv/helix/config.toml /srv/helix/data/helix.db
+systemctl start helix                                      # 4. redémarrer
+sudo -u helix env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data \
+  /usr/local/bin/helix doctor                              # 5. vérifier
+rm -rf /var/tmp/helix-restore                              # 6. nettoyer
+```
+
+Contrôle attendu : `helix doctor` sans `!` sur la base et les sources, puis
+`curl -fsS https://pve.<tailnet>.ts.net/healthz`. Après une restauration, les
+sources ICS se resynchronisent d'elles-mêmes ; les tâches saisies depuis la
+dernière sauvegarde sont perdues (la sauvegarde est quotidienne).
+
 
 ## Vérifications
 
