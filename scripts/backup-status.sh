@@ -8,6 +8,7 @@
 # only in its own root-owned directory, never in the data directory. Installed
 # outside the repo (/usr/local/lib/helix/).
 set -euo pipefail
+. "$(dirname "$0")/restic-env.sh"
 
 kind="${1:-local}"
 dir="${HELIX_BACKUP_STATE:-/var/lib/helix-backup}"
@@ -18,7 +19,8 @@ case "$kind" in
   *) echo "!! type inconnu : $kind" >&2; exit 1 ;;
 esac
 offsite=false
-[ -f "$env_file" ] && offsite=true
+# Same test as offsite.sh, in a subshell so the secrets never reach this script.
+if ( restic_env_load "$env_file" && restic_env_complete ) 2>/dev/null; then offsite=true; fi
 
 mkdir -p -m 711 "$dir"
 tmp=$(mktemp "$dir/.$out.XXXXXX")

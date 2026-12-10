@@ -127,6 +127,14 @@ grep -q "lien symbolique" "$t/out" || fail "offsite symlink: reason missing"
 rm -f "$t/link.env"
 ok "offsite.sh: credentials file refused when not root-owned, group/other-writable, or a symlink"
 
+# 6c. Incomplete credentials file (no password): exit non-zero so OnFailure alerts; no restic.
+clean
+printf 'RESTIC_REPOSITORY=%s\n' "$repo" > "$t/partial.env"
+if offsite "$t/partial.env"; then fail "offsite partial: incomplete file must exit non-zero"; fi
+grep -q "incomplet" "$t/out" || fail "offsite partial: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite partial: restic must not run"
+ok "offsite.sh: incomplete credentials file fails the unit"
+
 # 7. restic fails: non-zero exit, no "done" line, so the unit fails and the alert fires.
 clean; touch "$t/fail"
 if offsite "$t/restic.env"; then fail "offsite restic failure: should exit non-zero"; fi
@@ -136,9 +144,9 @@ rm -f "$t/fail"; ok "offsite.sh: restic failure, non-zero exit"
 # --- backup-status.sh: one file per kind ----------------------------------------------
 # 8. Local and offsite results go to separate files and do not overwrite each other.
 rm -f "$t/state"/*.json
-HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/restic.env" SERVICE_RESULT=success EXIT_STATUS=0 \
+PATH="$t/stub:$PATH" HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/restic.env" SERVICE_RESULT=success EXIT_STATUS=0 \
   bash "$src/backup-status.sh" local
-HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/absent.env" SERVICE_RESULT=exit-code EXIT_STATUS=1 \
+PATH="$t/stub:$PATH" HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/absent.env" SERVICE_RESULT=exit-code EXIT_STATUS=1 \
   bash "$src/backup-status.sh" offsite
 [ -f "$t/state/status.json" ] || fail "status: local file missing"
 [ -f "$t/state/offsite.json" ] || fail "status: offsite file missing"
@@ -149,6 +157,11 @@ grep -q '"offsite_configured":false' "$t/state/offsite.json" || fail "status: of
 [ "$(stat -c %a "$t/state/status.json")" = 644 ] || fail "status: mode must be 644"
 [ -z "$(ls -A "$t/state" | grep '^\.' || true)" ] || fail "status: temp file left behind"
 nothing_secret || fail "status: secret written"
+# offsite_configured must use the same test: an incomplete file counts as not configured.
+rm -f "$t/state"/*.json
+PATH="$t/stub:$PATH" HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/partial.env" SERVICE_RESULT=success EXIT_STATUS=0 \
+  bash "$src/backup-status.sh" offsite
+grep -q '"offsite_configured":false' "$t/state/offsite.json" || fail "status: incomplete file must say offsite false"
 ok "backup-status.sh: local and offsite results kept apart, no secret, no temp file"
 
 # 9. Unknown kind is refused and writes nothing.

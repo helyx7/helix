@@ -21,9 +21,9 @@ if [ "$rc" = 2 ]; then
   exit 0
 fi
 [ "$rc" = 0 ] || exit 1
-if [ -z "${RESTIC_REPOSITORY:-}" ] || { [ -z "${RESTIC_PASSWORD:-}" ] && [ -z "${RESTIC_PASSWORD_FILE:-}" ]; }; then
-  echo "!! copie hors site non configurée ($RESTIC_ENV incomplet) : rien n'est envoyé"
-  exit 0
+if ! restic_env_complete; then
+  echo "!! $RESTIC_ENV incomplet (RESTIC_REPOSITORY ou mot de passe manquant) : rien n'est envoyé" >&2
+  exit 1
 fi
 
 echo "==> copie hors site (restic)"
