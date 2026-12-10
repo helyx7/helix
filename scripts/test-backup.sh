@@ -223,6 +223,8 @@ grep -q '^User=helix$' "$d/helix-backup.service" || fail "units: local unit must
 grep -q 'restic' "$d/helix-backup.service" && fail "units: local unit must not mention restic"
 ! grep -q 'restic' "$d"/helix-backup.service || fail "units: local unit must not reference restic at all"
 ! grep -q 'EnvironmentFile' "$d"/helix-offsite.service || fail "units: offsite unit must not load an env file (offsite.sh checks it)"
+grep -q 'install -d -o root -g root -m 755 "$DATA"' "$repo_root/scripts/install.sh" || fail "install: /srv/helix must be root-owned 755"
+grep -q 'install -d -o helix -g helix -m 750 "$DATA/data"' "$repo_root/scripts/install.sh" || fail "install: only data/ is helix-owned"
 grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
 grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
 ok "units: local unit runs as helix, starts offsite on success; credentials read by offsite.sh only"

@@ -28,6 +28,19 @@ systemctl --user disable --now helix.service   # fait le 2026-12-01
 L'ancienne base locale reste dans `~/.local/share/helix` (non supprimée).
 Ne la lance plus : elle est périmée et deux synchros divergeraient.
 
+## Droits sur /srv/helix
+
+`/srv/helix` appartient à **root** (755). Le hub (`helix`) ne peut écrire que dans
+`/srv/helix/data` (base, blobs, sauvegardes) et dans `/srv/helix/config.toml`, qui
+reste à son nom parce qu'il le réécrit. Il ne peut donc pas remplacer les autres
+fichiers ou dossiers du CT (`secrets/`, `davmail/`) ni y mettre un lien. Les
+identifiants restic sont dans `/etc/helix` (root), pas ici.
+
+`scripts/install.sh system` applique ces droits, y compris sur une installation
+existante : il remet le propriétaire de `/srv/helix` à root et laisse le contenu en
+place. Si `config.toml` manque, il le crée à `helix`, pour que le premier lancement
+puisse l'écrire.
+
 ## Configuration attendue sur CT 101 (`/srv/helix/config.toml`)
 
 ```toml
