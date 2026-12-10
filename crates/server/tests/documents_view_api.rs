@@ -1,0 +1,164 @@
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
+use helix_core::{auth, config::Config};
+use helix_server::{AppState, build_state, router};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tower::ServiceExt;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("helix-docview-api-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn send(app: &axum::Router, method: &str, uri: &str, cookie: Option<&str>, body: Option<Value>) -> Response<Body> {
+    let mut req = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
+    let bytes = body.map(|v| v.to_string()).unwrap_or_default();
+    app.clone().oneshot(req.body(Body::from(bytes)).unwrap()).await.unwrap()
+}
+
+async fn json_of(r: Response<Body>) -> Value {
+    serde_json::from_slice(&to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+/// Logged-in app with one document per (title, mime, bytes) given; returns their ids.
+async fn setup(temp: &TestDir, files: &[(&str, &str, &[u8])]) -> (AppState, axum::Router, String, Vec<i64>) {
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "test-calendar-token".into();
+    let state = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    let mut ids = Vec::new();
+    let docs_dir = state.cfg.paths.data_dir.join("documents");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    for (title, mime, bytes) in files {
+        let rel = format!("documents/{title}");
+        std::fs::write(state.cfg.paths.data_dir.join(&rel), bytes).unwrap();
+        let id = sqlx::query("INSERT INTO documents (item_id, title, path, mime, sha256, size) VALUES (NULL, ?, ?, ?, 'x', ?)")
+            .bind(*title)
+            .bind(&rel)
+            .bind(*mime)
+            .bind(bytes.len() as i64)
+            .execute(&state.pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        ids.push(id);
+    }
+    let app = router(state.clone());
+    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    (state, app, cookie, ids)
+}
+
+#[tokio::test]
+async fn document_routes_require_login() {
+    let temp = TestDir::new();
+    let (_state, app, _cookie, ids) = setup(&temp, &[("a.md", "text/markdown", b"# a")]).await;
+    for uri in [format!("/api/documents/{}/view", ids[0]), format!("/api/documents/{}/file", ids[0])] {
+        assert_eq!(send(&app, "GET", &uri, None, None).await.status(), StatusCode::UNAUTHORIZED, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn markdown_view_is_sanitized_end_to_end() {
+    let temp = TestDir::new();
+    let evil = b"# Titre\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(2)>\n\n[x](javascript:alert(3))\n\nVoir [[Cours Physique|physique]].\n";
+    let (_state, app, cookie, ids) = setup(&temp, &[("evil.md", "text/markdown", evil)]).await;
+    let view = json_of(send(&app, "GET", &format!("/api/documents/{}/view", ids[0]), Some(&cookie), None).await).await;
+    assert_eq!(view["kind"], "markdown");
+    let html = view["html"].as_str().unwrap().to_lowercase();
+    assert!(html.contains("<h1>titre</h1>"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+    assert!(!html.contains("onerror"), "{html}");
+    assert!(!html.contains("javascript:"), "{html}");
+    assert!(html.contains("data-wikilink=\"cours physique\""), "{html}");
+}
+
+#[tokio::test]
+async fn csv_and_text_views_return_plain_values() {
+    let temp = TestDir::new();
+    let (_state, app, cookie, ids) = setup(
+        &temp,
+        &[("notes.csv", "text/csv", b"nom,note\nAda,=HYPERLINK(\"http://x\")\n"), ("code.rs", "text/plain", b"fn main() {}\n")],
+    )
+    .await;
+    let csv = json_of(send(&app, "GET", &format!("/api/documents/{}/view", ids[0]), Some(&cookie), None).await).await;
+    assert_eq!(csv["kind"], "csv");
+    assert_eq!(csv["sheets"][0]["rows"][1][0], "Ada");
+    assert_eq!(csv["sheets"][0]["rows"][1][1], "=HYPERLINK(\"http://x\")");
+    let text = json_of(send(&app, "GET", &format!("/api/documents/{}/view", ids[1]), Some(&cookie), None).await).await;
+    assert_eq!(text["kind"], "text");
+    assert_eq!(text["text"], "fn main() {}\n");
+}
+
+#[tokio::test]
+async fn pdf_and_image_views_defer_to_the_file_route() {
+    let temp = TestDir::new();
+    let (_state, app, cookie, ids) = setup(&temp, &[("cours.pdf", "application/pdf", b"%PDF-1.4"), ("plan.png", "image/png", b"\x89PNG")]).await;
+    let pdf = json_of(send(&app, "GET", &format!("/api/documents/{}/view", ids[0]), Some(&cookie), None).await).await;
+    assert_eq!(pdf, json!({"kind": "pdf"}));
+    let image = json_of(send(&app, "GET", &format!("/api/documents/{}/view", ids[1]), Some(&cookie), None).await).await;
+    assert_eq!(image, json!({"kind": "image"}));
+}
+
+#[tokio::test]
+async fn broken_office_file_gives_a_note_not_a_crash() {
+    let temp = TestDir::new();
+    let (_state, app, cookie, ids) = setup(&temp, &[("rapport.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", b"pas un zip")]).await;
+    let view = json_of(send(&app, "GET", &format!("/api/documents/{}/view", ids[0]), Some(&cookie), None).await).await;
+    assert_eq!(view["kind"], "docx");
+    assert!(view["note"].as_str().unwrap().contains("illisible"), "{view}");
+}
+
+#[tokio::test]
+async fn file_route_forces_download_for_active_content_and_sets_headers() {
+    let temp = TestDir::new();
+    let (_state, app, cookie, ids) = setup(
+        &temp,
+        &[("page.html", "text/html", b"<script>alert(1)</script>"), ("note.md", "text/markdown", b"# n")],
+    )
+    .await;
+    let html = send(&app, "GET", &format!("/api/documents/{}/file", ids[0]), Some(&cookie), None).await;
+    assert_eq!(html.status(), StatusCode::OK);
+    assert!(html.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment"));
+    assert_eq!(html.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert!(html.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("sandbox"));
+    let md = send(&app, "GET", &format!("/api/documents/{}/file", ids[1]), Some(&cookie), None).await;
+    assert!(md.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("inline"));
+    let forced = send(&app, "GET", &format!("/api/documents/{}/file?download=1", ids[1]), Some(&cookie), None).await;
+    assert!(forced.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment"));
+}
+
+#[tokio::test]
+async fn unknown_document_is_not_found() {
+    let temp = TestDir::new();
+    let (_state, app, cookie, _ids) = setup(&temp, &[]).await;
+    assert_eq!(send(&app, "GET", "/api/documents/999/view", Some(&cookie), None).await.status(), StatusCode::NOT_FOUND);
+}
