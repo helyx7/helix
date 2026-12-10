@@ -2950,6 +2950,7 @@
     image: { label: "Image", className: "is-image" },
     word: { label: "Word", className: "is-word" },
     excel: { label: "Excel", className: "is-other" },
+    sheet: { label: "Tableur", className: "is-other" },
     csv: { label: "CSV", className: "is-other" },
     other: { label: "Fichier", className: "is-other" },
   };
@@ -2961,6 +2962,7 @@
     if (mime.includes("markdown") || name.endsWith(".md")) return "markdown";
     if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg)$/.test(name)) return "image";
     if (mime.includes("word") || name.endsWith(".docx")) return "word";
+    if (/\.(xls|xlsb|ods)$/.test(name) || mime.includes("opendocument.spreadsheet") || mime.includes("ms-excel")) return "sheet";
     if (mime.includes("spreadsheet") || /\.(xlsx|xlsm)$/.test(name)) return "excel";
     if (mime.includes("csv") || /\.(csv|tsv)$/.test(name)) return "csv";
     return "other";

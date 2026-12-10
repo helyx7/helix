@@ -270,3 +270,18 @@ et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
   encore de tests d'intégration dédiés.
 - `secrets` n'est pas encore branché.
 - L'ingestion Obsidian passe par `local` : frontmatter et wikilinks non traités.
+
+## Aperçu des documents (#25)
+
+- `GET /api/documents/{id}/view` rend le contenu côté serveur (`documents_view.rs`) :
+  Markdown et Word en HTML nettoyé (ammonia), tableurs (xlsx, xls, ods, csv) et
+  texte en valeurs brutes que le navigateur écrit avec `textContent`.
+- Garde-fous : fichier source ≤ 15 Mo, archive zip annoncée ≤ 50 Mo décompressés
+  (vérifiée avant tout parseur), 50 000 cellules au total, 500 lignes et 40
+  colonnes par feuille, deux rendus simultanés (sinon 503), délai de 10 s.
+- Fichier absent du disque : note dans l’aperçu, 404 sur `/file`.
+- `GET /api/documents/{id}/file` diffuse le fichier (pas de lecture complète en
+  mémoire), avec `Content-Length` et `Content-Disposition` RFC 5987 (`filename*=`).
+- PDF : affiché par le lecteur PDF du navigateur dans un `iframe` (même origine).
+  Compromis accepté pour un hub mono-utilisateur qui ne sert que ses propres
+  fichiers ; à revoir avant de servir des PDF d’autres personnes.
