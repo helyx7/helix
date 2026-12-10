@@ -17,7 +17,7 @@ cd "$repo"
 [ -s "$signers" ] || { echo "!! $signers absent : aucune mise à jour sans clé de confiance" >&2; exit 1; }
 git fetch -q --force --tags origin
 tag=$(git tag -l 'v*' --sort=-v:refname | head -1)
-[ -n "$tag" ] || { echo "aucun tag v* : rien à installer"; exit 0; }
+[ -n "$tag" ] || { echo "aucun tag v* : rien à installer" >&2; exit 0; }
 git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$tag" >/dev/null 2>&1 \
   || { echo "!! $tag : signature absente ou inconnue, mise à jour refusée" >&2; exit 1; }
 head=$(git rev-parse "$tag^{commit}")

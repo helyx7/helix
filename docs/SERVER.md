@@ -54,7 +54,6 @@ Plus de chemin par défaut : sans ces clés (ou `HELIX_VAULT_PATH` /
 `HELIX_SCHOOL_PATH`), les descriptions enrichies sont simplement absentes.
 L'ancienne clé du dossier école s'appelle maintenant `school_path` : la renommer
 dans `config.toml` avant la mise à jour.
-
 La synchro tourne toutes les 15 à 30 min. L'ancienne clé `interval_hours` est
 ignorée (elle ne casse pas le chargement). Le réglage se change à chaud depuis
 Réglages, ou par `PUT /api/settings {"sync_interval_minutes": 20}`. Changement à
@@ -75,12 +74,19 @@ Mise en place, une fois :
 # PC : clé SSH de signature (sans la clé privée sur le serveur)
 git config --global gpg.format ssh
 git config --global user.signingkey ~/.ssh/id_ed25519.pub
+# PC : copier la clé publique sur CT 101 (jamais la privée)
+scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/tmp/
 # CT 101 (root) : la clé publique autorisée, hors du dépôt
 install -d -m755 /etc/helix
-echo "helix-deploy $(cat id_ed25519.pub)" > /etc/helix/allowed_signers
+echo "helix-deploy $(cat /tmp/id_ed25519.pub)" > /etc/helix/allowed_signers
+rm /tmp/id_ed25519.pub
 # puis réinstaller une fois pour copier le script et la nouvelle unité
 cd /root/helix && ./scripts/install.sh system
 ```
+
+Ordre à respecter : `allowed_signers` en place, puis le premier tag `v*` signé
+poussé (commande « Publier une version » ci-dessous), et seulement ensuite la
+fusion sur `main`.
 
 Publier une version (PC) : `git tag -s v0.4.0 -m v0.4.0 origin/main && git push origin v0.4.0`.
 
