@@ -13,6 +13,8 @@ pub struct IcsEvent {
     pub rrule: Option<String>,
     /// `STATUS:CANCELLED`: the organiser cancelled it.
     pub cancelled: bool,
+    /// `RECURRENCE-ID`: this VEVENT overrides one occurrence of the series with this UID.
+    pub recurrence_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -25,6 +27,7 @@ struct Raw {
     dtend: Option<(String, Vec<String>)>,
     rrule: Option<String>,
     status: Option<String>,
+    recurrence_id: Option<String>,
 }
 
 impl Raw {
@@ -41,6 +44,7 @@ impl Raw {
             "DTEND" => self.dtend = Some((value.to_string(), params)),
             "RRULE" => self.rrule = Some(value.to_string()),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
+            "RECURRENCE-ID" => self.recurrence_id = Some(value.trim().to_string()),
             _ => {}
         }
     }
@@ -61,6 +65,7 @@ impl Raw {
             all_day,
             rrule: self.rrule,
             cancelled: self.status.as_deref() == Some("CANCELLED"),
+            recurrence_id: self.recurrence_id,
         })
     }
 }
@@ -249,6 +254,7 @@ mod tests {
             all_day: true,
             rrule: Some("FREQ=DAILY\r\nATTENDEE:x".into()),
             cancelled: false,
+            recurrence_id: None,
         };
         let out = calendar("Test", &[ev], tz);
         assert!(!out.lines().any(|l| l.starts_with("ATTENDEE")), "{out}");
@@ -278,6 +284,16 @@ mod tests {
     }
 
     #[test]
+    fn reads_recurrence_override_apart_from_master() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].rrule.as_deref(), Some("FREQ=WEEKLY"));
+        assert_eq!(evs[0].recurrence_id, None);
+        assert_eq!(evs[1].recurrence_id.as_deref(), Some("20261202T090000"));
+    }
+
+    #[test]
     fn roundtrip() {
         let ev = IcsEvent {
             uid: "x".into(),
@@ -289,6 +305,7 @@ mod tests {
             all_day: false,
             rrule: None,
             cancelled: false,
+            recurrence_id: None,
         };
         let out = calendar("Test", &[ev], chrono_tz::Europe::Zurich);
         assert!(out.contains("SUMMARY:Cours\\; test"));
