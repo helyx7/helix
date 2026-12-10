@@ -13,6 +13,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - run: bash scripts/test-self-update.sh
 
   # Informational until rustfmt/clippy are installed on the dev box too:
   # this job reports style/clippy findings without blocking merges.
