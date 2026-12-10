@@ -1327,7 +1327,7 @@ async fn cleanup_delays_and_morning_hour_are_editable_with_bounds() {
     let d = app.ok("GET", "/api/defaults", None).await;
     assert_eq!(
         (d["trash_days"].clone(), d["done_task_days"].clone(), d["retired_task_days"].clone(), d["past_event_days"].clone()),
-        (json!(30), json!(1), json!(1), json!(2))
+        (json!(30), json!(1), json!(3), json!(2))
     );
     app.ok("PUT", "/api/defaults", Some(json!({"trash_days": 45, "done_task_days": 7}))).await;
     let d = app.ok("GET", "/api/defaults", None).await;

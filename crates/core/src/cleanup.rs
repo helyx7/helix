@@ -33,7 +33,7 @@ pub struct CleanupSettings {
 impl Default for CleanupSettings {
     fn default() -> Self {
         Self {
-            retired_task_days: 1,
+            retired_task_days: 3,
             done_task_days: 1,
             past_event_days: 2,
             trash_days: 30,
