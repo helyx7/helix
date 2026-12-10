@@ -29,6 +29,7 @@
     agendaMode: null,
     agendaShowHidden: false,
     focusEvent: null,
+    settingsSection: null, // Réglages: open section (null: the menu on phone, "Général" on desktop)
     tagList: [],
     apiCaps: {},
     refreshPending: false,
@@ -531,6 +532,7 @@
     if (view === "more") return openMoreMenu();
     commitPendingAction();
     state.view = view;
+    if (view === "settings") state.settingsSection = null;
     root.querySelectorAll("[data-view]").forEach((button) => {
       const active = button.dataset.view === view;
       button.setAttribute("aria-current", active ? "page" : "false");
@@ -3148,6 +3150,44 @@
     });
   }
 
+  // Réglages: a section menu beside one open section (phone: the menu, then one screen per section).
+  // Every section stays in the DOM, so the forms keep their handlers and their typed values.
+  const SETTINGS_SECTIONS = [
+    ["general", "Général"], ["notifications", "Notifications"], ["sync", "Synchronisation et sources"],
+    ["agenda", "Agenda et tâches"], ["account", "Compte"], ["status", "État du hub"],
+  ];
+
+  // One setting: name and short help on the left, its control on the right.
+  function settingsRow(label, help, control, { forId = "", helpId = "", attrs = "" } = {}) {
+    const name = forId ? `<label class="settings-label" for="${forId}">${label}</label>` : `<span class="settings-label">${label}</span>`;
+    return `<div class="settings-row" ${attrs}><div class="settings-copy">${name}${help ? `<span class="settings-help"${helpId ? ` id="${helpId}"` : ""}>${help}</span>` : ""}</div>${control ? `<div class="settings-control">${control}</div>` : ""}</div>`;
+  }
+
+  function settingsGroup(title, rows) {
+    return `<div class="settings-block">${title ? `<h3 class="settings-block-title">${title}</h3>` : ""}${rows}</div>`;
+  }
+
+  function showSettingsSection(id) {
+    const layout = document.querySelector(".settings-layout");
+    if (!layout) return;
+    const previous = state.settingsSection;
+    state.settingsSection = id;
+    const shown = id || "general";
+    layout.classList.toggle("is-open", Boolean(id));
+    layout.querySelectorAll("[data-settings-open]").forEach((button) => button.setAttribute("aria-current", button.dataset.settingsOpen === shown ? "true" : "false"));
+    layout.querySelectorAll(".settings-pane").forEach((pane) => { pane.hidden = pane.dataset.section !== shown; });
+    if (!window.matchMedia("(max-width: 800px)").matches) return;
+    const main = root.querySelector(".app-main");
+    if (main) main.scrollTop = 0;
+    const target = id ? layout.querySelector(`[data-section="${id}"] h2`) : layout.querySelector(`[data-settings-open="${previous}"]`);
+    target?.focus({ preventScroll: true });
+  }
+
+  function openSettings(section) {
+    navigate("settings");
+    state.settingsSection = section; // read when the view renders
+  }
+
   async function viewSettings(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des réglages");
@@ -3164,25 +3204,63 @@
     const readinessRow = (check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" ? "" : "is-warn"}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${readinessLabel[check.status] || "État"} : </span>${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`;
     const problems = readiness.checks.filter((check) => check.status !== "ok");
     const passing = readiness.checks.filter((check) => check.status === "ok");
+    const sourceErrors = sources.filter((source) => source.enabled && source.last_status === "error").length;
+    const failedNotices = (notices || []).filter((notice) => notice.status === "failed").length;
+    // Menu summaries: [text, is it a problem].
+    const summaries = {
+      general: [config.timezone],
+      notifications: failedNotices ? [plural(failedNotices, "envoi en échec", "envois en échec"), true]
+        : [!notifyStatus?.ntfy_configured ? "ntfy non configuré" : notifyStatus.ntfy_enabled === false ? "ntfy en pause" : "ntfy actif"],
+      sync: sourceErrors ? [plural(sourceErrors, "source en erreur", "sources en erreur"), true] : [plural(sources.length, "source")],
+      agenda: ["Flux ICS, corbeille"],
+      account: [state.user?.username || ""],
+      status: problems.length ? [`${problems.length} à régler`, readiness.missing > 0] : ["Tout est prêt"],
+    };
+    const panes = {
+      general: settingsGroup("", [
+        settingsRow("Fuseau horaire", "Utilisé pour le résumé quotidien et les heures calmes. Se change dans <code>config.toml</code>.", `<span class="settings-value">${esc(config.timezone)}</span>`),
+        settingsRow("Adresse du hub", "L’adresse utilisée dans les liens des notifications.", `<span class="settings-value">${esc(config.base_url || location.origin)}</span>`),
+      ].join("")),
+      notifications: settingsNotifications(notices || [], notifyStatus),
+      sync: renderSourcesPanel(sources, syncSettings),
+      agenda: settingsGroup("Abonnement au calendrier", `
+          <div class="settings-row is-stacked"><div class="settings-copy"><label class="settings-label" for="calendarUrl">Lien du calendrier (ICS)</label><span class="settings-help" id="calendarHint">En lecture seule. Lien privé : il donne accès à ton agenda, ne le partage pas.</span></div>
+            <div class="settings-control"><input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div></div>`)
+        + settingsGroup("Rangement", [
+          settingsRow("Couleur des agendas", "Choisie source par source.", `<button class="btn" type="button" onclick="HelixUI.showSettingsSection('sync')">Voir les sources</button>`),
+          settingsRow("Corbeille", "Les tâches et événements supprimés y restent 30 jours, puis sont effacés.", `<button class="btn" type="button" onclick="HelixUI.navigate('trash')">Ouvrir la corbeille</button>`),
+        ].join("")),
+      account: settingsGroup("", [
+        settingsRow("Utilisateur", "Le compte connecté sur cet appareil.", `<span class="settings-value">${esc(state.user?.username || "Compte Helix")}</span>`),
+        settingsRow("Session", "Ferme la session sur cet appareil.", `<button class="btn" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`),
+      ].join("")),
+      status: `<p class="settings-intro">${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
+        <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
+        ${passing.length ? `<details class="disclosure"><summary>Voir ${plural(passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="activity-list">${passing.map(readinessRow).join("")}</div></details>` : ""}
+        <details class="disclosure"><summary>Diagnostic technique</summary><p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary settings-dump">${esc(JSON.stringify(settings, null, 2))}</pre></details>`,
+    };
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    page.innerHTML = `${pageHeader("Réglages", "Rappels, calendrier, sources et état du hub.")}
-      <div class="settings-grid">
-        ${notificationsPanel(notices || [], notifyStatus, { limit: 3, settings: true })}
-        <section class="settings-panel"><h2>${icons.calendar}Calendrier</h2><p>Le flux ICS est en lecture seule. Abonne-toi depuis ton agenda pour voir tes échéances partout.</p><label class="form-field">Lien du calendrier<input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"></label><p class="field-hint" id="calendarHint">Lien privé : il donne accès à ton agenda, ne le partage pas.</p><div class="settings-actions"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div><p class="settings-source-detail settings-note">Fuseau : ${esc(config.timezone)}</p></section>
-        ${renderSourcesPanel(sources, syncSettings)}
-        <section class="settings-panel"><h2>${icons.check}État du hub</h2><p>${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
-          <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
-          ${passing.length ? `<details class="disclosure"><summary>Voir ${plural(passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="activity-list">${passing.map(readinessRow).join("")}</div></details>` : ""}
-          <details class="disclosure"><summary>Diagnostic technique</summary><p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary">${esc(JSON.stringify(settings, null, 2))}</pre></details>
-        </section>
-      </div>`;
+    const shown = state.settingsSection || "general";
+    // A save triggers a background re-render: carry the "Enregistré" lines over it.
+    const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
+    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "")}
+      <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
+        <nav class="settings-nav" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
+          const [summary, alert] = summaries[id];
+          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${id === shown}" onclick="HelixUI.showSettingsSection('${id}')"><span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
+        }).join("")}</nav>
+        <div class="settings-content">${SETTINGS_SECTIONS.map(([id, label]) => `
+          <section class="settings-pane" data-section="${id}" aria-labelledby="settings-title-${id}" ${id === shown ? "" : "hidden"}>
+            <button type="button" class="btn btn-quiet settings-back" onclick="HelixUI.showSettingsSection(null)">Réglages</button>
+            <h2 class="settings-title" id="settings-title-${id}" tabindex="-1">${label}</h2>
+            ${panes[id]}
+          </section>`).join("")}</div>
+      </div></div>`;
+    saveLines.forEach(([id, text]) => { const line = document.getElementById(id); if (line && text) line.textContent = text; });
     bindNotifyForm();
     bindSyncSchedule();
   }
 
-  // Réglages slot 3 of 4 (after Notifications and Calendrier, before État du hub).
-  // The feature/sources-ui branch replaces this function's body; keep the
-  // signature and the outer <section class="settings-panel" id="sourcesPanel">.
   const SYNC_INTERVALS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [360, "6 h"], [720, "12 h"], [1440, "24 h"]];
 
   function syncSchedule(sync) {
@@ -3190,16 +3268,14 @@
     const { mode, interval_minutes: minutes, daily_time: daily } = sync.settings;
     const status = sync.status || {};
     const intervals = SYNC_INTERVALS.some(([value]) => value === Number(minutes)) ? SYNC_INTERVALS : [...SYNC_INTERVALS, [Number(minutes), `${minutes} min`]];
-    return `<form class="sync-schedule" id="syncSchedule" novalidate>
-      <h3 class="notify-form-title">Synchronisation automatique</h3>
-      <div class="segmented" role="radiogroup" aria-label="Rythme">
+    return `<form class="settings-block" id="syncSchedule" novalidate>
+      <h3 class="settings-block-title">Synchronisation automatique</h3>
+      ${settingsRow("Rythme", "À intervalle régulier, ou une seule fois par jour.", `<div class="segmented" role="radiogroup" aria-label="Rythme">
         <label><input type="radio" name="mode" value="interval" ${mode !== "daily" ? "checked" : ""}><span>Régulière</span></label>
         <label><input type="radio" name="mode" value="daily" ${mode === "daily" ? "checked" : ""}><span>Une fois par jour</span></label>
-      </div>
-      <div class="form-grid">
-        <label class="form-field" ${mode === "daily" ? "hidden" : ""}>Toutes les<select name="interval_minutes">${intervals.map(([value, label]) => `<option value="${value}" ${Number(minutes) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-        <label class="form-field" ${mode === "daily" ? "" : "hidden"}>À<input name="daily_time" type="time" value="${esc(daily || "06:00")}"></label>
-      </div>
+      </div>`)}
+      ${settingsRow("Toutes les", "Délai entre deux synchros.", `<select id="syncInterval" name="interval_minutes">${intervals.map(([value, label]) => `<option value="${value}" ${Number(minutes) === value ? "selected" : ""}>${label}</option>`).join("")}</select>`, { forId: "syncInterval", attrs: mode === "daily" ? "hidden" : "" })}
+      ${settingsRow("À", "Heure de la synchro quotidienne.", `<input id="syncDaily" name="daily_time" type="time" value="${esc(daily || "06:00")}">`, { forId: "syncDaily", attrs: mode === "daily" ? "" : "hidden" })}
       <p class="sync-times">${status.running ? '<span class="tag is-pending">Synchronisation en cours</span>' : ""}<span>Dernière : <strong>${status.last_full_sync_at ? esc(formatDate(status.last_full_sync_at, { weekday: "short" })) : "jamais"}</strong></span><span>Prochaine : <strong>${status.next_sync_at ? esc(formatDate(status.next_sync_at, { weekday: "short" })) : "—"}</strong></span></p>
       <p class="form-error" id="syncScheduleError" role="alert"></p>
       <p class="save-status" id="syncScheduleStatus" role="status" aria-live="polite"></p>
@@ -3214,8 +3290,8 @@
       const field = event.target;
       const body = field.name === "interval_minutes" ? { interval_minutes: Number(field.value) } : { [field.name]: field.value };
       if (field.name === "mode") {
-        form.querySelector('[name="interval_minutes"]').closest("label").hidden = field.value === "daily";
-        form.querySelector('[name="daily_time"]').closest("label").hidden = field.value !== "daily";
+        form.querySelector('[name="interval_minutes"]').closest(".settings-row").hidden = field.value === "daily";
+        form.querySelector('[name="daily_time"]').closest(".settings-row").hidden = field.value !== "daily";
         if (field.value === "daily") body.daily_time = form.elements.daily_time.value || "06:00";
       }
       const status = document.getElementById("syncScheduleStatus");
@@ -3235,17 +3311,16 @@
 
   function renderSourcesPanel(sources, sync = null) {
     state.sources = sources;
-    const errors = sources.filter((source) => source.enabled && source.last_status === "error").length;
-    return `<section class="settings-panel" id="sourcesPanel" aria-labelledby="sourcesHeading"><h2 id="sourcesHeading">${icons.inbox}Sources de données</h2>
-      <p>Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
-      ${sources.length > 1 || errors ? `<div class="stats-line"><span><strong>${sources.length}</strong> ${sources.length > 1 ? "sources" : "source"}</span><span><strong>${errors}</strong> ${errors > 1 ? "erreurs" : "erreur"}</span></div>` : ""}
+    return `${syncSchedule(sync)}
+    <div class="settings-block" id="sourcesPanel">
+      <h3 class="settings-block-title">Sources de données</h3>
+      <p class="settings-intro">Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
       <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
       <div class="settings-actions">
         <button class="btn" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
         ${sources.length ? `<button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
       </div>
-      ${syncSchedule(sync)}
-    </section>`;
+    </div>`;
   }
 
   function copyCalendarUrl() {
@@ -3386,7 +3461,7 @@
     </div>`;
   }
 
-  function notifyStatusBlock(status, settings) {
+  function notifyStatusBlock(status) {
     if (!status) {
       return `<div class="notify-status"><span class="source-dot is-off" aria-hidden="true"></span><span class="notify-status-copy"><strong>État inconnu</strong><span>Le serveur ne donne pas l’état des rappels.</span></span></div>`;
     }
@@ -3398,78 +3473,67 @@
     const detail = !configured
       ? "Lance <code>helix connect</code> sur le serveur pour relier ton téléphone."
       : [quiet ? quiet + inQuiet : "", status.lead_days ? `Rappels ${esc(String(status.lead_days).replaceAll(",", "/"))} j avant` : ""].filter(Boolean).join(" · ") || "Les rappels partent vers ton téléphone.";
-    const toggle = settings && configured && typeof status.ntfy_enabled === "boolean"
-      ? `<label class="switch"><input type="checkbox" role="switch" ${enabled ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'ntfy_enabled')"><span>Rappels ntfy</span></label>`
-      : "";
-    const desktop = settings && typeof status.desktop === "boolean"
-      ? `<label class="switch"><input type="checkbox" role="switch" ${status.desktop ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'desktop')"><span>Notifications du bureau</span></label>`
-      : "";
     return `<div class="notify-status">
       <span class="source-dot ${!configured ? "is-off" : enabled ? (status.in_quiet_hours ? "is-warn" : "") : "is-warn"}" aria-hidden="true"></span>
       <span class="notify-status-copy"><strong>${title}</strong><span>${detail}</span></span>
-      ${toggle || desktop ? `<span class="notify-status-switches">${toggle}${desktop}</span>` : ""}
     </div>`;
   }
 
-  function notificationsPanel(notices, status, { limit = 5, compact = false, settings = false, exclude = new Set() } = {}) {
+  // Today panel. Réglages has its own layout (settingsNotifications).
+  function notificationsPanel(notices, status, { limit = 5, compact = false, exclude = new Set() } = {}) {
     // Skipped reminders (superseded by "Reporter d'un jour") are noise on Today; Réglages shows them muted.
     // On Today, reminders about tasks already listed in "À décider" would repeat them.
-    const shown = settings ? notices : notices.filter((notice) =>
+    const shown = notices.filter((notice) =>
       notice.status !== "skipped" && notice.status !== "failed" && notice.kind !== "test" && !exclude.has(Number(notice.task_id)));
-    const failed = settings ? 0 : notices.filter((notice) => notice.status === "failed").length;
-    const recent = shown.slice(0, limit);
-    const older = settings ? shown.slice(limit) : [];
+    const failed = notices.filter((notice) => notice.status === "failed").length;
     const pending = typeof status?.pending === "number"
       ? status.pending
       : notices.filter((notice) => notice.status === "pending" || notice.status === "scheduled").length;
-    const list = recent.map((notice) => noticeRow(notice, { compact })).join("")
-      || `<div class="empty-state"><strong>Aucun rappel pour l’instant.</strong><p>Helix t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.</p></div>`;
-    const tag = settings ? "section class=\"settings-panel\"" : "section class=\"panel\"";
-    const head = settings
-      ? `<h2 id="notifyHeading">${icons.bell}Notifications</h2><p>Rappels envoyés par ntfy et sur le bureau. Rien n’est supprimé si un envoi échoue.</p>`
-      : `<header class="panel-header"><div><h2 class="panel-title" id="notifyHeading">${icons.bell}Rappels</h2><p class="panel-description">${pending ? `${pending} rappel${pending === 1 ? "" : "s"} programmé${pending === 1 ? "" : "s"}` : "Derniers rappels envoyés."}</p></div>${compact ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('settings')">Réglages</button>` : ""}</header>`;
-    return `<${tag} aria-labelledby="notifyHeading">
-      ${head}
-      ${notifyStatusBlock(status, settings)}
-      ${settings
-        ? `${status?.editable ? notifyForm(status) : ""}
-          <div class="notice-actions"><button class="btn" type="button" onclick="HelixUI.testNotify(this)">${icons.bell}<span>Envoyer une notification test</span></button></div>
-          <h3 class="notify-form-title notify-history-title">Derniers rappels</h3>
-          <div class="list">${list}</div>
-          ${older.length ? `<details class="disclosure"><summary>Voir ${plural(older.length, "rappel précédent", "rappels précédents")}</summary><div class="list">${older.map((notice) => noticeRow(notice)).join("")}</div></details>` : ""}`
-        : `${failed ? `<div class="notice-alert"><span class="source-dot is-error" aria-hidden="true"></span><span>${plural(failed, "envoi en échec", "envois en échec")}</span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('settings')">Voir dans Réglages</button></div>` : ""}<div class="list">${list}</div>`}
+    const list = shown.slice(0, limit).map((notice) => noticeRow(notice, { compact })).join("") || noticesEmptyState();
+    return `<section class="panel" aria-labelledby="notifyHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="notifyHeading">${icons.bell}Rappels</h2><p class="panel-description">${pending ? `${pending} rappel${pending === 1 ? "" : "s"} programmé${pending === 1 ? "" : "s"}` : "Derniers rappels envoyés."}</p></div>${compact ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openSettings('notifications')">Réglages</button>` : ""}</header>
+      ${notifyStatusBlock(status)}
+      ${failed ? `<div class="notice-alert"><span class="source-dot is-error" aria-hidden="true"></span><span>${plural(failed, "envoi en échec", "envois en échec")}</span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openSettings('notifications')">Voir dans Réglages</button></div>` : ""}<div class="list">${list}</div>
     </section>`;
   }
 
-  // Advanced reminder settings (Réglages only). Switches save at once; times and days save with the form.
+  function noticesEmptyState() {
+    return `<div class="empty-state"><strong>Aucun rappel pour l’instant.</strong><p>Helix t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.</p></div>`;
+  }
+
+  function notifySwitch(key, label, help, checked) {
+    return settingsRow(label, help, `<label class="switch"><input type="checkbox" role="switch" ${checked ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'${key}')"><span class="visually-hidden">${label}</span></label>`);
+  }
+
+  function settingsNotifications(notices, status) {
+    const configured = Boolean(status?.ntfy_configured);
+    const channels = [
+      configured && typeof status.ntfy_enabled === "boolean" ? notifySwitch("ntfy_enabled", "Rappels ntfy", "Les rappels partent vers ton téléphone.", status.ntfy_enabled) : "",
+      typeof status?.desktop === "boolean" ? notifySwitch("desktop", "Notifications du bureau", "Sur la machine qui héberge Helix.", status.desktop) : "",
+      settingsRow("Notification test", "Vérifie que les rappels arrivent.", `<button class="btn" type="button" onclick="HelixUI.testNotify(this)">${icons.bell}<span>Envoyer une notification test</span></button>`),
+    ].join("");
+    const recent = notices.slice(0, 3).map((notice) => noticeRow(notice)).join("") || noticesEmptyState();
+    const older = notices.slice(3);
+    return `<p class="settings-intro">Chaque réglage s’enregistre dès que tu le modifies. Rien n’est supprimé si un envoi échoue.</p>
+      ${notifyStatusBlock(status)}
+      ${settingsGroup("Envoi", channels)}
+      ${status?.editable ? notifyForm(status) : ""}
+      ${settingsGroup("Derniers rappels", `<div class="list">${recent}</div>${older.length ? `<details class="disclosure"><summary>Voir ${plural(older.length, "rappel précédent", "rappels précédents")}</summary><div class="list">${older.map((notice) => noticeRow(notice)).join("")}</div></details>` : ""}`)}`;
+  }
+
+  // Reminder settings (Réglages only). Every field saves when it changes.
   function notifyForm(status) {
     const timeValue = (value) => (/^\d{2}:\d{2}$/.test(String(value || "")) ? esc(value) : "");
     const days = (status.lead_days_list || []).join(", ");
-    const sw = (key, label, checked) =>
-      `<label class="switch"><input type="checkbox" role="switch" ${checked ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'${key}')"><span>${label}</span></label>`;
-    return `<form class="notify-form" id="notifyForm" novalidate>
-      <h3 class="notify-form-title">Réglages des rappels</h3>
-      <div class="notify-switches">
-        ${typeof status.digest_enabled === "boolean" ? sw("digest_enabled", "Résumé quotidien", status.digest_enabled) : ""}
-        ${typeof status.ntfy_actions === "boolean" ? sw("ntfy_actions", "Boutons Terminer / Reporter dans la notification", status.ntfy_actions) : ""}
-      </div>
-      <div class="form-grid">
-        <label class="form-field">Heure du résumé
-          <input name="digest_time" type="time" value="${timeValue(status.digest_time)}" ${status.digest_enabled === false ? "disabled" : ""}>
-        </label>
-        <label class="form-field">Jours de rappel avant l’échéance
-          <input name="lead_days" inputmode="numeric" autocomplete="off" value="${esc(days)}" placeholder="7, 3, 1" aria-describedby="leadDaysHint">
-          <span class="field-hint" id="leadDaysHint">De 0 à 60, séparés par des virgules (10 au maximum).</span>
-        </label>
-        <label class="form-field">Heures calmes : début
-          <input name="quiet_start" type="time" value="${timeValue(status.quiet_start)}" aria-describedby="quietHint">
-        </label>
-        <label class="form-field">Heures calmes : fin
-          <input name="quiet_end" type="time" value="${timeValue(status.quiet_end)}" aria-describedby="quietHint">
-        </label>
-      </div>
-      <p class="field-hint" id="quietHint">Laisse les deux heures vides pour désactiver les heures calmes.</p>
-      <p class="field-hint">Chaque réglage s’enregistre dès que tu le modifies.</p>
+    const time = (id, name, value, extra = "") => `<input id="${id}" name="${name}" type="time" value="${timeValue(value)}" ${extra}>`;
+    return `<form class="settings-block" id="notifyForm" novalidate>
+      <h3 class="settings-block-title">Rappels</h3>
+      ${typeof status.digest_enabled === "boolean" ? notifySwitch("digest_enabled", "Résumé quotidien", "Une notification qui regroupe la journée.", status.digest_enabled) : ""}
+      ${settingsRow("Heure du résumé", "Quand le résumé quotidien est envoyé.", time("digestTime", "digest_time", status.digest_time, status.digest_enabled === false ? "disabled" : ""), { forId: "digestTime" })}
+      ${settingsRow("Jours de rappel avant l’échéance", "De 0 à 60, séparés par des virgules (10 au maximum).", `<input id="leadDays" name="lead_days" inputmode="numeric" autocomplete="off" value="${esc(days)}" placeholder="7, 3, 1" aria-describedby="leadDaysHint">`, { forId: "leadDays", helpId: "leadDaysHint" })}
+      ${settingsRow("Heures calmes : début", "Laisse les deux heures vides pour les désactiver.", time("quietStart", "quiet_start", status.quiet_start, 'aria-describedby="quietHint"'), { forId: "quietStart", helpId: "quietHint" })}
+      ${settingsRow("Heures calmes : fin", "Aucune notification entre le début et la fin.", time("quietEnd", "quiet_end", status.quiet_end, 'aria-describedby="quietHint"'), { forId: "quietEnd" })}
+      ${typeof status.ntfy_actions === "boolean" ? notifySwitch("ntfy_actions", "Boutons dans la notification", "Terminer ou reporter sans ouvrir Helix.", status.ntfy_actions) : ""}
       <div class="form-error" id="notifyFormError" role="alert"></div>
       <p class="save-status" id="notifySaveStatus" role="status" aria-live="polite"></p>
     </form>`;
@@ -4000,6 +4064,8 @@
   }
 
   window.HelixUI = {
+    openSettings,
+    showSettingsSection,
     addNote,
     autoSetupNtfy,
     copyNtfyUrl,
