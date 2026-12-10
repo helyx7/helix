@@ -1438,7 +1438,7 @@
       return `<section class="board-column" data-column="${key}" aria-labelledby="col-${key}">
         <header class="board-column-head"><h2 id="col-${key}">${label}</h2><span class="panel-count ${key === "overdue" && items.length ? "is-danger" : ""}">${items.length}</span></header>
         <p class="board-column-hint">${hint}</p>
-        <div class="board-column-cards">${items.map(taskCard).join("") || `<p class="board-empty">${key === "done" ? "Rien de terminé récemment." : "Aucune tâche."}</p>`}</div>
+        <div class="board-column-cards">${items.map(taskCard).join("") || '<p class="board-empty">Aucune tâche.</p>'}</div>
       </section>`;
     }).join("");
     board.innerHTML = columns;

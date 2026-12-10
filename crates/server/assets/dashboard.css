@@ -1646,3 +1646,17 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .quiet-line .all-clear-mark { flex: 0 0 auto; }
 .empty-inline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; color: var(--muted); font-size: var(--fs-sm); }
 .empty-inline .btn { color: var(--text-soft); }
+
+/* Board on desktop: compact columns and cards, tags in 11px on one line where they fit, titles on one or two lines. */
+@media (min-width: 801px) {
+  .board-column { gap: var(--space-2); padding: var(--space-3); }
+  .board-column-hint { font-size: var(--fs-2xs); line-height: 1.4; }
+  .board-empty { padding: 0; font-size: var(--fs-2xs); }
+  .task-board { gap: var(--space-2); }
+  .task-card { padding: 10px 30px 10px 10px; gap: 6px; }
+  .task-card-head { grid-template-columns: 22px minmax(0, 1fr); gap: 6px; }
+  .task-card-title { overflow-wrap: anywhere; }
+  .task-card-meta { gap: 4px; padding-inline-start: 28px; }
+  .task-card-meta .tag, .task-card-due { font-size: 11px; min-height: 18px; padding-block: 0; padding-inline: 6px; }
+  .task-card-due { padding: 0; }
+}
