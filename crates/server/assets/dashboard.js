@@ -3012,7 +3012,7 @@
 
     page.innerHTML = `${pageHeader(
       "Documents",
-      `Tes fichiers, notes et cours. ${plural(docs.length, "document")} · ${withDescription} description${withDescription > 1 ? "s" : ""} liée${withDescription > 1 ? "s" : ""} · ${plural(modules, "module")} · ${formatBytes(totalSize)}.`,
+      `Tes fichiers, notes et cours · ${withDescription} description${withDescription > 1 ? "s" : ""} liée${withDescription > 1 ? "s" : ""} · ${plural(modules, "module")} · ${formatBytes(totalSize)}.`,
       '<span class="docs-count" id="documentCount"></span>',
     )}
       <div class="docs-toolbar">
