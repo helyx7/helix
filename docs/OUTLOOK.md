@@ -4,8 +4,8 @@ Deux comptes sont concernés :
 
 | Compte | Adresse | Usage |
 |---|---|---|
-| École | `pb04lxi@eduvaud.ch` | Outlook, Teams, SharePoint du cours |
-| Travail | `helyx7@example.com` | Outlook, Teams, SharePoint employer |
+| École | `<adresse école>` | Outlook, Teams, SharePoint du cours |
+| Travail | `<adresse travail>` | Outlook, Teams, SharePoint employer |
 
 Deux chemins, à choisir par compte. Le premier marche tout de suite ; le second
 donne les mails, Teams et fichiers, mais dépend du consentement Entra.
