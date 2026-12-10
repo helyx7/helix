@@ -167,7 +167,7 @@ pub(crate) fn enrich(state: &AppState, out: &mut [EventView]) {
 /// Event columns; a synced event without its own description shows its item's body.
 pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
         category, labels, created_at, color, reminder_minutes, hidden, note, manual, updated_at,
-        trashed_at, archived,
+        trashed_at, archived, exdates,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name

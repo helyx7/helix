@@ -280,7 +280,8 @@ impl SourceFetcher for IcsFeed {
             item.event_uid = Some(ev.uid);
             // Never copy the feed URL into items: it is a secret.
             item.category = self.cfg.category.clone();
-            item.raw = Some(serde_json::json!({ "rrule": ev.rrule }).to_string());
+            let exdates: Vec<String> = ev.exdates.iter().map(|d| d.to_rfc3339()).collect();
+            item.raw = Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
             out.push(item);
         }
         Ok(Fetched { items: Some(out), etag, last_modified, complete, keep, unreadable })
