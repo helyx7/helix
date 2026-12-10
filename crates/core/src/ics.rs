@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn windows_zone_names_use_their_offset_and_dst() {
         let winter = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:w\r\nDTSTART;TZID=W. Europe Standard Time:20261125T080000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nDTSTART;TZID=W. Europe Standard Time:20260715T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let evs = parse(winter, chrono_tz::UTC);
+        let evs = parse(winter, chrono_tz::UTC).events;
         assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap());
         assert_eq!(evs[1].start, Utc.with_ymd_and_hms(2026, 7, 15, 6, 0, 0).unwrap());
     }
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn unknown_tzid_keeps_the_default_zone() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nDTSTART;TZID=Nowhere Standard Time:20261125T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let evs = parse(input, chrono_tz::Europe::Zurich);
+        let evs = parse(input, chrono_tz::Europe::Zurich).events;
         assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap());
     }
 }
