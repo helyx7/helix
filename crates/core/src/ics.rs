@@ -138,7 +138,10 @@ fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<
     let tz = params
         .iter()
         .find_map(|p| p.strip_prefix("TZID="))
-        .and_then(|name| name.parse::<Tz>().ok().or_else(|| windows_tz(name)))
+        .and_then(|name| {
+            let name = name.trim().trim_matches('"');
+            name.parse::<Tz>().ok().or_else(|| windows_tz(name))
+        })
         .unwrap_or(default_tz);
     let local = tz.from_local_datetime(&naive).earliest()?;
     Some((local.with_timezone(&Utc), false))
@@ -292,7 +295,7 @@ const WINDOWS_ZONES: &[(&str, &str)] = &[
 ];
 
 fn windows_tz(name: &str) -> Option<Tz> {
-    let (_, iana) = WINDOWS_ZONES.iter().find(|(win, _)| *win == name)?;
+    let (_, iana) = WINDOWS_ZONES.iter().find(|(win, _)| win.eq_ignore_ascii_case(name))?;
     iana.parse().ok()
 }
 
@@ -519,5 +522,14 @@ mod tests {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nDTSTART;TZID=Nowhere Standard Time:20261125T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::Europe::Zurich).events;
         assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn tzid_name_ignores_quotes_case_and_spaces() {
+        for tzid in ["\"W. Europe Standard Time\"", "w. europe standard time", "W. Europe Standard Time "] {
+            let input = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:n\r\nDTSTART;TZID={tzid}:20261125T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+            let evs = parse(&input, chrono_tz::UTC).events;
+            assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap(), "{tzid}");
+        }
     }
 }
