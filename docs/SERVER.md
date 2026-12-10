@@ -114,7 +114,7 @@ Deux services, pour que le hub ne puisse pas effacer la copie hors site :
 - `helix-backup.service` (utilisateur `helix`, celui du hub) fait la copie locale
   (`scripts/backup.sh`). Il ne voit jamais les identifiants restic.
 - `helix-offsite.service` (root) part seulement si la copie locale a réussi
-  (`OnSuccess=`). Il est le seul à lire `secrets/restic.env` et lance
+  (`OnSuccess=`). Il est le seul à lire `/etc/helix/restic.env` et lance
   `scripts/offsite.sh`. Le hub (`helix`) ne peut donc ni lire le mot de passe
   restic ni supprimer les snapshots.
 
@@ -125,7 +125,7 @@ le journal (il ne tombe pas en échec).
 
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
-| kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/srv/helix/secrets/rclone.conf` |
+| kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
 | Disque USB branché sur l'hôte pve | `/mnt/usb/restic` | à monter dans le CT 101 (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
@@ -141,25 +141,24 @@ Sans cette séparation, la rétention `forget --prune` du CT peut effacer les sn
 
 ```bash
 apt install restic rclone                       # CT Debian 13
-install -d -m 700 -o root -g root /srv/helix/secrets
-install -m 600 -o root -g root /dev/null /srv/helix/secrets/restic.env
-nano /srv/helix/secrets/restic.env              # remplir le modèle ci-dessous
+install -m 600 -o root -g root /dev/null /etc/helix/restic.env
+nano /etc/helix/restic.env              # remplir le modèle ci-dessous
 ```
 
 Modèle (valeurs à remplir à la main, jamais dans Git ni dans le chat) :
 
 ```bash
-# /srv/helix/secrets/restic.env : root 600 (dossier secrets 700 root)
+# /etc/helix/restic.env : root 600 (jamais dans /srv/helix : le hub en est propriétaire)
 RESTIC_REPOSITORY=<cible, voir le tableau>
 RESTIC_PASSWORD=<mot de passe du dépôt, gardé aussi dans un gestionnaire de mots de passe>
-# RCLONE_CONFIG=/srv/helix/secrets/rclone.conf   # seulement pour une cible rclone
+# RCLONE_CONFIG=/etc/helix/rclone.conf   # seulement pour une cible rclone
 # HELIX_OFFSITE_PRUNE=no                          # dépôt en ajout seul : pas de rétention ici
 ```
 
 Créer le dépôt une seule fois (sans cela, la première sauvegarde échoue) :
 
 ```bash
-set -a; . /srv/helix/secrets/restic.env; set +a
+set -a; . /etc/helix/restic.env; set +a
 restic init
 systemctl start helix-backup.service           # sauvegarde locale puis copie hors site
 journalctl -u helix-backup -u helix-offsite -n 40 --no-pager
@@ -183,7 +182,7 @@ Lancer la copie hors site seule (après une sauvegarde locale récente) :
 
 ```bash
 systemctl stop helix                                       # 1. arrêter le service
-set -a; . /srv/helix/secrets/restic.env; set +a
+set -a; . /etc/helix/restic.env; set +a
 mkdir -p /var/tmp/helix-restore
 restic restore latest --target /var/tmp/helix-restore      # 2. récupérer le dernier snapshot
 R=/var/tmp/helix-restore/srv/helix

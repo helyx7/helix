@@ -5,7 +5,7 @@
 #   - offsite.sh: run by helix-offsite.service (root). The env file is loaded the way
 #     systemd loads it (EnvironmentFile), then offsite.sh runs.
 #   - backup-status.sh: one result file per kind (local, offsite).
-#   - unit files: only the root unit may reference restic.env.
+#   - unit files: the local unit never references restic.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$src/.." && pwd)
@@ -17,6 +17,13 @@ cat > "$t/stub/sqlite3" <<'STUB'
 #!/bin/sh
 f=$(printf '%s' "$2" | cut -d"'" -f2)
 printf db > "$f"
+STUB
+# stat stub: the test files belong to the test user, so report root ownership unless
+# FAKESTAT says otherwise (the real check runs in restic-env.sh).
+cat > "$t/stub/stat" <<'STUB'
+#!/bin/sh
+if [ "$1" = -c ] && [ "$2" = '%u %a' ]; then echo "${FAKESTAT:-0 600}"; exit 0; fi
+exec /usr/bin/stat "$@"
 STUB
 cat > "$t/stub/restic" <<'STUB'
 #!/bin/sh
@@ -44,14 +51,13 @@ local_backup() {
     bash "$src/backup.sh" >"$t/out" 2>&1
 }
 
-# Runs offsite.sh the way systemd does: EnvironmentFile loaded, then the script.
-# $1 = env file to load (may be absent), extra variables follow.
+# Runs offsite.sh as the root unit does; offsite.sh loads the credentials file itself.
+# $1 = credentials file (may be absent), extra variables (VAR=value) follow.
 offsite() {
   local envfile="$1"; shift
   env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
     HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" HELIX_OFFSITE_EXTRA="$t/extra/davmail" \
-    "$@" bash -c 'if [ -f "$1" ]; then set -a; . "$1"; set +a; fi; exec bash "$2"' _ "$envfile" "$src/offsite.sh" \
-    >"$t/out" 2>&1
+    HELIX_RESTIC_ENV="$envfile" "$@" bash "$src/offsite.sh" >"$t/out" 2>&1
 }
 
 # --- backup.sh: local only -------------------------------------------------------
@@ -107,6 +113,20 @@ grep -q "^restic backup " "$t/restic.log" || fail "offsite no-prune: backup miss
 grep -q "restic forget" "$t/restic.log" && fail "offsite no-prune: forget must not run"
 ok "offsite.sh: HELIX_OFFSITE_PRUNE=no keeps the append-only writer from deleting"
 
+# 6b. Credentials file refused: wrong owner, group/other-writable, symlink. restic never runs.
+clean
+if offsite "$t/restic.env" FAKESTAT="1000 600"; then fail "offsite owner: non-root owner must be refused"; fi
+grep -q "appartenir à root" "$t/out" || fail "offsite owner: reason missing"
+[ ! -e "$t/restic.log" ] && [ ! -e "$t/env-sourced" ] || fail "offsite owner: must not load or run"
+if offsite "$t/restic.env" FAKESTAT="0 620"; then fail "offsite mode: group-writable must be refused"; fi
+[ ! -e "$t/restic.log" ] || fail "offsite mode: restic must not run"
+ln -sfn "$t/restic.env" "$t/link.env"
+if offsite "$t/link.env"; then fail "offsite symlink: must be refused"; fi
+grep -q "lien symbolique" "$t/out" || fail "offsite symlink: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite symlink: restic must not run"
+rm -f "$t/link.env"
+ok "offsite.sh: credentials file refused when not root-owned, group/other-writable, or a symlink"
+
 # 7. restic fails: non-zero exit, no "done" line, so the unit fails and the alert fires.
 clean; touch "$t/fail"
 if offsite "$t/restic.env"; then fail "offsite restic failure: should exit non-zero"; fi
@@ -144,14 +164,15 @@ d="$repo_root/deploy"
 grep -q '^OnSuccess=helix-offsite.service$' "$d/helix-backup.service" || fail "units: local unit must start offsite on success"
 grep -q 'OnFailure=helix-alert@%n.service' "$d/helix-offsite.service" || fail "units: offsite unit needs failure alert"
 grep -q '^User=root$' "$d/helix-offsite.service" || fail "units: offsite unit must run as root"
-grep -q '^EnvironmentFile=-/srv/helix/secrets/restic.env$' "$d/helix-offsite.service" || fail "units: offsite unit must load restic.env"
+grep -q '/etc/helix/restic.env' "$repo_root/scripts/offsite.sh" || fail "units: offsite.sh must read /etc/helix/restic.env"
 grep -q '^ExecStart=/bin/bash /usr/local/lib/helix/offsite.sh$' "$d/helix-offsite.service" || fail "units: offsite ExecStart wrong"
 grep -q '^User=helix$' "$d/helix-backup.service" || fail "units: local unit must run as helix"
 grep -q 'restic' "$d/helix-backup.service" && fail "units: local unit must not mention restic"
-[ "$(grep -l 'restic.env' "$d"/*.service | wc -l)" = 1 ] || fail "units: only helix-offsite.service may reference restic.env"
+! grep -q 'restic' "$d"/helix-backup.service || fail "units: local unit must not reference restic at all"
+! grep -q 'EnvironmentFile' "$d"/helix-offsite.service || fail "units: offsite unit must not load an env file (offsite.sh checks it)"
 grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
 grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
-ok "units: restic.env only in the root unit; local unit runs as helix and starts offsite on success"
+ok "units: local unit runs as helix, starts offsite on success; credentials read by offsite.sh only"
 
 bash -n "$src/backup.sh" "$src/offsite.sh" "$src/backup-status.sh" "$src/test-backup.sh"
 ok "bash -n: syntax ok"

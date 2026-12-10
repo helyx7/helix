@@ -11,7 +11,7 @@ set -euo pipefail
 
 kind="${1:-local}"
 dir="${HELIX_BACKUP_STATE:-/var/lib/helix-backup}"
-env_file="${HELIX_RESTIC_ENV:-/srv/helix/secrets/restic.env}"
+env_file="${HELIX_RESTIC_ENV:-/etc/helix/restic.env}"
 case "$kind" in
   local) out=status.json ;;
   offsite) out=offsite.json ;;
