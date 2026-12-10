@@ -94,6 +94,10 @@ pub struct Fetched {
     pub etag: Option<String>,
     pub last_modified: Option<String>,
     pub complete: bool,
+    /// Unreadable entries whose UID is known: their events are protected from removal.
+    pub keep: Vec<String>,
+    /// Number of unreadable entries, shown to the user after the sync.
+    pub unreadable: usize,
 }
 
 /// Contract every source implements.

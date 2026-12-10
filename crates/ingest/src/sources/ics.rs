@@ -263,7 +263,10 @@ impl SourceFetcher for IcsFeed {
         }
         let body = String::from_utf8_lossy(&bytes);
         let parsed = helix_core::ics::parse(&body, self.tz);
-        let complete = parsed.rejected == 0;
+        // Without a UID an unreadable block may hide any event: nothing is removed then.
+        let complete = parsed.rejected_without_uid == 0;
+        let unreadable = parsed.rejected_uids.len() + parsed.rejected_without_uid;
+        let keep = parsed.rejected_uids.clone();
         let mut out = Vec::with_capacity(parsed.events.len());
         // Cancelled events are left out: the engine then removes them like
         // any future event that vanished from the feed.
@@ -280,7 +283,7 @@ impl SourceFetcher for IcsFeed {
             item.raw = Some(serde_json::json!({ "rrule": ev.rrule }).to_string());
             out.push(item);
         }
-        Ok(Fetched { items: Some(out), etag, last_modified, complete })
+        Ok(Fetched { items: Some(out), etag, last_modified, complete, keep, unreadable })
     }
 }
 

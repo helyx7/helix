@@ -73,9 +73,11 @@ impl Raw {
 /// Result of [`parse`].
 pub struct Parsed {
     pub events: Vec<IcsEvent>,
-    /// VEVENT blocks that could not be read (bad or unsupported DTSTART…).
+    /// UIDs of VEVENT blocks that could not be read (bad or unsupported DTSTART…).
     /// Cancelled events and overrides left out on purpose are not counted.
-    pub rejected: usize,
+    pub rejected_uids: Vec<String>,
+    /// Unreadable blocks without a UID: their event cannot be told apart from a vanished one.
+    pub rejected_without_uid: usize,
 }
 
 /// Events of a feed. An occurrence override (`RECURRENCE-ID`) is left out when
@@ -92,7 +94,8 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
 
     let mut out = Vec::new();
     let mut masters = std::collections::HashSet::new();
-    let mut rejected = 0;
+    let mut rejected_uids = Vec::new();
+    let mut rejected_without_uid = 0;
     let mut cur: Option<Raw> = None;
     for line in unfolded.lines() {
         let line = line.trim_end_matches('\r');
@@ -104,9 +107,13 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
                 if raw.recurrence_id.is_none() {
                     masters.extend(raw.uid.clone());
                 }
+                let uid = raw.uid.clone();
                 match raw.into_event(default_tz) {
                     Some(ev) => out.push(ev),
-                    None => rejected += 1,
+                    None => match uid {
+                        Some(uid) => rejected_uids.push(uid),
+                        None => rejected_without_uid += 1,
+                    },
                 }
             }
         } else if let Some(raw) = cur.as_mut() {
@@ -116,7 +123,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
         }
     }
     out.retain(|e| e.recurrence_id.is_none() || !masters.contains(&e.uid));
-    Parsed { events: out, rejected }
+    Parsed { events: out, rejected_uids, rejected_without_uid }
 }
 
 fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<Utc>, bool)> {
@@ -483,8 +490,17 @@ mod tests {
     fn counts_unreadable_blocks_but_not_dropped_overrides() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:nope\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T090000Z\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let parsed = parse(input, chrono_tz::UTC);
-        assert_eq!(parsed.rejected, 1);
+        assert_eq!(parsed.rejected_uids, ["a"]);
+        assert_eq!(parsed.rejected_without_uid, 0);
         assert_eq!(parsed.events.len(), 1);
+    }
+
+    #[test]
+    fn unreadable_block_without_uid_is_counted_apart() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:nope\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let parsed = parse(input, chrono_tz::UTC);
+        assert!(parsed.rejected_uids.is_empty());
+        assert_eq!(parsed.rejected_without_uid, 1);
     }
 
     #[test]

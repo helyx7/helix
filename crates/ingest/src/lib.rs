@@ -166,10 +166,12 @@ impl Engine {
         // 304 Not Modified: the stored items are still the feed. Nothing is
         // upserted and nothing is removed, so an unchanged feed never deletes events.
         let mut outcome = SyncOutcome::default();
+        let unreadable = fetched.unreadable;
         if let Some(items) = fetched.items {
-            // An ICS feed is a full snapshot: remember what it still contains.
+            // An ICS feed is a full snapshot: remember what it still contains,
+            // and what it could not read (those events are not vanished).
             let seen: Vec<String> = if source.kind == "ics" {
-                items.iter().map(|i| i.external_id.clone()).collect()
+                items.iter().map(|i| i.external_id.clone()).chain(fetched.keep.iter().cloned()).collect()
             } else {
                 Vec::new()
             };
@@ -231,8 +233,9 @@ impl Engine {
 
             let _ = sqlx::query(
                 "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                 last_status = 'ok', last_error = NULL WHERE id = ?",
+                 last_status = 'ok', last_error = ? WHERE id = ?",
             )
+            .bind((unreadable > 0).then(|| format!("{unreadable} événement(s) illisible(s) dans le flux")))
             .bind(source.id)
             .execute(&self.pool)
             .await;
@@ -847,6 +850,45 @@ mod http_cache_tests {
         assert!(second.error.is_none(), "{second:?}");
         let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM events").fetch_one(&pool).await.unwrap();
         assert_eq!(events, 2, "an incomplete feed must not remove a future event");
+    }
+
+    const FEED_THREE: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:cours-2\r\nSUMMARY:Suite\r\n\
+        DTSTART:20990502T080000Z\r\nDTEND:20990502T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:cours-3\r\nSUMMARY:Fin\r\n\
+        DTSTART:20990503T080000Z\r\nDTEND:20990503T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    #[tokio::test]
+    async fn unreadable_entry_with_uid_protects_only_its_own_event() {
+        let body = Arc::new(Mutex::new(FEED_THREE.to_string()));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        assert_eq!(engine.sync_source(&reload().await.unwrap()).await.new, 3);
+
+        // cours-2 becomes unreadable (it has a UID, so it is protected) and cours-3 leaves the feed.
+        *body.lock().unwrap() = FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        let uids: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events ORDER BY uid").fetch_all(&pool).await.unwrap();
+        assert_eq!(uids, vec![("cours-1".to_string(),), ("cours-2".to_string(),)]);
+        let (err,): (Option<String>,) = sqlx::query_as("SELECT last_error FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        assert_eq!(err.as_deref(), Some("1 événement(s) illisible(s) dans le flux"));
+    }
+
+    #[tokio::test]
+    async fn unreadable_entry_without_uid_removes_nothing() {
+        let body = Arc::new(Mutex::new(FEED_THREE.to_string()));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        assert_eq!(engine.sync_source(&reload().await.unwrap()).await.new, 3);
+
+        // cours-3 leaves the feed, but a block without UID is unreadable: nothing can be trusted.
+        *body.lock().unwrap() = FEED_TWO.replace("END:VCALENDAR", "BEGIN:VEVENT\r\nDTSTART:n-importe-quoi\r\nEND:VEVENT\r\nEND:VCALENDAR");
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM events").fetch_one(&pool).await.unwrap();
+        assert_eq!(events, 3);
     }
 
     /// Engine and pool on a feed served by `body_server`, one source (id 1).
