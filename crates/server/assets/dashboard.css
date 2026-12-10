@@ -49,8 +49,8 @@
 
   /* Radius */
   --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius: 14px;
+  --radius-sm: 6px;
+  --radius: 8px;
   --radius-lg: 20px;
   --radius-pill: 999px;
 
@@ -281,10 +281,12 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   gap: var(--space-5);
   min-height: 56px;
   margin-bottom: var(--space-5);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 .page-head h1, .today-intro h1 {
   margin: 0;
-  font-size: clamp(20px, .5vw + 18px, 24px);
+  font-size: 22px;
   font-weight: 650;
   letter-spacing: -.02em;
   line-height: 1.2;
@@ -421,7 +423,7 @@ p, .panel-description, .settings-source-detail, .field-hint { text-wrap: pretty;
 .btn-quiet:active:not(:disabled) { background: var(--surface-active); }
 .btn:disabled { cursor: wait; opacity: .58; transform: none; }
 .btn svg { flex: 0 0 auto; width: 17px; height: 17px; }
-.btn-primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); box-shadow: 0 4px 14px rgba(255, 82, 104, .22); }
+.btn-primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); box-shadow: none; }
 .btn-primary:hover { border-color: transparent; background: var(--accent-hover); color: var(--accent-ink); }
 .btn-quiet { border-color: transparent; background: transparent; color: var(--text-soft); box-shadow: none; }
 .btn-quiet:hover { border-color: var(--line); background: var(--surface-hover); color: var(--text); }
@@ -1668,4 +1670,24 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .account-line .logout-button { width: 32px; min-width: 32px; min-height: 32px; flex: 0 0 auto; padding: 0; display: grid; place-items: center; }
   .account-line .logout-button svg { width: 16px; height: 16px; }
   .account-name { font-size: var(--fs-xs); }
+}
+
+/* Containers: panels are sections of one surface, divided by header rules, not boxes in boxes. */
+.today-grid .panel, .board-column, .docs-stat { background: none; border: 0; }
+.today-grid .panel-header { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
+.overview-strip.is-empty { display: none; }
+
+/* Quieter rail and labels: sentence case, subtle active item without a red marker. */
+.nav-label { text-transform: none; letter-spacing: 0; font-size: var(--fs-xs); }
+.nav-link[aria-current="page"]::before { display: none; }
+.docs-stat span, .doc-kind { text-transform: none; letter-spacing: 0; }
+
+/* Controls: compact selects and segmented buttons on mouse, 44px on touch. */
+.task-toolbar select { font-weight: 400; font-size: 14px; }
+@media (min-width: 801px) and (not (pointer: coarse)) {
+  .task-toolbar .compact-field select { min-height: 32px; }
+  .segmented button { min-height: 30px; }
+}
+@media (pointer: coarse) {
+  .task-toolbar select { min-height: var(--tap); }
 }
