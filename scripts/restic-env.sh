@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Shared loader for the restic credentials file (#38). Sourced by offsite.sh and
+# backup-status.sh, never run on its own. The file lives in /etc/helix (root-owned),
+# not under /srv/helix: the hub user owns /srv/helix and could replace the file.
+#
+#   restic_env_load FILE
+#     returns 0: loaded into the environment (set -a)
+#     returns 2: absent
+#     returns 1: refused (symlink, not owned by root, or writable by group/other)
+# Values are never printed.
+
+restic_env_load() {
+  local f=$1 st uid mode
+  if [ -L "$f" ]; then
+    echo "!! $f : lien symbolique refusé" >&2
+    return 1
+  fi
+  if [ ! -e "$f" ]; then
+    return 2
+  fi
+  st=$(stat -c '%u %a' -- "$f") || return 1
+  read -r uid mode <<<"$st"
+  if [ "$uid" != 0 ] || [ $(( 8#$mode & 022 )) -ne 0 ]; then
+    echo "!! $f : doit appartenir à root et ne pas être modifiable par le groupe ni les autres" >&2
+    return 1
+  fi
+  set -a
+  # shellcheck disable=SC1090
+  . "$f"
+  set +a
+}

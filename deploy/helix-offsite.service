@@ -13,8 +13,7 @@ User=root
 Group=root
 Environment=HELIX_CONFIG=/srv/helix/config.toml
 Environment=HELIX_DATA_DIR=/srv/helix/data
-# RESTIC_REPOSITORY, RESTIC_PASSWORD. Optional: without it the unit says so and exits 0.
-EnvironmentFile=-/srv/helix/secrets/restic.env
+# /etc/helix/restic.env is loaded by offsite.sh itself, after an owner and mode check.
 Environment=RESTIC_CACHE_DIR=/var/cache/helix-offsite
 CacheDirectory=helix-offsite
 ExecStart=/bin/bash /usr/local/lib/helix/offsite.sh

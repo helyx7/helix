@@ -32,6 +32,8 @@ if [ "$MODE" = "system" ]; then
   sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helix/self-update.sh
   sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helix/backup-status.sh
   sudo install -Dm755 scripts/offsite.sh /usr/local/lib/helix/offsite.sh
+  sudo install -Dm644 scripts/restic-env.sh /usr/local/lib/helix/restic-env.sh
+  sudo install -d -o root -g root -m 755 /etc/helix
   sudo install -d -o root -g root -m 711 /var/lib/helix-backup
   sudo install -m644 deploy/helix-backup.service deploy/helix-offsite.service deploy/helix-backup.timer \
     deploy/helix-update.service deploy/helix-update.timer deploy/helix-alert@.service \
