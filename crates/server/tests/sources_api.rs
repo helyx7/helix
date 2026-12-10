@@ -339,8 +339,8 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
     let before = json_of(send(&app, "GET", "/api/readiness", Some(&cookie), None).await).await;
     assert!(warning(&before).is_none());
 
-    // What the sync writes for a feed with unreadable events: status ok, the count in last_error.
-    sqlx::query("UPDATE sources SET last_error = '2 événement(s) illisible(s) dans le flux' WHERE id = 1")
+    // What the sync writes for a feed with unreadable events: status ok, the count in unreadable_note.
+    sqlx::query("UPDATE sources SET unreadable_note = '2 événement(s) illisible(s) dans le flux' WHERE id = 1")
         .execute(&pool)
         .await
         .unwrap();

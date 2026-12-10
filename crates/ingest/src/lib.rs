@@ -232,10 +232,10 @@ impl Engine {
             .execute(&self.pool)
             .await;
 
-            // A 304 read nothing new: it keeps the notice of the last full read, unless that was an error.
+            // Only a full read (200) renews the notice; a 304 keeps the one from the last full read.
             let _ = sqlx::query(
-                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_status = 'ok',
-                 last_error = CASE WHEN ? THEN ? WHEN last_status = 'ok' THEN last_error ELSE NULL END
+                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_status = 'ok', last_error = NULL,
+                 unreadable_note = CASE WHEN ? THEN ? ELSE unreadable_note END
                  WHERE id = ?",
             )
             .bind(refreshed)
@@ -925,7 +925,7 @@ mod http_cache_tests {
         assert!(second.error.is_none(), "{second:?}");
         let uids: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events ORDER BY uid").fetch_all(&pool).await.unwrap();
         assert_eq!(uids, vec![("cours-1".to_string(),), ("cours-2".to_string(),)]);
-        let (err,): (Option<String>,) = sqlx::query_as("SELECT last_error FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        let (err,): (Option<String>,) = sqlx::query_as("SELECT unreadable_note FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
         assert_eq!(err.as_deref(), Some("1 événement(s) illisible(s) dans le flux"));
     }
 
@@ -1070,25 +1070,44 @@ mod http_cache_tests {
     }
 
     #[tokio::test]
-    async fn unreadable_notice_survives_a_304() {
+    async fn unreadable_notice_survives_an_error_and_a_304() {
         // cours-2 keeps its UID but its DTSTART is unreadable: one unreadable event.
         let broken = FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
         let port = cached_feed_server(broken);
         let (engine, pool) = feed_engine(port).await;
         let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
-        let notice = |pool: sqlx::SqlitePool| async move {
-            let (status, error): (String, Option<String>) =
-                sqlx::query_as("SELECT last_status, last_error FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
-            (status, error)
+        let state = |pool: sqlx::SqlitePool| async move {
+            let (status, error, note): (String, Option<String>, Option<String>) =
+                sqlx::query_as("SELECT last_status, last_error, unreadable_note FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+            (status, error, note)
         };
+        let notice = Some("1 événement(s) illisible(s) dans le flux".to_string());
 
+        // 200: the notice is written.
         let first = engine.sync_source(&reload().await.unwrap()).await;
         assert!(first.error.is_none(), "{first:?}");
-        assert_eq!(notice(pool.clone()).await, ("ok".into(), Some("1 événement(s) illisible(s) dans le flux".into())));
+        assert_eq!(state(pool.clone()).await, ("ok".into(), None, notice.clone()));
 
-        // The feed is unchanged: 304. The broken event is still there, so the notice stays.
+        // Network error: an error, and the notice from the last full read stays.
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        sqlx::query("UPDATE sources SET config = ? WHERE id = 1")
+            .bind(serde_json::json!({ "url": format!("http://127.0.0.1:{dead}/cal.ics") }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let failed = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(failed.error.is_some(), "{failed:?}");
+        assert_eq!(state(pool.clone()).await.0, "error");
+        assert_eq!(state(pool.clone()).await.2, notice);
+
+        // Back online: 304 with the stored validators. The broken event is still there, so the notice stays.
+        sqlx::query("UPDATE sources SET config = ? WHERE id = 1")
+            .bind(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
         let second = engine.sync_source(&reload().await.unwrap()).await;
         assert!(second.error.is_none(), "{second:?}");
-        assert_eq!(notice(pool.clone()).await, ("ok".into(), Some("1 événement(s) illisible(s) dans le flux".into())));
+        assert_eq!(state(pool.clone()).await, ("ok".into(), None, notice));
     }
 }
