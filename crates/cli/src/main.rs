@@ -452,9 +452,10 @@ async fn doctor(json: bool) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
     let report = helix_core::readiness::check(&cfg, &pool).await;
+    let health = helix_core::health::report(&cfg, &pool, chrono::Utc::now()).await;
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!("{}", serde_json::to_string_pretty(&health)?);
         return Ok(());
     }
 
@@ -464,6 +465,17 @@ async fn doctor(json: bool) -> Result<()> {
         Config::config_path().display(),
         cfg.paths.data_dir.display()
     );
+
+    println!("État : {}", health.summary);
+    for problem in &health.problems {
+        let mark = match problem.level {
+            helix_core::health::Level::Error => '✗',
+            helix_core::health::Level::Warning => '!',
+        };
+        println!("  {mark} {}", problem.title);
+        println!("      {} → {}", problem.detail, problem.action);
+    }
+    println!();
 
     for check in &report.checks {
         let mark = match check.status {

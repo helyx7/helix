@@ -218,6 +218,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/config", get(config_info))
         .route("/api/config/ntfy", post(save_ntfy_topic))
         .route("/api/readiness", get(readiness_report))
+        .route("/api/health", get(health_report))
         .route("/api/dashboard", get(dashboard))
         .route("/api/stats", get(stats))
         .route("/api/items", get(list_items))
@@ -492,6 +493,15 @@ async fn readiness_report(
 ) -> Result<Json<helix_core::readiness::Readiness>, AppError> {
     Ok(Json(
         helix_core::readiness::check(&state.cfg, &state.pool).await,
+    ))
+}
+
+/// What is wrong right now (#28): problems first, with the next step.
+async fn health_report(
+    State(state): State<AppState>,
+) -> Result<Json<helix_core::health::Health>, AppError> {
+    Ok(Json(
+        helix_core::health::report(&state.cfg, &state.pool, Utc::now()).await,
     ))
 }
 

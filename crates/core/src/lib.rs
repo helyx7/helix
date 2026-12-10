@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod config;
+pub mod health;
 pub mod db;
 pub mod ics;
 pub mod models;
