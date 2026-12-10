@@ -113,7 +113,6 @@ fn moved_occurrence_is_shown_at_its_new_time() {
 }
 
 #[test]
-#[ignore = "#36: DURATION n'est pas lu, la fin de l'événement reste vide"]
 fn duration_sets_the_end() {
     // 13:00 Berlin + PT1H30M = 12:00Z + 90 min.
     let evs = events();

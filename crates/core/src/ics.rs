@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
 #[derive(Debug, Clone)]
@@ -29,6 +29,7 @@ struct Raw {
     location: Option<String>,
     dtstart: Option<(String, Vec<String>)>,
     dtend: Option<(String, Vec<String>)>,
+    duration: Option<String>,
     rrule: Option<String>,
     status: Option<String>,
     recurrence_id: Option<String>,
@@ -47,6 +48,7 @@ impl Raw {
             "LOCATION" => self.location = Some(unescape(value)),
             "DTSTART" => self.dtstart = Some((value.to_string(), params)),
             "DTEND" => self.dtend = Some((value.to_string(), params)),
+            "DURATION" => self.duration = Some(value.trim().to_string()),
             "RRULE" => self.rrule = Some(value.to_string()),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
             "RECURRENCE-ID" => self.recurrence_id = Some(value.trim().to_string()),
@@ -59,9 +61,11 @@ impl Raw {
     fn into_event(self, default_tz: Tz) -> Option<IcsEvent> {
         let (raw_start, start_params) = self.dtstart?;
         let (start, all_day) = parse_dt(&raw_start, &start_params, default_tz)?;
+        // DTEND wins; an unreadable DTEND or DURATION leaves the end empty, the event is kept.
         let end = self
             .dtend
-            .and_then(|(v, p)| parse_dt(&v, &p, default_tz).map(|(d, _)| d));
+            .and_then(|(v, p)| parse_dt(&v, &p, default_tz).map(|(d, _)| d))
+            .or_else(|| parse_duration(self.duration.as_deref()?).and_then(|d| start.checked_add_signed(d)));
         Some(IcsEvent {
             uid: self.uid.unwrap_or_else(|| format!("helix-{}", start.timestamp())),
             title: self.summary.unwrap_or_else(|| "(sans titre)".into()),
@@ -87,6 +91,50 @@ impl Raw {
                 .collect(),
         })
     }
+}
+
+/// RFC 5545 §3.3.6 duration for an event: `PnW`, or `PnDTnHnMnS` with any part
+/// optional. No sign: a negative DURATION is refused.
+fn parse_duration(value: &str) -> Option<Duration> {
+    let body = value.strip_prefix('P')?;
+    let (date, time) = match body.split_once('T') {
+        Some((d, t)) if !t.is_empty() => (d, t),
+        Some(_) => return None,
+        None => (body, ""),
+    };
+    let mut total = Duration::zero();
+    let mut units = Vec::new();
+    for (part, allowed) in [(date, "WD"), (time, "HMS")] {
+        let mut digits = String::new();
+        for c in part.chars() {
+            if c.is_ascii_digit() {
+                digits.push(c);
+                continue;
+            }
+            if !allowed.contains(c) || digits.is_empty() || units.contains(&c) {
+                return None;
+            }
+            units.push(c);
+            let n: i64 = digits.parse().ok()?;
+            digits.clear();
+            let piece = match c {
+                'W' => Duration::try_weeks(n)?,
+                'D' => Duration::try_days(n)?,
+                'H' => Duration::try_hours(n)?,
+                'M' => Duration::try_minutes(n)?,
+                _ => Duration::try_seconds(n)?,
+            };
+            total = total.checked_add(&piece)?;
+        }
+        if !digits.is_empty() {
+            return None;
+        }
+    }
+    // Weeks stand alone in RFC 5545 (`P2W`, not `P2W1D`).
+    if units.is_empty() || (units.contains(&'W') && units.len() > 1) {
+        return None;
+    }
+    Some(total)
 }
 
 /// Result of [`parse`].
@@ -637,5 +685,52 @@ mod tests {
         let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap());
+    }
+
+    /// One event with the given DTSTART/DTEND/DURATION lines, read in UTC.
+    fn one_event(lines: &str) -> IcsEvent {
+        let input = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        let mut evs = parse(&input, chrono_tz::UTC).events;
+        assert_eq!(evs.len(), 1, "{lines}");
+        evs.remove(0)
+    }
+
+    #[test]
+    fn duration_pt1h30m_sets_the_end() {
+        let e = one_event("DTSTART:20261125T080000Z\r\nDURATION:PT1H30M");
+        assert_eq!(e.end, Some(e.start + Duration::minutes(90)));
+    }
+
+    #[test]
+    fn duration_p1d_on_an_all_day_event() {
+        let e = one_event("DTSTART;VALUE=DATE:20261126\r\nDURATION:P1D");
+        assert!(e.all_day);
+        assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 27, 0, 0, 0).unwrap()));
+    }
+
+    #[test]
+    fn duration_p1w_is_seven_days() {
+        let e = one_event("DTSTART:20261125T080000Z\r\nDURATION:P1W");
+        assert_eq!(e.end, Some(e.start + Duration::days(7)));
+    }
+
+    #[test]
+    fn duration_pt0s_gives_an_empty_span() {
+        let e = one_event("DTSTART:20261125T080000Z\r\nDURATION:PT0S");
+        assert_eq!(e.end, Some(e.start));
+    }
+
+    #[test]
+    fn dtend_wins_over_duration() {
+        let e = one_event("DTSTART:20261125T080000Z\r\nDTEND:20261125T090000Z\r\nDURATION:PT5H");
+        assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 25, 9, 0, 0).unwrap()));
+    }
+
+    #[test]
+    fn unreadable_or_negative_duration_keeps_the_event_without_end() {
+        for bad in ["PTxH", "P", "PT", "P1DT", "-PT15M", "+PT15M", "PT1H2H", "P2W1D", "garbage", "P99999999999999D"] {
+            let e = one_event(&format!("DTSTART:20261125T080000Z\r\nDURATION:{bad}"));
+            assert_eq!(e.end, None, "{bad}");
+        }
     }
 }
