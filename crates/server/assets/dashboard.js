@@ -317,8 +317,8 @@
     }
   }
 
-  function navButton(view, label, icon, extra = "") {
-    const badge = view === "trash" ? badgeHtml("trash") : "";
+  function navButton(view, label, icon, extra = "", withCount = false) {
+    const badge = view === "trash" || withCount ? badgeHtml(view) : "";
     return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
@@ -352,12 +352,12 @@
         <aside class="side-rail" aria-label="Navigation principale">
           <div class="brand">
             <span class="brand-mark">${icons.helix}</span>
-            <span><span class="brand-name">Helix</span><span class="brand-caption">Ton espace de travail</span></span>
+            <span class="brand-name">Helix</span>
           </div>
           <div class="nav-section">
             <div class="nav-label">Organiser</div>
-            ${navButton("today", "Aujourd'hui", "today")}
-            ${navButton("tasks", "Tâches", "tasks")}
+            ${navButton("today", "Aujourd'hui", "today", "", true)}
+            ${navButton("tasks", "Tâches", "tasks", "", true)}
             ${navButton("calendar", "Agenda", "calendar")}
             ${navButton("inbox", "Boîte de réception", "inbox")}
           </div>
@@ -377,8 +377,8 @@
                 <span class="account-name">${esc(state.user?.username || "Compte Helix")}</span>
                 <span class="account-status">Données synchronisées chez toi</span>
               </span>
+              <button class="logout-button" type="button" aria-label="Se déconnecter" title="Se déconnecter" onclick="HelixUI.logout()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="M16 8l4 4-4 4"/><path d="M20 12H9"/></svg></button>
             </div>
-            <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>
           </div>
         </aside>
         <header class="mobile-topbar">
@@ -866,6 +866,8 @@
     const dueToday = tasks.filter((task) =>
       task.status === "open" && task.due_at && sameDay(task.due_at, now) && !isOverdue(task),
     );
+    setBadge("today", dueToday.length);
+    setBadge("tasks", tasks.filter((task) => task.status === "open").length);
     const dueWeek = tasks.filter((task) => {
       if (task.status !== "open" || !task.due_at || isOverdue(task) || sameDay(task.due_at, now)) return false;
       const time = new Date(task.due_at).getTime();
@@ -959,18 +961,23 @@
 
           ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}
 
-          <section class="panel ${late.length ? "" : "panel-compact"}" aria-labelledby="lateHeading">
+          ${late.length ? `<section class="panel" aria-labelledby="lateHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="lateHeading">En retard · conservées</h2><p class="panel-description">${late.length ? "Tu as choisi de les garder dans ta liste." : "Aucune tâche gardée en retard."}</p></div>
-              <span class="panel-count ${late.length ? "is-alert" : ""}">${late.length}</span>
+              <div><h2 class="panel-title" id="lateHeading">En retard · conservées</h2><p class="panel-description">Tu as choisi de les garder dans ta liste.</p></div>
+              <span class="panel-count is-alert">${late.length}</span>
             </header>
-            ${late.length ? `<div class="list">${late.map((task) => taskRow(task)).join("")}</div>` : ""}
-          </section>
+            <div class="list">${late.map((task) => taskRow(task)).join("")}</div>
+          </section>` : ""}
 
-          <section class="panel ${unscheduled.length ? "" : "panel-compact"}" aria-labelledby="unscheduledHeading">
-            <header class="panel-header"><div><h2 class="panel-title" id="unscheduledHeading">Sans échéance</h2><p class="panel-description">${unscheduled.length ? "À placer quand tu auras choisi le bon moment." : "Tout est planifié."}</p></div><span class="panel-count">${unscheduled.length}</span></header>
-            ${unscheduled.length ? `<div class="list">${unscheduled.slice(0, 4).map((task) => taskRow(task)).join("")}</div>` : ""}
-          </section>
+          ${unscheduled.length ? `<section class="panel" aria-labelledby="unscheduledHeading">
+            <header class="panel-header"><div><h2 class="panel-title" id="unscheduledHeading">Sans échéance</h2><p class="panel-description">À placer quand tu auras choisi le bon moment.</p></div><span class="panel-count">${unscheduled.length}</span></header>
+            <div class="list">${unscheduled.slice(0, 4).map((task) => taskRow(task)).join("")}</div>
+          </section>` : ""}
+
+          ${(() => {
+            const quiet = [!late.length && "aucune tâche gardée en retard", !unscheduled.length && "rien sans échéance"].filter(Boolean);
+            return quiet.length ? `<p class="quiet-line"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><span>Tout est en ordre : ${quiet.join(", ")}.</span></p>` : "";
+          })()}
 
           <section class="panel" aria-labelledby="recentHeading">
             <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
@@ -1107,8 +1114,10 @@
   function nextEventPanel(event, now) {
     if (!event) return "";
     const running = countdownText(event, now).startsWith("En cours");
+    // "Prochain cours" when the event looks like a class, otherwise "Prochain événement".
+    const course = /\b(cours|course|class|lesson|module)\b/i.test(`${event.category || ""} ${event.title || ""}`);
     return `<section class="panel next-event ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : "Prochain cours"}</h2></div>
+      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : course ? "Prochain cours" : "Prochain événement"}</h2></div>
         <span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(countdownText(event, now))}</span></header>
       <p class="next-event-title">${esc(event.title)}</p>
       ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
@@ -1178,7 +1187,7 @@
       ${timedEvents.length || timedTasks.length
         ? `<div class="tl-grid" style="height:${(last - first) * HOUR_PX + 8}px">${hours.join("")}<div class="tl-track">${eventBlocks}${taskMarks}${nowLine}</div></div>
           <div class="tl-list list">${list}</div>`
-        : `<div class="empty-state"><strong>La journée est dégagée.</strong><p>Ajoute une tâche ou un événement pour la remplir.</p><button class="btn btn-small empty-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
+        : `<div class="empty-inline"><span>La journée est dégagée.<span class="visually-hidden"> Ajoute une tâche ou un événement pour la remplir.</span></span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
     </section>`;
   }
 
@@ -1330,7 +1339,7 @@
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
-      <div class="task-card-meta">${priorityMark(task)}${due}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
+      <div class="task-card-meta">${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
       ${done ? "" : `<details class="move-menu">
         <summary title="Déplacer">${icons.more}<span class="visually-hidden">Déplacer « ${esc(task.title)} »</span></summary>
         <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelixUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
@@ -1350,9 +1359,9 @@
       <label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher dans les tâches</span><input id="taskSearch" type="search" placeholder="Rechercher…" value="${esc(state.taskQuery)}"></label>
       <details class="filters-disclosure disclosure" ${wide || count ? "open" : ""}><summary>Filtres${count ? ` (${count})` : ""}</summary>
       <div class="task-toolbar-filters">
-        <label class="form-field compact-field">Priorité<select data-task-filter="priority">${option("", "Toutes", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
-        <label class="form-field compact-field">Catégorie<select data-task-filter="category">${option("", "Toutes", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
-        ${caps.tags ? `<label class="form-field compact-field">Étiquette<select data-task-filter="tag">${option("", "Toutes", filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
+        <label class="form-field compact-field"><span class="field-name">Priorité</span><select data-task-filter="priority">${option("", "Priorité", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
+        <label class="form-field compact-field"><span class="field-name">Catégorie</span><select data-task-filter="category">${option("", "Catégorie", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
+        ${caps.tags ? `<label class="form-field compact-field"><span class="field-name">Étiquette</span><select data-task-filter="tag">${option("", "Étiquette", filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
         ${active ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.clearTaskFilters()">Effacer les filtres</button>' : ""}
       </div>
       </details>
@@ -1431,7 +1440,7 @@
       return `<section class="board-column" data-column="${key}" aria-labelledby="col-${key}">
         <header class="board-column-head"><h2 id="col-${key}">${label}</h2><span class="panel-count ${key === "overdue" && items.length ? "is-danger" : ""}">${items.length}</span></header>
         <p class="board-column-hint">${hint}</p>
-        <div class="board-column-cards">${items.map(taskCard).join("") || `<p class="board-empty">${key === "done" ? "Rien de terminé récemment." : "Aucune tâche."}</p>`}</div>
+        <div class="board-column-cards">${items.map(taskCard).join("") || '<p class="board-empty">Aucune tâche.</p>'}</div>
       </section>`;
     }).join("");
     board.innerHTML = columns;
@@ -2436,7 +2445,7 @@
 
   function agendaTaskChip(task) {
     return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "done" ? "is-done" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
-      ${icons.check}<span>${esc(task.title)}</span>${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
+      ${icons.check}<span>${esc(task.title)}</span>${isOverdue(task) ? '<span class="visually-hidden"> (à décider)</span>' : ""}${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
     </button>`;
   }
 
