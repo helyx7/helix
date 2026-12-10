@@ -271,3 +271,31 @@ async fn private_feed_addresses_are_refused_by_default() {
         assert!(json_of(r).await["error"].as_str().unwrap().contains("allow_private_ics"));
     }
 }
+
+#[tokio::test]
+async fn calendar_colour_takes_only_a_palette_hue_or_null() {
+    let temp = TestDir::new();
+    let (app, cookie, root) = setup(&temp).await;
+    let created = json_of(
+        send(&app, "POST", "/api/sources", Some(&cookie),
+            Some(json!({"kind":"local","name":"Cours","path":root.join("cours").display().to_string()}))).await,
+    )
+    .await;
+    let id = created["source"]["id"].as_i64().unwrap();
+    assert!(created["source"]["color"].is_null());
+
+    for bad in [json!(100), json!(0), json!("red"), json!("205")] {
+        let r = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie), Some(json!({"color": bad}))).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let set = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie), Some(json!({"color": 205}))).await;
+    assert_eq!(set.status(), StatusCode::OK);
+    assert_eq!(json_of(set).await["color"], 205);
+    let list = json_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
+    assert_eq!(list[0]["color"], 205);
+
+    let auto = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie), Some(json!({"color": null}))).await;
+    assert_eq!(auto.status(), StatusCode::OK);
+    assert!(json_of(auto).await["color"].is_null());
+}

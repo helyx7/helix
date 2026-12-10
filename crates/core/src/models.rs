@@ -26,6 +26,9 @@ pub struct Source {
     pub http_etag: Option<String>,
     #[serde(skip)]
     pub http_last_modified: Option<String>,
+    /// Chosen calendar hue (palette value as text), `None` for the automatic one.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -124,6 +127,10 @@ pub struct Event {
     #[sqlx(default)]
     #[serde(default)]
     pub source_name: Option<String>,
+    /// Calendar hue of the source (`None` = automatic, or a manual event).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub source_color: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

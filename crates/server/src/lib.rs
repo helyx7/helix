@@ -1260,11 +1260,14 @@ struct UpdateSourceReq {
     category: Option<Option<String>>,
     #[serde(default)]
     enabled: Option<bool>,
+    /// A DESIGN.md palette hue, or `null` for the automatic colour; absent leaves it unchanged.
+    #[serde(default, with = "double_option")]
+    color: Option<Option<i64>>,
 }
 
 mod double_option {
     use serde::{Deserialize, Deserializer};
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
         Ok(Some(Option::deserialize(d)?))
     }
 }
@@ -1281,6 +1284,7 @@ async fn update_source(
         req.name.as_deref(),
         req.category.as_ref().map(|c| c.as_deref()),
         req.enabled,
+        req.color,
     )
     .await?;
     let _ = state.tx.send("refresh".into());

@@ -52,6 +52,8 @@ pub struct EventView {
     /// Source of a synced event (`null` for manual ones).
     pub source_id: Option<i64>,
     pub source_name: Option<String>,
+    /// Calendar hue of the source (`null` = automatic colour, or a manual event).
+    pub source_color: Option<i64>,
 }
 
 fn utc(raw: &str) -> Option<DateTime<Utc>> {
@@ -97,6 +99,7 @@ fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, rec
         module_label: None,
         source_id: e.source_id,
         source_name: e.source_name.clone(),
+        source_color: e.source_color,
     }
 }
 
@@ -189,7 +192,8 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         trashed_at, archived, exdates,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
-        (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name
+        (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
+        (SELECT CAST(s.color AS INTEGER) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
     FROM events";
 
 pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) -> Result<Json<Vec<EventView>>, AppError> {
@@ -233,7 +237,8 @@ async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
     sqlx::query_as(
         "SELECT *,
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
-         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name
+         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
+         (SELECT CAST(s.color AS INTEGER) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
          FROM events WHERE id = ?",
     )
         .bind(id)

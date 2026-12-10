@@ -970,7 +970,7 @@ mod http_cache_tests {
         let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
         let (_engine, pool) = feed_engine(port).await;
         sqlx::query("UPDATE sources SET http_etag = 'v', http_last_modified = 'lm' WHERE id = 1").execute(&pool).await.unwrap();
-        crate::manage::update(&pool, 1, None, Some(Some("Cours")), None).await.unwrap();
+        crate::manage::update(&pool, 1, None, Some(Some("Cours")), None, None).await.unwrap();
         let (etag, last_modified): (Option<String>, Option<String>) =
             sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
         assert_eq!((etag, last_modified), (None, None));

@@ -53,6 +53,18 @@ pub fn clean_name(raw: &str) -> Result<String, SourceError> {
     Ok(name)
 }
 
+/// Hues a calendar may take: the DESIGN.md data palette. Anything else is refused.
+pub const CALENDAR_HUES: [i64; 6] = [350, 22, 42, 285, 205, 150];
+
+/// `None` means the automatic colour; a hue must be one of `CALENDAR_HUES`.
+pub fn clean_color(hue: Option<i64>) -> Result<Option<String>, SourceError> {
+    match hue {
+        None => Ok(None),
+        Some(hue) if CALENDAR_HUES.contains(&hue) => Ok(Some(hue.to_string())),
+        Some(_) => Err(invalid("couleur d’agenda inconnue : choisis une couleur de la palette")),
+    }
+}
+
 pub fn clean_category(raw: Option<&str>) -> Result<Option<String>, SourceError> {
     let Some(raw) = raw else { return Ok(None) };
     let cat: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
@@ -208,6 +220,7 @@ pub async fn update(
     name: Option<&str>,
     category: Option<Option<&str>>,
     enabled: Option<bool>,
+    color: Option<Option<i64>>,
 ) -> Result<(), SourceError> {
     let row: Option<(String,)> = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
         .bind(id)
@@ -236,6 +249,13 @@ pub async fn update(
     if let Some(enabled) = enabled {
         sqlx::query("UPDATE sources SET enabled = ? WHERE id = ?")
             .bind(enabled as i64)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    if let Some(color) = color {
+        sqlx::query("UPDATE sources SET color = ? WHERE id = ?")
+            .bind(clean_color(color)?)
             .bind(id)
             .execute(pool)
             .await?;
@@ -308,6 +328,8 @@ pub struct SourceView {
     pub created_at: String,
     /// Next automatic sync (filled by the API; `None` when disabled).
     pub next_sync_at: Option<String>,
+    /// Chosen calendar hue; `None` for the automatic colour.
+    pub color: Option<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -324,6 +346,7 @@ struct SourceRow {
     items: i64,
     events: i64,
     documents: i64,
+    color: Option<String>,
 }
 
 fn to_view(r: SourceRow) -> SourceView {
@@ -350,6 +373,7 @@ fn to_view(r: SourceRow) -> SourceView {
         documents: r.documents,
         created_at: r.created_at,
         next_sync_at: None,
+        color: r.color.as_deref().and_then(|hue| hue.parse().ok()),
     }
 }
 
@@ -357,7 +381,8 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
         s.last_error, s.created_at,
         (SELECT count(*) FROM items i WHERE i.source_id = s.id) AS items,
         (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id WHERE i.source_id = s.id) AS events,
-        (SELECT count(*) FROM documents d JOIN items i ON d.item_id = i.id WHERE i.source_id = s.id) AS documents
+        (SELECT count(*) FROM documents d JOIN items i ON d.item_id = i.id WHERE i.source_id = s.id) AS documents,
+        s.color
      FROM sources s";
 
 pub async fn list_views(pool: &SqlitePool) -> Result<Vec<SourceView>, SourceError> {
@@ -495,7 +520,7 @@ mod tests {
         let json = serde_json::to_string(&list_views(&pool).await.unwrap()).unwrap();
         assert!(!json.contains("SECRET"), "{json}");
 
-        update(&pool, id, Some("Moodle école"), Some(None), Some(false)).await.unwrap();
+        update(&pool, id, Some("Moodle école"), Some(None), Some(false), None).await.unwrap();
         let v = view(&pool, id).await.unwrap();
         assert_eq!((v.name.as_str(), v.category, v.enabled), ("Moodle école", None, false));
 
