@@ -123,11 +123,9 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
                 area: "sources",
                 level: Level::Warning,
                 title: format!("Source muette : {}", source.name),
-                detail: format!(
-                    "aucune synchro depuis {} h",
-                    (now - t).num_hours()
-                ),
-                action: "Réglages → Sources : « Synchroniser » ; si ça persiste, vérifie le lien".into(),
+                detail: format!("aucune synchro depuis {} h", (now - t).num_hours()),
+                action: "Réglages → Sources : « Synchroniser » ; si ça persiste, vérifie le lien"
+                    .into(),
             }),
             Some(_) => {}
         }
@@ -211,7 +209,9 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
             update.message.clone(),
         ));
     }
-    let checked = DateTime::parse_from_rfc3339(&update.at).ok()?.with_timezone(&Utc);
+    let checked = DateTime::parse_from_rfc3339(&update.at)
+        .ok()?
+        .with_timezone(&Utc);
     let age = (now - checked).num_hours() as f64 / 24.0;
     (age > UPDATE_MAX_DAYS).then(|| {
         problem(
@@ -239,24 +239,32 @@ pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
 
 /// Read the facts from the database and the data directory.
 pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Facts {
-    let rows: Vec<(String, String, bool, Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT name, kind, enabled, last_sync_at, last_status, last_error
+    let rows: Vec<(
+        String,
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT name, kind, enabled, last_sync_at, last_status, last_error
              FROM sources ORDER BY id",
-        )
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
     let sources = rows
         .into_iter()
-        .map(|(name, kind, enabled, last_sync_at, last_status, last_error)| SourceFact {
-            name,
-            kind,
-            enabled,
-            last_sync_at,
-            last_status,
-            last_error,
-        })
+        .map(
+            |(name, kind, enabled, last_sync_at, last_status, last_error)| SourceFact {
+                name,
+                kind,
+                enabled,
+                last_sync_at,
+                last_status,
+                last_error,
+            },
+        )
         .collect();
     let (failed_sends,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM notifications WHERE status = 'failed'
@@ -359,8 +367,14 @@ mod tests {
             ..update_at(now(), "failed")
         });
         let problems = assess(&f, now());
-        assert_eq!(problems[0].title, "Dernière mise à jour automatique échouée");
-        assert_eq!(problems[0].detail, "v0.3.0 en échec, retour à la version précédente");
+        assert_eq!(
+            problems[0].title,
+            "Dernière mise à jour automatique échouée"
+        );
+        assert_eq!(
+            problems[0].detail,
+            "v0.3.0 en échec, retour à la version précédente"
+        );
 
         let mut f = healthy();
         f.update = Some(update_at(now() - Duration::hours(24 * 4 + 3), "uptodate"));
@@ -382,7 +396,10 @@ mod tests {
         let line = r#"{"at":"2026-12-10T11:00:00Z","result":"ok","version":"v0.4.0","message":"mise à jour installée"}"#;
         std::fs::write(dir.join("status.json"), line).unwrap();
         let got = read_update_status(&dir.join("status.json")).unwrap();
-        assert_eq!((got.result.as_str(), got.version.as_str()), ("ok", "v0.4.0"));
+        assert_eq!(
+            (got.result.as_str(), got.version.as_str()),
+            ("ok", "v0.4.0")
+        );
         assert!(read_update_status(&dir.join("absent.json")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

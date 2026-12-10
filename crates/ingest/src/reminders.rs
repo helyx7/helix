@@ -354,7 +354,11 @@ pub async fn enqueue_health_alerts(
              VALUES ('health', ?, ?, 'ntfy', 4, 'warning', ?, ?, 'pending')",
         )
         .bind(format!("Helix : {}", public_text(&problem.title, 200)))
-        .bind(format!("{}\n{}", public_text(&problem.detail, 300), public_text(&problem.action, 300)))
+        .bind(format!(
+            "{}\n{}",
+            public_text(&problem.detail, 300),
+            public_text(&problem.action, 300)
+        ))
         .bind(base_url)
         .bind(format!("health:{}:{}", problem.id, now.timestamp()))
         .execute(pool)
@@ -1314,16 +1318,31 @@ mod tests {
         let warning = vec![health_problem("update", Warning)];
         assert_eq!(alert(t0, &warning).await, 0);
         assert_eq!(alert(t0 + Duration::hours(2), &warning).await, 0);
-        assert_eq!(alert(t0 + Duration::hours(2), &error).await, 0, "grace starts now");
-        assert_eq!(alert(t0 + Duration::hours(2) + Duration::minutes(59), &error).await, 0);
+        assert_eq!(
+            alert(t0 + Duration::hours(2), &error).await,
+            0,
+            "grace starts now"
+        );
+        assert_eq!(
+            alert(t0 + Duration::hours(2) + Duration::minutes(59), &error).await,
+            0
+        );
 
         // Still there after an hour: one push, sent.
-        assert_eq!(alert(t0 + Duration::hours(3) + Duration::minutes(1), &error).await, 1);
         assert_eq!(
-            dispatch_notifications(&pool, &notifier, BASE).await.unwrap(),
+            alert(t0 + Duration::hours(3) + Duration::minutes(1), &error).await,
+            1
+        );
+        assert_eq!(
+            dispatch_notifications(&pool, &notifier, BASE)
+                .await
+                .unwrap(),
             (1, 0)
         );
-        assert_eq!(seen.lock().unwrap()[0].1["title"], "Helix : Source en erreur : source:Moodle");
+        assert_eq!(
+            seen.lock().unwrap()[0].1["title"],
+            "Helix : Source en erreur : source:Moodle"
+        );
         // Not again the same day.
         assert_eq!(alert(t0 + Duration::hours(4), &error).await, 0);
         // 24 h after the last alert (03:01): again, at 28:00.
@@ -1333,7 +1352,10 @@ mod tests {
         // Cleared, then back: the grace starts again, no stale alert.
         assert_eq!(alert(t0 + Duration::hours(29), &[]).await, 0);
         assert_eq!(alert(t0 + Duration::hours(30), &error).await, 0);
-        assert_eq!(alert(t0 + Duration::hours(31) + Duration::minutes(1), &error).await, 1);
+        assert_eq!(
+            alert(t0 + Duration::hours(31) + Duration::minutes(1), &error).await,
+            1
+        );
     }
 
     #[tokio::test]
