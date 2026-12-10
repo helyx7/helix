@@ -78,6 +78,16 @@ pub async fn restore(State(state): State<AppState>, Path((kind, id)): Path<(Stri
     if changed == 0 {
         return Err(AppError::not_found());
     }
+    if kind == "event" {
+        // A restored synced event may have vanished upstream: the next sync must download in full to clean it.
+        sqlx::query(
+            "UPDATE sources SET http_etag = NULL, http_last_modified = NULL
+             WHERE id = (SELECT i.source_id FROM items i JOIN events e ON e.item_id = i.id WHERE e.id = ?)",
+        )
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    }
     let _ = state.tx.send("refresh".into());
     Ok(Json(json!({ "ok": true, "id": id })))
 }
