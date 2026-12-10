@@ -838,7 +838,7 @@
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour");
-    const [dashboard, tasks, events, sources, notices, notifyStatus, pastEvents] = await Promise.all([
+    const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
@@ -847,8 +847,9 @@
       loadNotifyStatus(),
       optionalApi("/api/events/past"),
     ]);
+    const events = visibleEvents(allEvents);
     state.events = events;
-    setPastEvents(pastEvents);
+    const pastEvents = setPastEvents(allPastEvents);
     setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
     const now = new Date();
     const todayStart = startOfLocalDay(now);
@@ -977,8 +978,9 @@
   // ---------- À décider: past events (inbox) ----------
   // The inbox is a section on Today, never a blocking dialog. null = endpoint missing (older server): hidden.
   function setPastEvents(list) {
-    state.pastEvents = Array.isArray(list) ? list : null;
+    state.pastEvents = Array.isArray(list) ? visibleEvents(list) : null;
     state.pastEventIds = new Set((state.pastEvents || []).map((event) => Number(event.id)));
+    return state.pastEvents;
   }
 
   function pastEventsBlock(list) {
@@ -2269,8 +2271,54 @@
     return Math.round(h * 60 + 360) % 360;
   }
 
+  // One colour per calendar (source), stable by id; manual events keep their category hue.
   function eventHue(event) {
-    return hexHue(event.color) ?? categoryHue(event.category);
+    if (event.source_id == null) return hexHue(event.color) ?? categoryHue(event.category);
+    return hexHue(event.color) ?? Math.round((Number(event.source_id) * 137.508) % 360);
+  }
+
+  // Calendars: one per source, manual events (no source) under "Manuels". Hidden ones are kept locally.
+  function calendarKey(event) {
+    return event.source_id == null ? "manual" : String(event.source_id);
+  }
+
+  function hiddenCalendars() {
+    try { return new Set(JSON.parse(readPref("hidden-calendars", "[]"))); } catch { return new Set(); }
+  }
+
+  function visibleEvents(list) {
+    const hidden = hiddenCalendars();
+    return list.filter((event) => !hidden.has(calendarKey(event)));
+  }
+
+  function calendarFilters(events) {
+    const calendars = new Map();
+    for (const event of events) {
+      const key = calendarKey(event);
+      if (!calendars.has(key)) {
+        const name = event.source_id == null ? "Manuels" : event.source_name || `Agenda ${event.source_id}`;
+        calendars.set(key, { key, name, hue: eventHue({ ...event, color: null }) });
+      }
+    }
+    return [...calendars.values()].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }
+
+  function calendarFilterBar(calendars) {
+    if (!calendars.length) return "";
+    const hidden = hiddenCalendars();
+    return `<fieldset class="calendar-filters"><legend class="visually-hidden">Agendas affichés</legend>
+      <div class="calendar-filter-list"><span class="agenda-tasks-label" aria-hidden="true">Agendas</span>${calendars.map((calendar) => `<label class="calendar-filter" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelixUI.toggleCalendar(this)"><span class="category-dot" aria-hidden="true"></span><span>${esc(calendar.name)}</span></label>`).join("")}</div>
+    </fieldset>`;
+  }
+
+  // Saves the choice, redraws the agenda and puts focus back on the same checkbox.
+  async function toggleCalendar(input) {
+    const hidden = hiddenCalendars();
+    if (input.checked) hidden.delete(input.value);
+    else hidden.add(input.value);
+    writePref("hidden-calendars", JSON.stringify([...hidden]));
+    await refresh({ quiet: true });
+    document.querySelector(`.calendar-filter input[value="${CSS.escape(input.value)}"]`)?.focus();
   }
 
   const occStart = (event) => event.occurrence_start || event.start_at;
@@ -2359,7 +2407,7 @@
     const linkedItems = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const showHidden = state.agendaShowHidden;
     const inWeek = (value) => { const time = new Date(value).getTime(); return time >= weekStart.getTime() && time < weekEnd.getTime(); };
-    const weekEvents = events.filter((event) => !event.archived && (showHidden || !event.hidden))
+    const weekEvents = visibleEvents(events).filter((event) => !event.archived && (showHidden || !event.hidden))
       .sort((a, b) => (Number(b.all_day) - Number(a.all_day)) || String(occStart(a)).localeCompare(String(occStart(b))));
     const hiddenCount = events.filter((event) => event.hidden && inWeek(occStart(event))).length;
     const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late" || task.status === "done") && task.due_at && inWeek(task.due_at));
@@ -2401,6 +2449,7 @@
         <h2 class="agenda-title">${esc(title)}</h2>
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
+      ${calendarFilterBar(calendarFilters(events))}
       <div class="agenda agenda-${mode}">${body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
     if (state.focusEvent) {
       const id = state.focusEvent;
@@ -3876,6 +3925,7 @@
     copyNtfyUrl,
     copyCalendarUrl,
     archiveAllPastEvents,
+    toggleCalendar,
     createTaskFromEvent,
     createTaskFromItem,
     createTaskFromPastEvent,
