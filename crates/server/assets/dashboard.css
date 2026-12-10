@@ -1009,7 +1009,8 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
   .page-actions .btn { flex: 1 1 auto; }
   .page-actions .new-task-action { display: none; }
   .overview-strip { margin-bottom: var(--space-4); }
-  .overview-cell { align-items: flex-start; flex-direction: column-reverse; gap: 4px; min-height: 0; padding: var(--space-3); }
+  /* Phone: value on top, label under it, both cells top-aligned so the three labels share one baseline. */
+  .overview-cell { align-items: flex-start; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; min-height: 0; padding: var(--space-3); }
   .today-grid { grid-template-columns: minmax(0, 1fr); }
   .mobile-nav {
     position: fixed;
