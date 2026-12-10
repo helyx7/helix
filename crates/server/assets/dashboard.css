@@ -1565,12 +1565,12 @@ kbd { white-space: nowrap; }
 }
 
 /* ---------- Dates passées (rouge) et tâches terminées ---------- */
-/* Overdue: a salmon bar on the left edge plus red date text. Status colour only, never decoration. */
-.task-row.is-overdue, .task-card.is-overdue, .event-card.is-overdue { position: relative; }
-.task-row.is-overdue::before, .task-card.is-overdue::before, .event-card.is-overdue::before {
-  content: ""; position: absolute; left: -10px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: var(--danger);
+/* Overdue mark (one shared rule, see DESIGN.md Rows): a 3px Danger bar on the left edge, drawn as an inset
+   shadow so it follows the card's radius, plus a text cue (« À décider » tag or the red date). */
+.task-row.is-overdue, .task-card.is-overdue, .event-card.is-overdue, .agenda-task.is-overdue, .event-decide-row {
+  box-shadow: inset 3px 0 0 var(--danger);
 }
-.task-card.is-overdue::before { left: -8px; top: 14px; bottom: 14px; }
+.task-row.is-focused.is-overdue { box-shadow: inset 3px 0 0 var(--danger), inset 0 0 0 1px var(--line-active); }
 .task-meta time.is-overdue, .event-card-time.is-overdue { color: var(--danger-text); font-weight: 650; }
 .event-card.is-overdue { border-color: var(--danger-line); }
 .event-card-time.is-overdue { color: var(--danger); }
@@ -1586,7 +1586,6 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .decide-sub-title { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 680; }
 .event-decide-row { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3) 2px; border-top: 1px solid var(--line-soft); }
 .event-decide-row:first-child { border-top: 0; }
-.event-decide-row::before { content: ""; position: absolute; left: -10px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: var(--danger); }
 .event-decide-copy { display: grid; gap: 4px; min-width: 0; }
 .event-decide-copy .event-meta { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .event-decide-copy time.is-overdue { color: var(--danger-text); font-weight: 640; font-variant-numeric: tabular-nums; }

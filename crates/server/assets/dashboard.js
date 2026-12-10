@@ -1330,7 +1330,7 @@
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
-      <div class="task-card-meta">${priorityMark(task)}${due}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
+      <div class="task-card-meta">${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
       ${done ? "" : `<details class="move-menu">
         <summary title="Déplacer">${icons.more}<span class="visually-hidden">Déplacer « ${esc(task.title)} »</span></summary>
         <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelixUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
@@ -2436,7 +2436,7 @@
 
   function agendaTaskChip(task) {
     return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "done" ? "is-done" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
-      ${icons.check}<span>${esc(task.title)}</span>${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
+      ${icons.check}<span>${esc(task.title)}</span>${isOverdue(task) ? '<span class="visually-hidden"> (à décider)</span>' : ""}${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
     </button>`;
   }
 
