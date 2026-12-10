@@ -847,6 +847,7 @@
       loadNotifyStatus(),
       optionalApi("/api/events/past"),
     ]);
+    pruneCalendars(sources);
     const events = visibleEvents(allEvents);
     state.events = events;
     const pastEvents = setPastEvents(allPastEvents);
@@ -941,6 +942,7 @@
 
         <aside class="today-secondary">
           ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
+          ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
@@ -978,7 +980,7 @@
   // ---------- À décider: past events (inbox) ----------
   // The inbox is a section on Today, never a blocking dialog. null = endpoint missing (older server): hidden.
   function setPastEvents(list) {
-    state.pastEvents = Array.isArray(list) ? visibleEvents(list) : null;
+    state.pastEvents = Array.isArray(list) ? list : null;
     state.pastEventIds = new Set((state.pastEvents || []).map((event) => Number(event.id)));
     return state.pastEvents;
   }
@@ -2271,10 +2273,19 @@
     return Math.round(h * 60 + 360) % 360;
   }
 
-  // One colour per calendar (source), stable by id; manual events keep their category hue.
+  // DESIGN.md data palette: one hue per calendar (source), manual events keep their category hue.
+  const CALENDAR_HUES = [350, 22, 42, 285, 205, 150];
   function eventHue(event) {
     if (event.source_id == null) return hexHue(event.color) ?? categoryHue(event.category);
-    return hexHue(event.color) ?? Math.round((Number(event.source_id) * 137.508) % 360);
+    return hexHue(event.color) ?? CALENDAR_HUES[Number(event.source_id) % CALENDAR_HUES.length];
+  }
+
+  function calendarHue(key) {
+    return key === "manual" ? categoryHue(null) : CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
+  }
+
+  function calendarNames() {
+    try { return JSON.parse(readPref("calendar-names", "{}")) || {}; } catch { return {}; }
   }
 
   // Calendars: one per source, manual events (no source) under "Manuels". Hidden ones are kept locally.
@@ -2292,15 +2303,29 @@
   }
 
   function calendarFilters(events) {
-    const calendars = new Map();
+    const names = calendarNames();
+    const found = new Map(); // key -> source name (null when unknown)
     for (const event of events) {
       const key = calendarKey(event);
-      if (!calendars.has(key)) {
-        const name = event.source_id == null ? "Manuels" : event.source_name || `Agenda ${event.source_id}`;
-        calendars.set(key, { key, name, hue: eventHue({ ...event, color: null }) });
-      }
+      if (!found.has(key)) found.set(key, event.source_name || null);
     }
-    return [...calendars.values()].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    for (const key of hiddenCalendars()) if (!found.has(key)) found.set(key, null);
+    for (const [key, sourceName] of found) if (key !== "manual" && sourceName) names[key] = sourceName;
+    writePref("calendar-names", JSON.stringify(names));
+    const calendars = [...found].map(([key]) => ({
+      key,
+      name: key === "manual" ? "Manuels" : names[key] || `Agenda ${key}`,
+      hue: calendarHue(key),
+    }));
+    return calendars.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }
+
+  // Forget hidden calendars whose source was deleted. Only called with the complete source list.
+  function pruneCalendars(sourceList) {
+    const known = new Set(sourceList.map((source) => String(source.id)));
+    const hidden = hiddenCalendars();
+    const kept = [...hidden].filter((key) => key === "manual" || known.has(key));
+    if (kept.length !== hidden.size) writePref("hidden-calendars", JSON.stringify(kept));
   }
 
   function calendarFilterBar(calendars) {
