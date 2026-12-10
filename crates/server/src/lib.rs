@@ -905,7 +905,7 @@ async fn task_action(
         "dismiss" => {
             if current.status != "dismissed" {
                 require_active_task(&current)?;
-                sqlx::query("UPDATE tasks SET status = 'dismissed', remind_at = NULL WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = 'dismissed', remind_at = NULL, dismissed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?")
                     .bind(id)
                     .execute(&state.pool)
                     .await?;

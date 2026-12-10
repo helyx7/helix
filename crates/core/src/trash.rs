@@ -58,6 +58,28 @@ async fn cancel_pending(pool: &SqlitePool, prefix: &str, id: i64) -> Result<()> 
     Ok(())
 }
 
+/// May the API delete this row for good? Only what the Corbeille shows: trashed
+/// rows, archived events, done and retired tasks. `None` when the row does not
+/// exist (or is already a tombstone) or the kind is unknown.
+pub async fn can_delete_for_good(pool: &SqlitePool, kind: &str, id: i64) -> Result<Option<bool>> {
+    let row: Option<(i64,)> = match kind {
+        "task" => sqlx::query_as(
+            "SELECT (trashed_at IS NOT NULL OR status IN ('done', 'dismissed')) FROM tasks WHERE id = ? AND purged = 0",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?,
+        "event" => sqlx::query_as(
+            "SELECT (trashed_at IS NOT NULL OR archived = 1) FROM events WHERE id = ? AND purged = 0",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?,
+        _ => None,
+    };
+    Ok(row.map(|(ok,)| ok != 0))
+}
+
 /// Delete a task for good: manual rows disappear, source rows keep a tombstone.
 pub async fn delete_task_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
     let Some((origin,)): Option<(String,)> =

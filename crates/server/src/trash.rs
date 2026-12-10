@@ -8,12 +8,17 @@ use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, State};
 use helix_core::models::{Event, Task};
-use helix_core::trash::{self, PURGE_DAYS, RECENT_DONE_HOURS};
+use helix_core::trash;
 use serde_json::{Value, json};
 
 pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let pool = &state.pool;
     let tz = state.notifier.timezone();
+    let c = helix_core::cleanup::load(pool, &state.cfg.cleanup)
+        .await
+        .map_err(AppError::internal)?;
+    let done_hours = c.done_task_days * 24;
+    let retired_hours = c.retired_task_days * 24;
     let tasks: Vec<Task> = sqlx::query_as(&format!(
         "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500"
     ))
@@ -21,8 +26,16 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     .await?;
     let done: Vec<Task> = sqlx::query_as(&format!(
         "{TASK_SELECT} WHERE status = 'done' AND trashed_at IS NULL AND purged = 0
-         AND julianday(done_at) < julianday('now', '-{RECENT_DONE_HOURS} hours')
+         AND julianday(done_at) < julianday('now', '-{done_hours} hours')
          ORDER BY julianday(done_at) DESC, id DESC LIMIT 200"
+    ))
+    .fetch_all(pool)
+    .await?;
+    // Retired tasks past their window (rows retired before the date was kept count as old).
+    let dismissed: Vec<Task> = sqlx::query_as(&format!(
+        "{TASK_SELECT} WHERE status = 'dismissed' AND trashed_at IS NULL AND purged = 0
+         AND (dismissed_at IS NULL OR julianday(dismissed_at) < julianday('now', '-{retired_hours} hours'))
+         ORDER BY julianday(dismissed_at) DESC, id DESC LIMIT 200"
     ))
     .fetch_all(pool)
     .await?;
@@ -44,12 +57,14 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     };
     let tasks: Vec<TaskView> = views(pool, tz, tasks).await?;
     let done: Vec<TaskView> = views(pool, tz, done).await?;
+    let dismissed: Vec<TaskView> = views(pool, tz, dismissed).await?;
     Ok(Json(json!({
         "tasks": tasks,
         "events": event_views(&trashed),
         "archived": event_views(&archived),
         "done": done,
-        "purge_days": PURGE_DAYS,
+        "dismissed": dismissed,
+        "purge_days": c.trash_days,
     })))
 }
 
@@ -62,7 +77,11 @@ pub async fn restore(
     Path((kind, id)): Path<(String, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let changed = match kind.as_str() {
-        "task" => sqlx::query("UPDATE tasks SET trashed_at = NULL WHERE id = ? AND purged = 0")
+        // A retired task comes back open.
+        "task" => sqlx::query(
+            "UPDATE tasks SET trashed_at = NULL, status = CASE WHEN status = 'dismissed' THEN 'open' ELSE status END,
+             dismissed_at = NULL WHERE id = ? AND purged = 0",
+        )
             .bind(id)
             .execute(&state.pool)
             .await?
@@ -102,6 +121,21 @@ pub async fn delete_one(
     State(state): State<AppState>,
     Path((kind, id)): Path<(String, i64)>,
 ) -> Result<Json<Value>, AppError> {
+    if kind != "task" && kind != "event" {
+        return Err(kind_error());
+    }
+    match trash::can_delete_for_good(&state.pool, &kind, id)
+        .await
+        .map_err(AppError::internal)?
+    {
+        None => return Err(AppError::not_found()),
+        Some(false) => {
+            return Err(AppError::bad(
+                "seul un élément de la corbeille peut être supprimé pour de bon",
+            ));
+        }
+        Some(true) => {}
+    }
     let found = match kind.as_str() {
         "task" => trash::delete_task_for_good(&state.pool, id).await,
         "event" => trash::delete_event_for_good(&state.pool, id).await,
