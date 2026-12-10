@@ -378,20 +378,22 @@ impl Engine {
 
         if let Some(uid) = &item.event_uid {
             if let Some(start_at) = &start {
-                // The ICS source carries RRULE in `raw` (sources never touch SQL).
-                let rrule = item
-                    .raw
-                    .as_deref()
-                    .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
-                    .and_then(|v| v["rrule"].as_str().map(String::from));
+                // The ICS source carries RRULE and EXDATE in `raw` (sources never touch SQL).
+                let raw: Option<serde_json::Value> = item.raw.as_deref().and_then(|r| serde_json::from_str(r).ok());
+                let rrule = raw.as_ref().and_then(|v| v["rrule"].as_str().map(String::from));
+                let exdates = raw
+                    .as_ref()
+                    .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
+                    .map(|a| serde_json::Value::Array(a.clone()).to_string());
                 sqlx::query(
                     "INSERT INTO events
-                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
                      description = excluded.description, start_at = excluded.start_at,
                      end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
-                     category = excluded.category, labels = excluded.labels, rrule = excluded.rrule",
+                     category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
+                     exdates = excluded.exdates",
                 )
                 .bind(id)
                 .bind(uid)
@@ -404,6 +406,7 @@ impl Engine {
                 .bind(&category)
                 .bind(&labels)
                 .bind(&rrule)
+                .bind(&exdates)
                 .execute(&self.pool)
                 .await?;
             }
@@ -708,6 +711,19 @@ mod trash_sync_tests {
         let n = engine.remove_vanished_events(&source, &["kept".into()]).await.unwrap();
         assert_eq!(n, 0);
         assert_eq!(uids(&engine.pool).await, ["kept", "noted", "tasked"]);
+    }
+
+    #[tokio::test]
+    async fn synced_exdates_are_stored_and_cleared() {
+        let (engine, source) = engine().await;
+        let mut item = event("Cours");
+        item.raw = Some(r#"{"rrule":"FREQ=WEEKLY","exdates":["2026-05-08T08:00:00+00:00"]}"#.into());
+        engine.upsert(&source, item).await.unwrap();
+        let exdates = || sqlx::query_as::<_, (Option<String>,)>("SELECT exdates FROM events").fetch_one(&engine.pool);
+        assert_eq!(exdates().await.unwrap().0.as_deref(), Some(r#"["2026-05-08T08:00:00+00:00"]"#));
+        // No EXDATE any more: nothing stored.
+        engine.upsert(&source, event("Cours")).await.unwrap();
+        assert_eq!(exdates().await.unwrap().0, None);
     }
 
     #[tokio::test]

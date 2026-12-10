@@ -114,6 +114,8 @@ pub struct Event {
     pub updated_at: Option<String>,
     pub trashed_at: Option<String>,
     pub archived: i64,
+    /// Deleted occurrences of the series: JSON array of RFC3339 instants.
+    pub exdates: Option<String>,
     /// Filled by the event queries only (absent from `SELECT *`): the source
     /// of the event's item, `None` for manual events.
     #[sqlx(default)]
