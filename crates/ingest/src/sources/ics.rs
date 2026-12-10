@@ -266,7 +266,7 @@ impl SourceFetcher for IcsFeed {
         // Without a UID an unreadable block may hide any event: nothing is removed then.
         let complete = parsed.rejected_without_uid == 0;
         let unreadable = parsed.rejected_uids.len() + parsed.rejected_without_uid;
-        let keep = parsed.rejected_uids.clone();
+        let keep = parsed.rejected_uids.iter().chain(&parsed.protected_uids).cloned().collect();
         let mut out = Vec::with_capacity(parsed.events.len());
         // Cancelled events are left out: the engine then removes them like
         // any future event that vanished from the feed.

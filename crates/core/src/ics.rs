@@ -197,6 +197,9 @@ pub struct Parsed {
     pub rejected_uids: Vec<String>,
     /// Unreadable blocks without a UID: their event cannot be told apart from a vanished one.
     pub rejected_without_uid: usize,
+    /// Uids of moved rows whose master is unreadable: their overrides are
+    /// dropped, and the rows already stored must not be removed meanwhile.
+    pub protected_uids: Vec<String>,
 }
 
 /// Events of a feed. An occurrence override (`RECURRENCE-ID`) is left out when
@@ -252,8 +255,14 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
             None => slots.push((key, vec![ov])),
         }
     }
+    let mut protected_uids = Vec::new();
     for ((series, original), group) in slots {
         // The uid is always suffixed: a moved row must never overwrite its master's row.
+        if rejected_uids.contains(&series) {
+            // The master's row still shows the series; leave its moved rows as they are.
+            protected_uids.push(format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ")));
+            continue;
+        }
         if let Some(master) = events.iter_mut().find(|m| m.uid == series) {
             if group[0].recurrence_is_date {
                 master.exdate_days.push(original.with_timezone(&default_tz).date_naive());
@@ -268,7 +277,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
         moved.uid = format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ"));
         events.push(moved);
     }
-    Parsed { events, rejected_uids, rejected_without_uid }
+    Parsed { events, rejected_uids, rejected_without_uid, protected_uids }
 }
 
 fn is_date_value(value: &str, params: &[String]) -> bool {
