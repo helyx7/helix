@@ -65,7 +65,14 @@ impl Raw {
         let end = self
             .dtend
             .and_then(|(v, p)| parse_dt(&v, &p, default_tz).map(|(d, _)| d))
-            .or_else(|| parse_duration(self.duration.as_deref()?).and_then(|d| start.checked_add_signed(d)));
+            .or_else(|| {
+                let duration = parse_duration(self.duration.as_deref()?)?;
+                // A whole-day duration on an all-day event ends at local midnight, so DST days stay right.
+                if all_day && duration.num_seconds() > 0 && duration.num_seconds() % 86400 == 0 {
+                    return all_day_end(start, duration.num_days(), default_tz);
+                }
+                start.checked_add_signed(duration)
+            });
         Some(IcsEvent {
             uid: self.uid.unwrap_or_else(|| format!("helix-{}", start.timestamp())),
             title: self.summary.unwrap_or_else(|| "(sans titre)".into()),
@@ -93,9 +100,19 @@ impl Raw {
     }
 }
 
+/// End of an all-day event lasting `days` local days: local midnight of the day after, in UTC.
+fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
+    let first = start.with_timezone(&tz).date_naive();
+    let last = first.checked_add_signed(Duration::try_days(days)?)?;
+    let local = tz.from_local_datetime(&last.and_hms_opt(0, 0, 0)?).earliest()?;
+    Some(local.with_timezone(&Utc))
+}
+
 /// RFC 5545 §3.3.6 duration for an event: `PnW`, or `PnDTnHnMnS` with any part
 /// optional. No sign: a negative DURATION is refused.
 fn parse_duration(value: &str) -> Option<Duration> {
+    // RFC 5545 §3.3.6: a leading '+' is allowed, a '-' is refused (an event cannot end before it starts).
+    let value = value.strip_prefix('+').unwrap_or(value);
     let body = value.strip_prefix('P')?;
     let (date, time) = match body.split_once('T') {
         Some((d, t)) if !t.is_empty() => (d, t),
@@ -627,6 +644,30 @@ mod tests {
     }
 
     #[test]
+    fn all_day_exdate_survives_export_and_reparse() {
+        let tz = chrono_tz::Europe::Zurich;
+        let ev = IcsEvent {
+            uid: "holiday-series".into(),
+            title: "Journée".into(),
+            description: None,
+            location: None,
+            start: tz.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).earliest().unwrap().with_timezone(&Utc),
+            end: None,
+            all_day: true,
+            rrule: Some("FREQ=WEEKLY".into()),
+            cancelled: false,
+            recurrence_id: None,
+            exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()],
+            exdates: vec![],
+        };
+        let out = calendar("Test", &[ev.clone()], tz);
+        assert!(out.contains("EXDATE;VALUE=DATE:20261207\r\n"), "{out}");
+        let back = &parse(&out, tz).events[0];
+        assert_eq!(back.exdate_days, ev.exdate_days);
+        assert!(back.all_day);
+    }
+
+    #[test]
     fn roundtrip() {
         let ev = IcsEvent {
             uid: "x".into(),
@@ -727,8 +768,26 @@ mod tests {
     }
 
     #[test]
+    fn plus_sign_is_accepted_on_a_duration() {
+        let e = one_event("DTSTART:20261125T080000Z\r\nDURATION:+PT15M");
+        assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 25, 8, 15, 0).unwrap()));
+    }
+
+    #[test]
+    fn all_day_duration_ends_at_local_midnight_across_dst() {
+        // 2026-03-29 is the Europe/Zurich switch day (23 h): +24 h would end at 01:00 local, not midnight.
+        let zurich = chrono_tz::Europe::Zurich;
+        for (duration, expected) in [("P1D", "2026-03-29T22:00:00Z"), ("P2D", "2026-03-30T22:00:00Z"), ("P1W", "2026-04-04T22:00:00Z")] {
+            let input = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20260329\r\nDURATION:{duration}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+            let e = parse(&input, zurich).events.remove(0);
+            assert!(e.all_day);
+            assert_eq!(e.end, Some(expected.parse().unwrap()), "{duration}");
+        }
+    }
+
+    #[test]
     fn unreadable_or_negative_duration_keeps_the_event_without_end() {
-        for bad in ["PTxH", "P", "PT", "P1DT", "-PT15M", "+PT15M", "PT1H2H", "P2W1D", "garbage", "P99999999999999D"] {
+        for bad in ["PTxH", "P", "PT", "P1DT", "-PT15M", "PT1H2H", "P2W1D", "garbage", "P99999999999999D"] {
             let e = one_event(&format!("DTSTART:20261125T080000Z\r\nDURATION:{bad}"));
             assert_eq!(e.end, None, "{bad}");
         }
