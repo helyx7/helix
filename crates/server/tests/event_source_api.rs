@@ -89,6 +89,36 @@ async fn events_say_which_source_they_come_from() {
 }
 
 #[tokio::test]
+async fn feed_puts_a_moved_slot_on_the_series_time() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "feed-token".into();
+    let state: AppState = build_state(cfg).await.unwrap();
+    let pool = state.pool.clone();
+    let app = router(state);
+    // 08:00 Zurich weekly; 7 Dec is excluded and its occurrence moved to 10:00.
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule, exdates) VALUES (1, 'series', 'Cours', '2026-11-30T07:00:00Z', '2026-11-30T08:00:00Z', 'FREQ=WEEKLY', '[\"2026-12-07\"]')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at) VALUES (2, 'series#20261206T230000Z', 'Déplacé', '2026-12-07T10:00:00Z', '2026-12-07T11:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = app
+        .oneshot(Request::builder().uri("/cal/feed-token/helix.ics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let out = String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert!(out.contains("RECURRENCE-ID:20261207T070000Z\r\n"), "{out}");
+    assert!(!out.contains("RECURRENCE-ID:20261206T230000Z"), "{out}");
+}
+
+#[tokio::test]
 async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
     let temp = TestDir::new();
     let mut cfg = Config::default();

@@ -115,6 +115,7 @@ impl Raw {
 }
 
 /// A moved occurrence is kept as `<master>#<original start>` (see `parse`): split it back.
+// shortcut: a feed UID that itself ends in #<UTC stamp> is taken for a moved row; store a moved flag if a real feed does that.
 pub fn split_moved_uid(uid: &str) -> (&str, Option<DateTime<Utc>>) {
     // The last '#' separates the stamp: a master UID may itself contain '#'.
     match uid.rsplit_once('#') {
@@ -567,12 +568,13 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
         }
         // A moved occurrence is linked to its series: same UID, plus the slot it moved from.
         if let Some(original) = e.recurrence_id.or(moved_from) {
-            // A date-valued slot of a timed series is the series' start time on that day, or no instance matches it.
-            let timed_slot = e.recurrence_is_date.then(|| {
-                let day = original.with_timezone(&tz).date_naive();
-                events.iter().find(|m| m.uid == master && !m.all_day).and_then(|m| local_start_on(m.start, day, tz))
-            });
-            match timed_slot.flatten() {
+            // A moved row on a day its timed series excludes sits at the series' start time, or no instance matches it.
+            let day = original.with_timezone(&tz).date_naive();
+            let timed_slot = events
+                .iter()
+                .find(|m| m.uid == master && !m.all_day && m.exdate_days.contains(&day))
+                .and_then(|m| local_start_on(m.start, day, tz));
+            match timed_slot {
                 Some(at) => s.push_str(&fold(&format!("RECURRENCE-ID:{}", at.format("%Y%m%dT%H%M%SZ")))),
                 None if e.all_day => s.push_str(&fold(&format!("RECURRENCE-ID;VALUE=DATE:{}", original.with_timezone(&tz).format("%Y%m%d")))),
                 None => s.push_str(&fold(&format!("RECURRENCE-ID:{}", original.format("%Y%m%dT%H%M%SZ")))),
