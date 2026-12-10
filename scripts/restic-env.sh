@@ -10,7 +10,7 @@
 # Values are never printed.
 
 restic_env_load() {
-  local f=$1 st uid mode
+  local f=$1 dir st uid gid mode
   if [ -L "$f" ]; then
     echo "!! $f : lien symbolique refusé" >&2
     return 1
@@ -22,6 +22,19 @@ restic_env_load() {
   read -r uid gid mode <<<"$st"
   if [ "$uid" != 0 ] || [ "$gid" != 0 ] || [ $(( 8#$mode & 077 )) -ne 0 ]; then
     echo "!! $f : doit appartenir à root:root et ne pas être lisible hors root (600)" >&2
+    return 1
+  fi
+  # The directory holding the file (/etc/helix) must not be changeable by the hub:
+  # otherwise the hub could swap the file for its own between the check and the load.
+  dir=$(dirname -- "$f")
+  if [ -L "$dir" ]; then
+    echo "!! $dir : lien symbolique refusé" >&2
+    return 1
+  fi
+  st=$(stat -c '%u %g %a' -- "$dir") || return 1
+  read -r uid gid mode <<<"$st"
+  if [ "$uid" != 0 ] || [ $(( 8#$mode & 022 )) -ne 0 ]; then
+    echo "!! $dir : dossier doit appartenir à root et ne pas être modifiable par le groupe ni les autres" >&2
     return 1
   fi
   set -a

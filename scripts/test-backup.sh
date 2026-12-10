@@ -22,7 +22,11 @@ STUB
 # FAKESTAT says otherwise (the real check runs in restic-env.sh).
 cat > "$t/stub/stat" <<'STUB'
 #!/bin/sh
-if [ "$1" = -c ] && [ "$2" = '%u %g %a' ]; then echo "${FAKESTAT:-0 0 600}"; exit 0; fi
+if [ "$1" = -c ] && [ "$2" = '%u %g %a' ]; then
+  for last; do :; done
+  if [ -d "$last" ]; then echo "${FAKEDIRSTAT:-0 0 755}"; else echo "${FAKESTAT:-0 0 600}"; fi
+  exit 0
+fi
 exec /usr/bin/stat "$@"
 STUB
 cat > "$t/stub/restic" <<'STUB'
@@ -125,6 +129,13 @@ for bad in "0 0 644" "0 0 640" "0 1 600"; do
 done
 [ ! -e "$t/restic.log" ] || fail "offsite mode: restic must not run for 644/640/group"
 offsite "$t/restic.env" FAKESTAT="0 0 400" || fail "offsite mode: 400 owned by root must be accepted"
+clean
+# Directory of the file (/etc/helix in production): root-owned, not group/other-writable.
+if offsite "$t/restic.env" FAKEDIRSTAT="0 0 777"; then fail "offsite dir: world-writable dir must be refused"; fi
+if offsite "$t/restic.env" FAKEDIRSTAT="0 0 775"; then fail "offsite dir: group-writable dir must be refused"; fi
+if offsite "$t/restic.env" FAKEDIRSTAT="1000 0 755"; then fail "offsite dir: non-root dir must be refused"; fi
+[ ! -e "$t/restic.log" ] || fail "offsite dir: restic must not run"
+offsite "$t/restic.env" FAKEDIRSTAT="0 0 755" || fail "offsite dir: root 755 dir must be accepted"
 [ -e "$t/env-sourced" ] || fail "offsite mode: 400 file must load"
 clean
 ln -sfn "$t/restic.env" "$t/link.env"
