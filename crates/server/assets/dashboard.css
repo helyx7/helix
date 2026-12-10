@@ -1435,7 +1435,7 @@ span.task-mark.is-decide svg { width: 15px; height: 15px; }
 @keyframes clear-in { from { transform: scale(.7); opacity: 0; } }
 
 /* Board: all five columns fit from 1500px (the sidebar eats 230px); below, the board scrolls sideways with readable columns. */
-@media (min-width: 1200px) {
+@media (min-width: 1500px) {
   .task-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); overflow: visible; }
 }
 .board-column[data-column="today"] .board-column-head { border-bottom-color: var(--accent); }
@@ -1667,7 +1667,7 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .btn:not(.btn-primary, .btn-danger, .btn-complete):hover { background: var(--surface-hover); }
   .btn-small { min-height: 32px; padding: 5px var(--space-2); font-size: var(--fs-2xs); }
   .btn-primary { box-shadow: none; }
-  .segmented button, .segmented label { min-height: 30px; }
+  .segmented button, .segmented label { min-height: 30px; padding-block: 3px; }
   .disclosure > summary { min-height: 36px; }
   input, textarea, select { min-height: 36px; padding: 8px var(--space-3); font-size: 14px; }
   select { font-weight: 400; }
@@ -1716,9 +1716,18 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .task-card-labels { display: flex; gap: var(--space-1); min-width: 0; padding-inline-start: 32px; overflow: hidden; }
 .task-card-labels .tag { display: block; min-width: 0; min-height: 18px; padding: 0 6px; overflow: hidden; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-labels .tag.is-more { flex: 0 0 auto; }
-@media (min-width: 801px) { .task-card-labels { padding-inline-start: 28px; } }
+/* Desktop: only the title row leaves room for the move button; the rows below use the full card width. */
+@media (min-width: 801px) {
+  .task-card { padding-inline-end: 10px; }
+  .task-card-head { padding-inline-end: 20px; }
+  .task-card-meta { padding-inline-start: 0; }
+  .task-card-labels { padding-inline-start: 0; }
+}
 
 /* Touch screens: settings menu, buttons and disclosures keep 44px targets. */
 @media (pointer: coarse) {
-  .settings-nav-item, .settings-view .btn, .settings-view .disclosure > summary, .settings-view .segmented label { min-height: var(--tap); }
+  .settings-nav-item, .settings-view .btn, .settings-view .disclosure > summary, .segmented button, .segmented label { min-height: var(--tap); }
+  .task-card > .move-menu > summary { width: var(--tap); min-height: var(--tap); }
 }
+/* The header already draws the line above the first row. */
+.today-grid .panel > .panel-header + .source-row { border-top: 0; }
