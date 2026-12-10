@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # First run: create the account, optionally add a local folder, sync, report.
 #
-#   ./scripts/first-run.sh                 # compte « aidan », aucune source
-#   ./scripts/first-run.sh aidan ~/vault   # compte + vault Obsidian
+#   ./scripts/first-run.sh                 # compte « admin », aucune source
+#   ./scripts/first-run.sh admin ~/vault   # compte + vault Obsidian
 #
 # The password is asked twice, hidden. Nothing is written to the shell history.
 
 set -euo pipefail
 
 BIN="${HELIX_BIN:-$HOME/.local/bin/helix}"
-NAME="${1:-aidan}"
+NAME="${1:-admin}"
 FOLDER="${2:-}"
 CONF="${HELIX_CONFIG:-$HOME/.config/helix/config.toml}"
 

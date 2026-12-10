@@ -1,9 +1,9 @@
 use anyhow::Result;
 use chrono::{DateTime, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
-use helix_core::config::{parse_hhmm, Config, NotificationSettings, NotificationsConfig};
+use helix_core::config::{Config, NotificationSettings, NotificationsConfig, parse_hhmm};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -16,7 +16,12 @@ const DESKTOP_TIMEOUT: Duration = Duration::from_secs(5);
 #[serde(tag = "action", rename_all = "lowercase")]
 pub enum Action {
     /// Open a URL on the phone/PC.
-    View { label: String, url: String, #[serde(default)] clear: bool },
+    View {
+        label: String,
+        url: String,
+        #[serde(default)]
+        clear: bool,
+    },
     /// Background HTTP request from the phone (POST with a JSON body).
     Http {
         label: String,
@@ -34,7 +39,12 @@ impl Action {
             Action::View { label, url, clear } => {
                 json!({ "action": "view", "label": label, "url": url, "clear": clear })
             }
-            Action::Http { label, url, body, clear } => json!({
+            Action::Http {
+                label,
+                url,
+                body,
+                clear,
+            } => json!({
                 "action": "http",
                 "label": label,
                 "url": url,
@@ -170,7 +180,11 @@ impl Notifier {
             .user_agent(concat!("helix/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { cfg: Arc::new(RwLock::new(cfg)), tz, client }
+        Self {
+            cfg: Arc::new(RwLock::new(cfg)),
+            tz,
+            client,
+        }
     }
 
     pub fn timezone(&self) -> Tz {
@@ -251,7 +265,10 @@ impl Notifier {
         if !attempted {
             anyhow::bail!("aucun canal de notification n'est configuré");
         }
-        anyhow::bail!("échec de tous les canaux de notification : {}", out.errors.join(", "))
+        anyhow::bail!(
+            "échec de tous les canaux de notification : {}",
+            out.errors.join(", ")
+        )
     }
 
     async fn desktop(&self, n: &Notice) -> Result<()> {
@@ -280,13 +297,19 @@ impl Notifier {
     async fn ntfy(&self, cfg: &NotificationsConfig, n: &Notice) -> Result<()> {
         // Publish as JSON to the server root; the topic is in the body.
         let url = cfg.ntfy_url.trim().trim_end_matches('/').to_string();
-        let mut req = self.client.post(&url).json(&n.ntfy_payload(cfg.ntfy_topic.trim()));
+        let mut req = self
+            .client
+            .post(&url)
+            .json(&n.ntfy_payload(cfg.ntfy_topic.trim()));
         let token = cfg.ntfy_token.trim();
         if !token.is_empty() {
             // Never logged: reqwest marks Authorization as sensitive.
             req = req.bearer_auth(token);
         }
-        let resp = req.send().await.map_err(|e| anyhow::anyhow!(describe_reqwest(&e)))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!(describe_reqwest(&e)))?;
         let status = resp.status();
         if !status.is_success() {
             let hint = match status.as_u16() {
@@ -331,7 +354,9 @@ pub fn in_quiet_window(t: NaiveTime, start: &str, end: &str) -> bool {
 /// Convert a local wall-clock moment to UTC, picking the earliest valid
 /// instant around DST gaps.
 pub fn local_to_utc(tz: Tz, naive: chrono::NaiveDateTime) -> Option<DateTime<Utc>> {
-    tz.from_local_datetime(&naive).earliest().map(|d| d.with_timezone(&Utc))
+    tz.from_local_datetime(&naive)
+        .earliest()
+        .map(|d| d.with_timezone(&Utc))
 }
 
 fn clean_line(s: &str, max: usize) -> String {
@@ -347,9 +372,20 @@ fn clean_line(s: &str, max: usize) -> String {
 /// and e-mail addresses; collapses blank lines; caps at `max_chars` characters.
 pub fn public_text(raw: &str, max_chars: usize) -> String {
     const SECRET_MARKERS: [&str; 14] = [
-        "meeting id", "meeting code", "passcode", "pass code", "password", "mot de passe", "mdp",
-        "code secret", "code d'accès", "code de réunion", "code de la réunion", "id de réunion",
-        "id de la réunion", "identifiant de réunion",
+        "meeting id",
+        "meeting code",
+        "passcode",
+        "pass code",
+        "password",
+        "mot de passe",
+        "mdp",
+        "code secret",
+        "code d'accès",
+        "code de réunion",
+        "code de la réunion",
+        "id de réunion",
+        "id de la réunion",
+        "identifiant de réunion",
     ];
     let mut lines: Vec<String> = Vec::new();
     for line in raw.lines() {
@@ -361,7 +397,10 @@ pub fn public_text(raw: &str, max_chars: usize) -> String {
         if SECRET_MARKERS.iter().any(|m| lower.contains(m)) {
             continue;
         }
-        let kept: Vec<&str> = line.split_whitespace().filter(|t| !is_link_or_email(t)).collect();
+        let kept: Vec<&str> = line
+            .split_whitespace()
+            .filter(|t| !is_link_or_email(t))
+            .collect();
         let text = kept.join(" ");
         if text.is_empty() && lines.last().is_none_or(|p| p.is_empty()) {
             continue;
@@ -430,7 +469,9 @@ mod tests {
     }
 
     /// One-shot fake ntfy: returns (headers lowercased, body).
-    pub(crate) fn fake_ntfy(status: &'static str) -> (String, std::thread::JoinHandle<(String, String)>) {
+    pub(crate) fn fake_ntfy(
+        status: &'static str,
+    ) -> (String, std::thread::JoinHandle<(String, String)>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -451,7 +492,8 @@ mod tests {
             }
             let mut body = vec![0u8; len];
             reader.read_exact(&mut body).unwrap();
-            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let reply =
+                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             stream.write_all(reply.as_bytes()).unwrap();
             (head.to_ascii_lowercase(), String::from_utf8(body).unwrap())
         });
@@ -511,7 +553,11 @@ mod tests {
             .priority(9)
             .tag("rotating_light")
             .click("https://h.test/?task=3")
-            .action(Action::View { label: "Ouvrir".into(), url: "https://h.test/?task=3".into(), clear: true });
+            .action(Action::View {
+                label: "Ouvrir".into(),
+                url: "https://h.test/?task=3".into(),
+                clear: true,
+            });
         let p = n.ntfy_payload("topic");
         assert_eq!(p["title"], "Échéance dépassée  ");
         assert_eq!(p["message"], "Ligne 1\nLigne 2");
@@ -523,8 +569,16 @@ mod tests {
 
     #[test]
     fn at_most_three_actions() {
-        let a = Action::View { label: "x".into(), url: "u".into(), clear: false };
-        let n = Notice::new("t", "b").action(a.clone()).action(a.clone()).action(a.clone()).action(a);
+        let a = Action::View {
+            label: "x".into(),
+            url: "u".into(),
+            clear: false,
+        };
+        let n = Notice::new("t", "b")
+            .action(a.clone())
+            .action(a.clone())
+            .action(a.clone())
+            .action(a);
         assert_eq!(n.actions.len(), 3);
     }
 
@@ -562,7 +616,11 @@ mod tests {
         let (url, server) = fake_ntfy("403 Forbidden");
         let mut cfg = cfg_for(url);
         cfg.ntfy_token = "tk_secret".into();
-        let err = Notifier::new(cfg).send(&Notice::new("t", "b")).await.unwrap_err().to_string();
+        let err = Notifier::new(cfg)
+            .send(&Notice::new("t", "b"))
+            .await
+            .unwrap_err()
+            .to_string();
         server.join().unwrap();
         assert!(err.contains("403"));
         assert!(err.contains("jeton"));
@@ -580,16 +638,28 @@ mod tests {
 
     #[tokio::test]
     async fn sending_fails_when_no_notification_channel_is_configured() {
-        let cfg = NotificationsConfig { desktop: false, ntfy_topic: String::new(), ..Default::default() };
-        let result = Notifier::new(cfg).send(&Notice::new("Test", "Message")).await;
+        let cfg = NotificationsConfig {
+            desktop: false,
+            ntfy_topic: String::new(),
+            ..Default::default()
+        };
+        let result = Notifier::new(cfg)
+            .send(&Notice::new("Test", "Message"))
+            .await;
         assert!(result.is_err());
     }
 
     #[test]
     fn ntfy_failure_is_visible_in_a_partial_delivery() {
-        let partial = Delivery { channels: vec!["desktop"], errors: vec!["ntfy : délai dépassé".into()] };
+        let partial = Delivery {
+            channels: vec!["desktop"],
+            errors: vec!["ntfy : délai dépassé".into()],
+        };
         assert!(partial.ntfy_failed());
-        let desktop_failed = Delivery { channels: vec!["ntfy"], errors: vec!["bureau : notify-send".into()] };
+        let desktop_failed = Delivery {
+            channels: vec!["ntfy"],
+            errors: vec!["bureau : notify-send".into()],
+        };
         assert!(!desktop_failed.ntfy_failed());
         assert!(!Delivery::default().ntfy_failed());
     }

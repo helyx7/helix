@@ -69,8 +69,14 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
 
     let free = free_gb(&cfg.paths.data_dir);
     let (disk_status, disk_detail) = match free {
-        Some(gb) if gb >= 10 => (Status::Ok, format!("{gb} Go libres sur le disque des données")),
-        Some(gb) if gb >= 2 => (Status::Warn, format!("{gb} Go libres — surveiller l'espace")),
+        Some(gb) if gb >= 10 => (
+            Status::Ok,
+            format!("{gb} Go libres sur le disque des données"),
+        ),
+        Some(gb) if gb >= 2 => (
+            Status::Warn,
+            format!("{gb} Go libres — surveiller l'espace"),
+        ),
         Some(gb) => (
             Status::Missing,
             format!("{gb} Go libres seulement — libérer de l'espace"),
@@ -91,7 +97,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         "database",
         "Base de données",
         Status::Ok,
-        format!("{} ({items} éléments, {docs} documents)", cfg.db_path().display()),
+        format!(
+            "{} ({items} éléments, {docs} documents)",
+            cfg.db_path().display()
+        ),
         None,
     ));
 
@@ -138,6 +147,27 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
+    // A feed with unreadable events still syncs (status ok): a warning, not an error.
+    let unreadable: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, unreadable_note FROM sources WHERE enabled = 1 AND unreadable_note IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    if !unreadable.is_empty() {
+        checks.push(Check::new(
+            "sources_unreadable",
+            "Événements illisibles",
+            Status::Warn,
+            unreadable
+                .iter()
+                .map(|(name, error)| format!("{name} : {error}"))
+                .collect::<Vec<_>>()
+                .join(" ; "),
+            Some("Réglages → Sources : vérifie le calendrier concerné"),
+        ));
+    }
+
     let last: Option<(String, String)> = sqlx::query_as(
         "SELECT finished_at, status FROM sync_runs
          WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
@@ -156,7 +186,12 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         Some((finished, status)) => {
             let age = age_days(&finished);
             // Stale after twice the cadence, with a 1 h floor (the cadence is minutes).
-            let due_minutes = (crate::schedule::load_settings(pool, &cfg.sync).await.map(|s| s.interval_minutes).unwrap_or(cfg.sync.interval_minutes) * 2).max(60);
+            let due_minutes = (crate::schedule::load_settings(pool, &cfg.sync)
+                .await
+                .map(|s| s.interval_minutes)
+                .unwrap_or(cfg.sync.interval_minutes)
+                * 2)
+            .max(60);
             let ok = age.is_some_and(|d| d <= due_minutes as f64 / 1440.0) && status == "ok";
             checks.push(Check::new(
                 "sync",
@@ -184,7 +219,11 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     checks.push(remote.https);
 
     let ntfy = cfg.notifications.ntfy_enabled && !cfg.notifications.ntfy_topic.is_empty();
-    let token = if cfg.notifications.ntfy_token.trim().is_empty() { "sans jeton" } else { "jeton configuré" };
+    let token = if cfg.notifications.ntfy_token.trim().is_empty() {
+        "sans jeton"
+    } else {
+        "jeton configuré"
+    };
     checks.push(Check::new(
         "ntfy",
         "Notifications ntfy",
@@ -228,7 +267,11 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
-    let pending = count(pool, "SELECT count(*) FROM notifications WHERE status = 'pending'").await;
+    let pending = count(
+        pool,
+        "SELECT count(*) FROM notifications WHERE status = 'pending'",
+    )
+    .await;
     let failed = count(
         pool,
         "SELECT count(*) FROM notifications WHERE status = 'failed'
@@ -238,7 +281,12 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     let settings = crate::notifications::load_settings(pool, &cfg.notifications)
         .await
         .unwrap_or_else(|_| crate::config::NotificationSettings::from_config(&cfg.notifications));
-    let leads = settings.lead_days.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("/");
+    let leads = settings
+        .lead_days
+        .iter()
+        .map(|d| d.to_string())
+        .collect::<Vec<_>>()
+        .join("/");
     let digest = if settings.digest_enabled {
         format!("résumé à {}", settings.digest_time)
     } else {
@@ -247,7 +295,11 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     checks.push(Check::new(
         "scheduler",
         "Rappels planifiés",
-        if failed == 0 { Status::Ok } else { Status::Warn },
+        if failed == 0 {
+            Status::Ok
+        } else {
+            Status::Warn
+        },
         {
             let base = format!("rappels {leads} jours, {digest}");
             match (pending, failed) {
@@ -256,7 +308,11 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
                 (p, f) => format!("{base} — {p} en attente, {f} échec(s) cette semaine"),
             }
         },
-        if failed == 0 { None } else { Some("voir : helix notify history") },
+        if failed == 0 {
+            None
+        } else {
+            Some("voir : helix notify history")
+        },
     ));
 
     checks.push(remote.wireguard);
@@ -276,7 +332,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         .any(|s| s.0 == "ics" && s.2.to_lowercase().contains("moodle"));
     checks.push(Check::new(
         "moodle",
-        "Moodle EPSIC",
+        "Moodle école",
         if has_moodle { Status::Ok } else { Status::Warn },
         if has_moodle {
             "flux ICS Moodle configuré".to_string()
@@ -286,7 +342,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if has_moodle {
             None
         } else {
-            Some("moodle.epsic.ch > Calendrier > Exporter > Obtenir l'URL, puis helix source add-ics")
+            Some("moodle.example.ch > Calendrier > Exporter > Obtenir l'URL, puis helix source add-ics")
         },
     ));
 
@@ -305,7 +361,8 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if has_graph {
             "source Graph configurée (mails, calendrier, fichiers, Teams)".to_string()
         } else if has_outlook_ics {
-            "calendriers Outlook via ICS ; mails, Teams et SharePoint restent hors périmètre".to_string()
+            "calendriers Outlook via ICS ; mails, Teams et SharePoint restent hors périmètre"
+                .to_string()
         } else {
             "pas encore branché : Outlook/Teams via Graph, plan B ICS".to_string()
         },
@@ -382,7 +439,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             Status::Missing
         },
         if https && ntfy {
-            format!("prêt : ouvrir {} dans Chrome puis « Installer l'application »", cfg.server.base_url)
+            format!(
+                "prêt : ouvrir {} dans Chrome puis « Installer l'application »",
+                cfg.server.base_url
+            )
         } else if !https && ntfy {
             "HTTPS manquant : la PWA ne peut pas s'installer (ntfy est prêt)".to_string()
         } else if https {
@@ -405,7 +465,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     };
     checks.sort_by_key(|c| rank(c.status));
 
-    let missing = checks.iter().filter(|c| c.status == Status::Missing).count();
+    let missing = checks
+        .iter()
+        .filter(|c| c.status == Status::Missing)
+        .count();
     let warnings = checks.iter().filter(|c| c.status == Status::Warn).count();
     let ok = checks.iter().filter(|c| c.status == Status::Ok).count();
 
@@ -485,9 +548,16 @@ struct RemoteChecks {
 
 /// Host part of a URL, lowercased, without scheme, port, path or userinfo.
 fn url_host(url: &str) -> String {
-    let rest = url.trim().split_once("://").map(|(_, r)| r).unwrap_or(url.trim());
+    let rest = url
+        .trim()
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(url.trim());
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
     let host = if let Some(v6) = authority.strip_prefix('[') {
         v6.split(']').next().unwrap_or("")
     } else {
@@ -502,7 +572,9 @@ fn is_local_host(host: &str) -> bool {
     use std::net::IpAddr;
     if let Ok(ip) = host.parse::<IpAddr>() {
         return match ip {
-            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
+            IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+            }
             IpAddr::V6(v6) => {
                 let first = v6.segments()[0];
                 v6.is_loopback()
@@ -569,7 +641,9 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
                 "connecté : HTTPS mobile via tailscale serve".to_string()
             } else {
                 // Normal when tailscale runs on the Proxmox host, not in the CT.
-                format!("HTTPS mobile via tailscale serve ({host}) ; tailscale absent ici, normal s'il tourne sur l'hôte")
+                format!(
+                    "HTTPS mobile via tailscale serve ({host}) ; tailscale absent ici, normal s'il tourne sur l'hôte"
+                )
             },
             None,
         )
@@ -587,7 +661,9 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "Tailscale",
             Status::Warn,
             "connecté, mais server.base_url n'est pas en https : pas encore de HTTPS mobile",
-            Some("tailscale serve --bg <port Helix>, puis server.base_url = \"https://<machine>.ts.net\""),
+            Some(
+                "tailscale serve --bg <port Helix>, puis server.base_url = \"https://<machine>.ts.net\"",
+            ),
         )
     } else {
         Check::new(
@@ -620,7 +696,13 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
     }
     let remote_ok = !paths.is_empty();
     let remote = if remote_ok {
-        Check::new("remote", "Accès distant", Status::Ok, format!("via {}", paths.join(", ")), None)
+        Check::new(
+            "remote",
+            "Accès distant",
+            Status::Ok,
+            format!("via {}", paths.join(", ")),
+            None,
+        )
     } else {
         Check::new(
             "remote",
@@ -636,7 +718,13 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
     // WireGuard is one remote path among others: optional when another exists.
     let other_path = https_ok || ts_up;
     let wireguard = if wg {
-        Check::new("wireguard", "WireGuard", Status::Ok, "wireguard-tools installé", None)
+        Check::new(
+            "wireguard",
+            "WireGuard",
+            Status::Ok,
+            "wireguard-tools installé",
+            None,
+        )
     } else if other_path {
         Check::new(
             "wireguard",
@@ -655,7 +743,13 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
         )
     };
 
-    RemoteChecks { https_ok, https, wireguard, tailscale, remote }
+    RemoteChecks {
+        https_ok,
+        https,
+        wireguard,
+        tailscale,
+        remote,
+    }
 }
 
 fn on_path(bin: &str) -> bool {
@@ -693,14 +787,14 @@ fn newest_backup_age_days(dir: &Path) -> Option<f64> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut newest: Option<std::time::SystemTime> = None;
     for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                let modified = meta.modified().ok()?;
-                newest = Some(match newest {
-                    Some(current) if current > modified => current,
-                    _ => modified,
-                });
-            }
+        if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            let modified = meta.modified().ok()?;
+            newest = Some(match newest {
+                Some(current) if current > modified => current,
+                _ => modified,
+            });
         }
     }
     let modified = newest?;
@@ -713,14 +807,25 @@ mod tests {
     use super::*;
 
     fn statuses(r: &RemoteChecks) -> [Status; 4] {
-        [r.https.status, r.tailscale.status, r.wireguard.status, r.remote.status]
+        [
+            r.https.status,
+            r.tailscale.status,
+            r.wireguard.status,
+            r.remote.status,
+        ]
     }
 
     #[test]
     fn url_host_strips_scheme_port_path() {
-        assert_eq!(url_host("https://Pve-Helix.tail1234.ts.net/"), "pve-helix.tail1234.ts.net");
+        assert_eq!(
+            url_host("https://Pve-Helix.tail1234.ts.net/"),
+            "pve-helix.tail1234.ts.net"
+        );
         assert_eq!(url_host("http://127.0.0.1:8787"), "127.0.0.1");
-        assert_eq!(url_host("https://u@helix.example.ch:8443/x"), "helix.example.ch");
+        assert_eq!(
+            url_host("https://u@helix.example.ch:8443/x"),
+            "helix.example.ch"
+        );
         assert_eq!(url_host("https://[::1]:8443"), "::1");
     }
 
@@ -732,7 +837,11 @@ mod tests {
         assert_eq!(statuses(&r), [Status::Ok; 4]);
         assert!(r.tailscale.detail.contains("hôte"));
         assert!(r.wireguard.detail.starts_with("optionnel"));
-        assert!(r.remote.detail.contains("Tailscale (helix.tail1234.ts.net)"));
+        assert!(
+            r.remote
+                .detail
+                .contains("Tailscale (helix.tail1234.ts.net)")
+        );
     }
 
     #[test]
@@ -759,13 +868,19 @@ mod tests {
     #[test]
     fn nothing_configured_is_missing_and_warned() {
         let r = remote_checks("http://127.0.0.1:8787", false, false, false);
-        assert_eq!(statuses(&r), [Status::Missing, Status::Warn, Status::Warn, Status::Missing]);
+        assert_eq!(
+            statuses(&r),
+            [Status::Missing, Status::Warn, Status::Warn, Status::Missing]
+        );
     }
 
     #[test]
     fn wireguard_alone_is_a_remote_path_but_not_https() {
         let r = remote_checks("http://192.0.2.x:8787", true, false, false);
-        assert_eq!(statuses(&r), [Status::Missing, Status::Warn, Status::Ok, Status::Ok]);
+        assert_eq!(
+            statuses(&r),
+            [Status::Missing, Status::Warn, Status::Ok, Status::Ok]
+        );
         assert_eq!(r.remote.detail, "via WireGuard");
     }
 
@@ -779,16 +894,35 @@ mod tests {
 
     #[test]
     fn private_lan_addresses_are_local_only() {
-        for url in ["https://192.0.2.x", "https://helix.home.lan", "https://10.0.0.5:8443", "https://[fd00::5]"] {
+        for url in [
+            "https://192.0.2.x",
+            "https://helix.home.lan",
+            "https://10.0.0.5:8443",
+            "https://[fd00::5]",
+        ] {
             let r = remote_checks(url, false, false, false);
             assert!(!r.https_ok, "{url}");
             assert_eq!(r.https.status, Status::Warn, "{url}");
             assert_eq!(r.remote.status, Status::Missing, "{url}");
         }
-        for host in ["172.16.0.1", "172.31.255.1", "169.254.1.1", "fe80::1", "pve.local", "x.internal", "h.home.arpa"] {
+        for host in [
+            "172.16.0.1",
+            "172.31.255.1",
+            "169.254.1.1",
+            "fe80::1",
+            "pve.local",
+            "x.internal",
+            "h.home.arpa",
+        ] {
             assert!(is_local_host(host), "{host}");
         }
-        for host in ["172.32.0.1", "8.8.8.8", "helix.example.ch", "helix.tail1234.ts.net", "2001:db8::1"] {
+        for host in [
+            "172.32.0.1",
+            "8.8.8.8",
+            "helix.example.ch",
+            "helix.tail1234.ts.net",
+            "2001:db8::1",
+        ] {
             assert!(!is_local_host(host), "{host}");
         }
     }
@@ -807,8 +941,18 @@ mod tests {
         assert!(!ntfy_actions_exposed(true, true, "tk_x", "https://ntfy.sh"));
         assert!(!ntfy_actions_exposed(true, false, "", "https://ntfy.sh"));
         assert!(!ntfy_actions_exposed(false, true, "", "https://ntfy.sh"));
-        assert!(!ntfy_actions_exposed(true, true, "", "https://ntfy.example.org"));
-        assert!(!ntfy_actions_exposed(true, true, "", "http://pi.tailnet.ts.net:8080"));
+        assert!(!ntfy_actions_exposed(
+            true,
+            true,
+            "",
+            "https://ntfy.example.org"
+        ));
+        assert!(!ntfy_actions_exposed(
+            true,
+            true,
+            "",
+            "http://pi.tailnet.ts.net:8080"
+        ));
     }
 
     #[test]

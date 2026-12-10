@@ -11,7 +11,12 @@ const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Run forever. `run_on_start` syncs once shortly after boot.
 pub async fn run(engine: Arc<Engine>, run_on_start: bool) {
-    let tz: Tz = engine.cfg.calendar.timezone.parse().unwrap_or(chrono_tz::Europe::Zurich);
+    let tz: Tz = engine
+        .cfg
+        .calendar
+        .timezone
+        .parse()
+        .unwrap_or(chrono_tz::Europe::Zurich);
     if run_on_start {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         full_sync(&engine).await;
@@ -37,5 +42,8 @@ pub async fn full_sync(engine: &Engine) {
     }
     let results = engine.sync_all().await;
     let errors = results.iter().filter(|(_, o)| o.error.is_some()).count();
-    tracing::info!("scheduled sync: {} source(s), {errors} error(s)", results.len());
+    tracing::info!(
+        "scheduled sync: {} source(s), {errors} error(s)",
+        results.len()
+    );
 }

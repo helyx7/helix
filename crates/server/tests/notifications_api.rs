@@ -1,8 +1,8 @@
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, Response, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
 use helix_core::{auth, config::Config, notifications};
-use helix_server::{build_state, router, AppState};
-use serde_json::{json, Value};
+use helix_server::{AppState, build_state, router};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -26,13 +26,25 @@ impl Drop for TestDir {
     }
 }
 
-async fn send(app: &axum::Router, method: &str, uri: &str, cookie: Option<&str>, body: Option<Value>) -> Response<Body> {
-    let mut req = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> Response<Body> {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
     if let Some(c) = cookie {
         req = req.header(header::COOKIE, c);
     }
     let bytes = body.map(|v| v.to_string()).unwrap_or_default();
-    app.clone().oneshot(req.body(Body::from(bytes)).unwrap()).await.unwrap()
+    app.clone()
+        .oneshot(req.body(Body::from(bytes)).unwrap())
+        .await
+        .unwrap()
 }
 
 async fn json_of(r: Response<Body>) -> Value {
@@ -46,10 +58,25 @@ async fn setup(temp: &TestDir) -> (AppState, axum::Router, String) {
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
     let state = build_state(cfg).await.unwrap();
-    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
     let app = router(state.clone());
-    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
-    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let login = send(
+        &app,
+        "POST",
+        "/api/login",
+        None,
+        Some(json!({"username":"u","password":"test-password-123"})),
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
     (state, app, cookie)
 }
 
@@ -63,7 +90,11 @@ async fn notification_routes_require_login() {
         ("GET", "/api/notifications/settings"),
         ("PUT", "/api/notifications/settings"),
     ] {
-        assert_eq!(send(&app, m, uri, None, Some(json!({}))).await.status(), StatusCode::UNAUTHORIZED, "{m} {uri}");
+        assert_eq!(
+            send(&app, m, uri, None, Some(json!({}))).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "{m} {uri}"
+        );
     }
 }
 
@@ -72,14 +103,38 @@ async fn settings_are_validated_saved_and_survive_a_restart() {
     let temp = TestDir::new();
     let (_state, app, cookie) = setup(&temp).await;
 
-    let got = json_of(send(&app, "GET", "/api/notifications/settings", Some(&cookie), None).await).await;
+    let got = json_of(
+        send(
+            &app,
+            "GET",
+            "/api/notifications/settings",
+            Some(&cookie),
+            None,
+        )
+        .await,
+    )
+    .await;
     assert_eq!(got["settings"]["lead_days"], json!([7, 3, 1]));
     assert_eq!(got["status"]["ntfy_configured"], false);
     assert_eq!(got["status"]["timezone"], "Europe/Zurich");
 
-    let bad = send(&app, "PUT", "/api/notifications/settings", Some(&cookie), Some(json!({"digest_time":"9h"}))).await;
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/notifications/settings",
+        Some(&cookie),
+        Some(json!({"digest_time":"9h"})),
+    )
+    .await;
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-    let unknown = send(&app, "PUT", "/api/notifications/settings", Some(&cookie), Some(json!({"ntfy_token":"x"}))).await;
+    let unknown = send(
+        &app,
+        "PUT",
+        "/api/notifications/settings",
+        Some(&cookie),
+        Some(json!({"ntfy_token":"x"})),
+    )
+    .await;
     assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
 
     let ok = send(
@@ -113,13 +168,35 @@ async fn test_send_without_channel_fails_and_is_in_history() {
     let (_state, app, cookie) = setup(&temp).await;
     let r = send(&app, "POST", "/api/notifications/test", Some(&cookie), None).await;
     assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
-    assert!(json_of(r).await["error"].as_str().unwrap().starts_with("échec de l'envoi"));
+    assert!(
+        json_of(r).await["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("échec de l'envoi")
+    );
 
-    let history = json_of(send(&app, "GET", "/api/notifications?status=failed", Some(&cookie), None).await).await;
+    let history = json_of(
+        send(
+            &app,
+            "GET",
+            "/api/notifications?status=failed",
+            Some(&cookie),
+            None,
+        )
+        .await,
+    )
+    .await;
     assert_eq!(history[0]["kind"], "test");
     assert_eq!(history[0]["status"], "failed");
     assert!(history[0]["tags"].is_array());
-    let bad = send(&app, "GET", "/api/notifications?status=nope", Some(&cookie), None).await;
+    let bad = send(
+        &app,
+        "GET",
+        "/api/notifications?status=nope",
+        Some(&cookie),
+        None,
+    )
+    .await;
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -146,36 +223,82 @@ async fn action_token_completes_or_postpones_once_without_login() {
         .await
         .unwrap();
 
-    let done = notifications::create_action_token(&state.pool, a, notifications::ACTION_COMPLETE).await.unwrap();
-    let r = send(&app, "POST", "/api/notifications/action", None, Some(json!({"token": done}))).await;
+    let done = notifications::create_action_token(&state.pool, a, notifications::ACTION_COMPLETE)
+        .await
+        .unwrap();
+    let r = send(
+        &app,
+        "POST",
+        "/api/notifications/action",
+        None,
+        Some(json!({"token": done})),
+    )
+    .await;
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(json_of(r).await["message"], "Terminé : A");
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?").bind(a).fetch_one(&state.pool).await.unwrap();
-    assert_eq!(status, "done");
-    let (pending,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?")
+        .bind(a)
         .fetch_one(&state.pool)
         .await
         .unwrap();
+    assert_eq!(status, "done");
+    let (pending,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
     assert_eq!(pending, 0);
 
-    let replay = send(&app, "POST", "/api/notifications/action", None, Some(json!({"token": done}))).await;
+    let replay = send(
+        &app,
+        "POST",
+        "/api/notifications/action",
+        None,
+        Some(json!({"token": done})),
+    )
+    .await;
     assert_eq!(replay.status(), StatusCode::FORBIDDEN);
-    let garbage = send(&app, "POST", "/api/notifications/action", None, Some(json!({"token": "x"}))).await;
+    let garbage = send(
+        &app,
+        "POST",
+        "/api/notifications/action",
+        None,
+        Some(json!({"token": "x"})),
+    )
+    .await;
     assert_eq!(garbage.status(), StatusCode::FORBIDDEN);
 
-    let later = notifications::create_action_token(&state.pool, b, notifications::ACTION_POSTPONE).await.unwrap();
-    let r = send(&app, "POST", "/api/notifications/action", None, Some(json!({"token": later}))).await;
+    let later = notifications::create_action_token(&state.pool, b, notifications::ACTION_POSTPONE)
+        .await
+        .unwrap();
+    let r = send(
+        &app,
+        "POST",
+        "/api/notifications/action",
+        None,
+        Some(json!({"token": later})),
+    )
+    .await;
     assert_eq!(r.status(), StatusCode::OK);
     let (due, managed): (String, i64) =
-        sqlx::query_as("SELECT due_at, managed_by_source FROM tasks WHERE id = ?").bind(b).fetch_one(&state.pool).await.unwrap();
+        sqlx::query_as("SELECT due_at, managed_by_source FROM tasks WHERE id = ?")
+            .bind(b)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
     // Same local wall time (11:00 in Zurich) whatever the DST offset today.
-    let local = chrono::DateTime::parse_from_rfc3339(&due).unwrap().with_timezone(&chrono_tz::Europe::Zurich);
+    let local = chrono::DateTime::parse_from_rfc3339(&due)
+        .unwrap()
+        .with_timezone(&chrono_tz::Europe::Zurich);
     assert_eq!(local.format("%H:%M").to_string(), "11:00");
     assert!(chrono::DateTime::parse_from_rfc3339(&due).unwrap() > chrono::Utc::now());
     assert_eq!(managed, 0);
 
     // No immediate "Demain : B" push right after the user postponed it.
-    let created = helix_ingest::enqueue_due_reminders(&state.pool, &state.notifier, "https://h.test").await.unwrap();
+    let created =
+        helix_ingest::enqueue_due_reminders(&state.pool, &state.notifier, "https://h.test")
+            .await
+            .unwrap();
     assert_eq!(created, 0);
 }
 
@@ -184,10 +307,24 @@ async fn public_action_route_is_rate_limited() {
     let temp = TestDir::new();
     let (_state, app, _cookie) = setup(&temp).await;
     for i in 0..30 {
-        let r = send(&app, "POST", "/api/notifications/action", None, Some(json!({"token": "x"}))).await;
+        let r = send(
+            &app,
+            "POST",
+            "/api/notifications/action",
+            None,
+            Some(json!({"token": "x"})),
+        )
+        .await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN, "request {i}");
     }
-    let r = send(&app, "POST", "/api/notifications/action", None, Some(json!({"token": "x"}))).await;
+    let r = send(
+        &app,
+        "POST",
+        "/api/notifications/action",
+        None,
+        Some(json!({"token": "x"})),
+    )
+    .await;
     assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
@@ -195,10 +332,12 @@ async fn public_action_route_is_rate_limited() {
 async fn startup_marks_interrupted_sends_failed() {
     let temp = TestDir::new();
     let (state, _app, _cookie) = setup(&temp).await;
-    sqlx::query("INSERT INTO notifications (title, status, attempts) VALUES ('coupé', 'sending', 1)")
-        .execute(&state.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO notifications (title, status, attempts) VALUES ('coupé', 'sending', 1)",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
     drop(state);
 
     // Restart on the same data dir.

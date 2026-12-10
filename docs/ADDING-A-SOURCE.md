@@ -10,13 +10,25 @@ ou de l'UI.
 ```rust
 pub trait SourceFetcher: Send + Sync {
     fn kind(&self) -> &'static str;
-    async fn fetch(&self) -> Result<Vec<IncomingItem>>;
+    async fn fetch(&self) -> Result<Fetched>;
+}
+
+pub struct Fetched {
+    pub items: Option<Vec<IncomingItem>>, // None = 304 Not Modified
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
 }
 ```
 
 `fetch()` doit être :
 
 - **idempotent** : mêmes données → mêmes `external_id` ;
+- **conditionnel si possible** : si le serveur répond `304 Not Modified`, renvoyer
+  `items: None` (le moteur ne touche à rien et ne supprime rien). Sinon renvoyer
+  `ETag` / `Last-Modified` pour la prochaine fois, stockés dans `sources`
+  (`http_etag`, `http_last_modified`) seulement si la synchro s'est bien passée.
+  Une correction du parseur ne s'applique pas à un flux inchangé (304) : vider
+  ces deux champs, sinon elle attend la prochaine modification du flux ;
 - **borné** : timeout sur chaque requête réseau ;
 - **tolérant** : ignorer un élément invalide plutôt que faire échouer tout le
   lot (logger un `warn`).
@@ -32,7 +44,7 @@ dépendance :
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use super::{IncomingItem, SourceFetcher};
+use super::{Fetched, IncomingItem, SourceFetcher};
 
 #[derive(Deserialize)]
 pub struct JsonFeedCfg {
@@ -75,7 +87,7 @@ impl SourceFetcher for JsonFeed {
         "jsonfeed"
     }
 
-    async fn fetch(&self) -> Result<Vec<IncomingItem>> {
+    async fn fetch(&self) -> Result<Fetched> {
         let resp = reqwest::Client::new()
             .get(&self.cfg.url)
             .timeout(std::time::Duration::from_secs(30))
@@ -85,7 +97,7 @@ impl SourceFetcher for JsonFeed {
             .error_for_status()?;
         let feed: Feed = resp.json().await.context("decoding jsonfeed")?;
 
-        Ok(feed
+        let items = feed
             .items
             .into_iter()
             .map(|it| {
@@ -95,7 +107,8 @@ impl SourceFetcher for JsonFeed {
                 item.category = self.cfg.category.clone();
                 item
             })
-            .collect())
+            .collect();
+        Ok(Fetched { items: Some(items), etag: None, last_modified: None })
     }
 }
 ```

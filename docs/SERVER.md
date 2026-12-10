@@ -44,8 +44,17 @@ source_timeout_secs = 180
 
 [notifications]
 desktop = false             # pas de bureau sur un serveur
+
+[enrichment]                # facultatif : descriptions tirées des notes et cours
+# vault_path = "/srv/helix/vault/knowledge/vault"
+# school_path = "/srv/helix/vault/knowledge/<dossier cours>"
 ```
 
+Plus de chemin par défaut : sans ces clés (ou `HELIX_VAULT_PATH` /
+`HELIX_SCHOOL_PATH`), les descriptions enrichies sont simplement absentes.
+L'ancienne clé du dossier école s'appelle maintenant `school_path` : la renommer
+dans `config.toml` avant la mise à jour. La variable d'environnement du dossier
+école est maintenant `HELIX_SCHOOL_PATH` : l'ancienne n'est plus lue.
 La synchro tourne toutes les 15 à 30 min. L'ancienne clé `interval_hours` est
 ignorée (elle ne casse pas le chargement). Le réglage se change à chaud depuis
 Réglages, ou par `PUT /api/settings {"sync_interval_minutes": 20}`. Changement à
@@ -53,9 +62,38 @@ faire **sur le serveur**.
 
 ## Mise à jour (depuis le serveur, pas le PC)
 
-Automatique : chaque nuit à 04:00, `helix-update.timer` installe ce qui est
-fusionné dans `main` (`scripts/self-update.sh`), avec retour en arrière si le
-service ne répond plus. Journal : `journalctl -u helix-update`. Sauvegarde
+Automatique : chaque nuit à 04:00, `helix-update.timer` installe le dernier
+tag `v*` **signé** (`/usr/local/lib/helix/self-update.sh`, copie de
+`scripts/self-update.sh`), avec retour en arrière si le service ne répond plus.
+Un commit sur `main` ne suffit plus : sans tag signé par une clé de
+`/etc/helix/allowed_signers`, rien n'est compilé ni exécuté.
+Journal : `journalctl -u helix-update`.
+
+Mise en place, une fois :
+
+```bash
+# PC : clé SSH de signature (sans la clé privée sur le serveur)
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+# PC : copier la clé publique sur CT 101 (jamais la privée)
+scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/root/helix_deploy.pub
+# CT 101 (root) : la clé publique autorisée, hors du dépôt
+install -d -m755 /etc/helix
+echo "helix-deploy $(cat /root/helix_deploy.pub)" > /etc/helix/allowed_signers
+rm /root/helix_deploy.pub
+# puis réinstaller une fois pour copier le script et la nouvelle unité
+cd /root/helix && ./scripts/install.sh system
+```
+
+Ordre : `allowed_signers` doit être en place. Le premier tag `v*` signé peut être
+poussé avant ou après la fusion sur `main` (commande « Publier une version »
+ci-dessous). Tant qu'il n'existe pas, la mise à jour de nuit n'installe rien et
+écrit un avis dans le journal. Si l'historique est réécrit, poser le tag seulement
+après la réécriture : elle fait perdre les signatures des tags.
+
+Publier une version (PC) : `git tag -s v0.4.0 -m v0.4.0 origin/main && git push origin v0.4.0`.
+
+Sauvegarde
 quotidienne : `helix-backup.timer` (même disque : ne protège pas d'une panne).
 Les paquets Debian restent à mettre à jour à la main. Mise à jour manuelle :
 
@@ -77,7 +115,7 @@ pct exec 101 -- /usr/local/bin/helix doctor | tail -20
 
 ## Sources (état attendu)
 
-- Moodle EPSIC et Outlook : ICS (lecture seule, rafraîchies par le serveur).
+- Moodle école et Outlook : ICS (lecture seule, rafraîchies par le serveur).
 - Teams, mails, SharePoint : hors périmètre tant que Microsoft Graph n'est pas
   autorisé (voir `docs/OUTLOOK.md`).
 - Obsidian : aujourd'hui un dossier local sur le PC. Il ne peut pas être lu

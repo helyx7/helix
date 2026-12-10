@@ -7,7 +7,7 @@ use anyhow::Context;
 use axum::body::Body;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -19,17 +19,17 @@ use helix_core::auth;
 use helix_core::config::Config;
 use helix_core::config::NotificationSettingsPatch;
 use helix_core::db;
-use helix_core::notifications;
-use helix_core::schedule;
 use helix_core::models::{
     Annotation, Category, CountRow, Dashboard, DayRow, Document, Event, Item, Note, Notification,
     Source, SyncRun, Task, Totals, User,
 };
-use helix_ingest::manage::{self, SourceError, SourceView};
+use helix_core::notifications;
+use helix_core::schedule;
 use helix_ingest::Engine;
+use helix_ingest::manage::{self, SourceError, SourceView};
 use helix_notify::Notifier;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -71,7 +71,11 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     pub fn new(max: u32, window: std::time::Duration) -> Self {
-        Self { max, window, state: Mutex::new((std::time::Instant::now(), 0)) }
+        Self {
+            max,
+            window,
+            state: Mutex::new((std::time::Instant::now(), 0)),
+        }
     }
 
     /// Count one request; false once `max` requests were seen in the window.
@@ -102,20 +106,35 @@ pub struct AppError {
 
 impl AppError {
     pub fn bad(msg: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_REQUEST, message: msg.into() }
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            message: msg.into(),
+        }
     }
     pub fn unauthorized() -> Self {
-        Self { status: StatusCode::UNAUTHORIZED, message: "authentification requise".into() }
+        Self {
+            status: StatusCode::UNAUTHORIZED,
+            message: "authentification requise".into(),
+        }
     }
     pub fn not_found() -> Self {
-        Self { status: StatusCode::NOT_FOUND, message: "introuvable".into() }
+        Self {
+            status: StatusCode::NOT_FOUND,
+            message: "introuvable".into(),
+        }
     }
     pub fn bad_gateway(msg: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_GATEWAY, message: msg.into() }
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            message: msg.into(),
+        }
     }
     pub fn internal(e: impl std::fmt::Display) -> Self {
         tracing::error!("internal error: {e}");
-        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message: "erreur interne".into() }
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: "erreur interne".into(),
+        }
     }
 }
 
@@ -142,7 +161,10 @@ pub struct CurrentUser(pub User);
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         parts
             .extensions
             .get::<CurrentUser>()
@@ -161,7 +183,11 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 fn session_cookie(cfg: &Config, token: &str) -> String {
     let max_age = cfg.server.session_hours * 3600;
-    let secure = if cfg.server.secure_cookies { "; Secure" } else { "" };
+    let secure = if cfg.server.secure_cookies {
+        "; Secure"
+    } else {
+        ""
+    };
     format!("helix_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}")
 }
 
@@ -200,26 +226,43 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events/past", get(events::past))
         .route("/api/events/past/decide-all", post(events::decide_all))
         .route("/api/events/{id}/decide", post(events::decide))
-        .route("/api/events/{id}", get(events::get).patch(events::update).delete(events::delete))
+        .route(
+            "/api/events/{id}",
+            get(events::get)
+                .patch(events::update)
+                .delete(events::delete),
+        )
         .route("/api/events/{id}/tasks", get(events::linked_tasks))
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/tags", get(tasks::tags))
-        .route("/api/tasks/{id}", get(tasks::get).patch(tasks::update).delete(tasks::delete))
+        .route(
+            "/api/tasks/{id}",
+            get(tasks::get).patch(tasks::update).delete(tasks::delete),
+        )
         .route("/api/tasks/{id}/action", post(task_action))
         .route("/api/tasks/{id}/checklist", post(tasks::check_add))
         .route("/api/tasks/{id}/checklist/order", put(tasks::check_order))
-        .route("/api/tasks/{id}/checklist/{item_id}", patch(tasks::check_update).delete(tasks::check_delete))
+        .route(
+            "/api/tasks/{id}/checklist/{item_id}",
+            patch(tasks::check_update).delete(tasks::check_delete),
+        )
         .route("/api/trash", get(trash::list).delete(trash::empty))
         .route("/api/trash/{kind}/{id}/restore", post(trash::restore))
         .route("/api/trash/{kind}/{id}", delete(trash::delete_one))
-        .route("/api/sync/settings", get(get_sync_settings).put(put_sync_settings))
+        .route(
+            "/api/sync/settings",
+            get(get_sync_settings).put(put_sync_settings),
+        )
         .route("/api/documents", get(list_documents))
         .route("/api/documents/{id}/file", get(document_file))
         .route("/api/notes", get(list_notes).post(create_note))
         .route("/api/notes/{id}", patch(update_note).delete(delete_note))
         .route("/api/sources", get(list_sources).post(create_source))
         .route("/api/sources/folders", get(source_folders))
-        .route("/api/sources/{id}", patch(update_source).delete(delete_source))
+        .route(
+            "/api/sources/{id}",
+            patch(update_source).delete(delete_source),
+        )
         .route("/api/sources/{id}/sync", post(sync_source))
         .route("/api/sync", post(sync_all_sources))
         .route("/api/categories", get(list_categories))
@@ -239,7 +282,11 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
 }
 
-async fn auth_mw(State(state): State<AppState>, mut req: Request, next: Next) -> Result<Response, AppError> {
+async fn auth_mw(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
     let token = cookie(req.headers(), "helix_session");
     let user = match token {
         Some(t) => auth::user_for_session(&state.pool, &t).await?,
@@ -341,7 +388,10 @@ struct LoginReq {
     password: String,
 }
 
-async fn login(State(state): State<AppState>, Json(req): Json<LoginReq>) -> Result<Response, AppError> {
+async fn login(
+    State(state): State<AppState>,
+    Json(req): Json<LoginReq>,
+) -> Result<Response, AppError> {
     let user = auth::find_user(&state.pool, &req.username)
         .await?
         .ok_or_else(|| AppError::bad("identifiants invalides"))?;
@@ -373,7 +423,8 @@ async fn me(CurrentUser(user): CurrentUser) -> Json<Value> {
     Json(json!({ "id": user.id, "username": user.username }))
 }
 
-async fn config_info(State(state): State<AppState>) -> Json<Value> {    Json(json!({
+async fn config_info(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
         "base_url": state.cfg.server.base_url,
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
@@ -417,7 +468,12 @@ async fn save_ntfy_topic(
     file_cfg.notifications.ntfy_topic = topic.clone();
     file_cfg.save(&path).map_err(AppError::internal)?;
 
-    let mut ntfy_url = file_cfg.notifications.ntfy_url.trim().trim_end_matches('/').to_string();
+    let mut ntfy_url = file_cfg
+        .notifications
+        .ntfy_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
     if ntfy_url.is_empty() {
         ntfy_url = "https://ntfy.sh".into();
         file_cfg.notifications.ntfy_url = ntfy_url.clone();
@@ -463,7 +519,9 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
-    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool).await.map_err(AppError::internal)?;
+    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool)
+        .await
+        .map_err(AppError::internal)?;
 
     let by_category: Vec<CountRow> = sqlx::query_as(
         "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
@@ -536,7 +594,8 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     // Badges for the nav (also in `totals`).
     value["past_events"] = json!(past_events);
     value["trash"] = json!(trash_count);
-    let (settings, last, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
+    let (settings, last, next) =
+        schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     value["sync"] = json!({
         "last_sync_at": last.map(fmt),
@@ -563,7 +622,10 @@ struct Stats {
     top_authors: Vec<CountRow>,
 }
 
-async fn stats(State(state): State<AppState>, Query(q): Query<StatsQuery>) -> Result<Json<Stats>, AppError> {
+async fn stats(
+    State(state): State<AppState>,
+    Query(q): Query<StatsQuery>,
+) -> Result<Json<Stats>, AppError> {
     let days = q.days.unwrap_or(30).clamp(1, 365);
     let now = Utc::now().to_rfc3339();
     let since = (Utc::now() - Duration::days(days)).to_rfc3339();
@@ -589,7 +651,9 @@ async fn stats(State(state): State<AppState>, Query(q): Query<StatsQuery>) -> Re
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
-    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool).await.map_err(AppError::internal)?;
+    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool)
+        .await
+        .map_err(AppError::internal)?;
 
     let by_category: Vec<CountRow> = sqlx::query_as(
         "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
@@ -632,7 +696,15 @@ async fn stats(State(state): State<AppState>, Query(q): Query<StatsQuery>) -> Re
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(Json(Stats { days, totals, by_category, by_source, by_kind, per_day, top_authors }))
+    Ok(Json(Stats {
+        days,
+        totals,
+        by_category,
+        by_source,
+        by_kind,
+        per_day,
+        top_authors,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -651,7 +723,9 @@ async fn list_items(
 ) -> Result<Json<Vec<Item>>, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
-    let search = q.q.as_ref().map(|s| format!("\"{}\"", s.replace('"', "\"\"")));
+    let search =
+        q.q.as_ref()
+            .map(|s| format!("\"{}\"", s.replace('"', "\"\"")));
     let rows: Vec<Item> = sqlx::query_as(
         "SELECT * FROM items i
          WHERE (? IS NULL OR i.category = ?)
@@ -675,7 +749,10 @@ async fn list_items(
     Ok(Json(rows))
 }
 
-async fn get_item(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
+async fn get_item(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
     let item: Item = sqlx::query_as("SELECT * FROM items WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -690,14 +767,18 @@ async fn get_item(State(state): State<AppState>, Path(id): Path<i64>) -> Result<
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
-    let events: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE item_id = ? ORDER BY start_at")
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
-    let tasks: Vec<Task> = sqlx::query_as(&format!("{} WHERE item_id = ? ORDER BY id", tasks::TASK_SELECT))
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
+    let events: Vec<Event> =
+        sqlx::query_as("SELECT * FROM events WHERE item_id = ? ORDER BY start_at")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
+    let tasks: Vec<Task> = sqlx::query_as(&format!(
+        "{} WHERE item_id = ? ORDER BY id",
+        tasks::TASK_SELECT
+    ))
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     Ok(Json(json!({
         "item": item, "documents": documents, "notes": notes, "events": events, "tasks": tasks
     })))
@@ -732,7 +813,11 @@ async fn patch_item(
 
 /// Remind later: keep the due date, hide the task from the active lists until
 /// `remind` (a still-open overdue task becomes "late" so it leaves the inbox).
-async fn snooze_until(pool: &sqlx::SqlitePool, task: &Task, remind: DateTime<Utc>) -> Result<(), AppError> {
+async fn snooze_until(
+    pool: &sqlx::SqlitePool,
+    task: &Task,
+    remind: DateTime<Utc>,
+) -> Result<(), AppError> {
     let status = if task.status == "open" && task_is_overdue(task.due_at.as_deref()) {
         "late"
     } else {
@@ -802,7 +887,9 @@ async fn task_action(
                 .map_err(|_| AppError::bad("date invalide"))?
                 .with_timezone(&Utc);
             if due <= Utc::now() {
-                return Err(AppError::bad("la nouvelle échéance doit être dans le futur"));
+                return Err(AppError::bad(
+                    "la nouvelle échéance doit être dans le futur",
+                ));
             }
             sqlx::query(
                 "UPDATE tasks SET due_at = ?, status = 'open', done_at = NULL,
@@ -882,7 +969,9 @@ async fn task_action(
 
 fn require_active_task(task: &Task) -> Result<(), AppError> {
     if task.trashed_at.is_some() {
-        return Err(AppError::bad("cette tâche est dans la corbeille : restaure-la d'abord"));
+        return Err(AppError::bad(
+            "cette tâche est dans la corbeille : restaure-la d'abord",
+        ));
     }
     if matches!(task.status.as_str(), "open" | "late") {
         Ok(())
@@ -909,12 +998,10 @@ pub(crate) async fn cancel_pending_task_reminders(
     pool: &SqlitePool,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?",
-    )
-    .bind(format!("task:{task_id}:%"))
-    .execute(pool)
-    .await?;
+    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+        .bind(format!("task:{task_id}:%"))
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -934,13 +1021,23 @@ async fn list_documents(
     let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> =
         sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
     if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        let like = format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-        qb.push(" AND d.title LIKE ").push_bind(like).push(" ESCAPE '\\'");
+        let like = format!(
+            "%{}%",
+            text.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        qb.push(" AND d.title LIKE ")
+            .push_bind(like)
+            .push(" ESCAPE '\\'");
     }
     if let Some(source) = q.source {
-        qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ").push_bind(source).push(")");
+        qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ")
+            .push_bind(source)
+            .push(")");
     }
-    qb.push(" ORDER BY d.created_at DESC, d.id DESC LIMIT ").push_bind(q.limit.unwrap_or(1000).clamp(1, 5000));
+    qb.push(" ORDER BY d.created_at DESC, d.id DESC LIMIT ")
+        .push_bind(q.limit.unwrap_or(1000).clamp(1, 5000));
     qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
     let rows: Vec<Document> = qb.build_query_as().fetch_all(&state.pool).await?;
     let library = state.enrichment.library();
@@ -975,7 +1072,9 @@ async fn document_file(
         .await
         .with_context(|| format!("reading {}", path.display()))
         .map_err(AppError::internal)?;
-    let mime = doc.mime.unwrap_or_else(|| "application/octet-stream".into());
+    let mime = doc
+        .mime
+        .unwrap_or_else(|| "application/octet-stream".into());
     Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(
@@ -1006,16 +1105,15 @@ async fn create_note(
     State(state): State<AppState>,
     Json(req): Json<NoteReq>,
 ) -> Result<Json<Note>, AppError> {
-    let id = sqlx::query(
-        "INSERT INTO notes (item_id, document_id, title, body_md) VALUES (?, ?, ?, ?)",
-    )
-    .bind(req.item_id)
-    .bind(req.document_id)
-    .bind(&req.title)
-    .bind(&req.body_md)
-    .execute(&state.pool)
-    .await?
-    .last_insert_rowid();
+    let id =
+        sqlx::query("INSERT INTO notes (item_id, document_id, title, body_md) VALUES (?, ?, ?, ?)")
+            .bind(req.item_id)
+            .bind(req.document_id)
+            .bind(&req.title)
+            .bind(&req.body_md)
+            .execute(&state.pool)
+            .await?
+            .last_insert_rowid();
     let note: Note = sqlx::query_as("SELECT * FROM notes WHERE id = ?")
         .bind(id)
         .fetch_one(&state.pool)
@@ -1053,7 +1151,10 @@ async fn update_note(
     Ok(Json(note))
 }
 
-async fn delete_note(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
+async fn delete_note(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
     sqlx::query("DELETE FROM notes WHERE id = ?")
         .bind(id)
         .execute(&state.pool)
@@ -1095,12 +1196,18 @@ fn outcome_json(o: &helix_ingest::SyncOutcome) -> Value {
 }
 
 fn sync_busy() -> AppError {
-    AppError { status: StatusCode::CONFLICT, message: "une synchronisation est déjà en cours".into() }
+    AppError {
+        status: StatusCode::CONFLICT,
+        message: "une synchronisation est déjà en cours".into(),
+    }
 }
 
 /// Sync the given sources in a background task (so it finishes even if the
 /// client goes away) and wait up to [`SYNC_WAIT`] for the summary.
-async fn run_sync(state: &AppState, sources: Vec<Source>) -> Result<Option<Vec<(i64, String, Value)>>, AppError> {
+async fn run_sync(
+    state: &AppState,
+    sources: Vec<Source>,
+) -> Result<Option<Vec<(i64, String, Value)>>, AppError> {
     // Shared with the scheduler's sync_all: a web sync never overlaps it.
     let guard = state.engine.try_lock_sync().ok_or_else(sync_busy)?;
     let engine = state.engine.clone();
@@ -1130,15 +1237,19 @@ fn running_json() -> Value {
 
 async fn list_sources(State(state): State<AppState>) -> Result<Json<Vec<SourceView>>, AppError> {
     let mut views = manage::list_views(&state.pool).await?;
-    let (_, _, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
+    let (_, _, next) =
+        schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     for v in &mut views {
-        v.next_sync_at = v.enabled.then(|| next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        v.next_sync_at = v
+            .enabled
+            .then(|| next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     }
     Ok(Json(views))
 }
 
 async fn sync_settings_json(state: &AppState) -> Result<Value, AppError> {
-    let (settings, last, next) = schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
+    let (settings, last, next) =
+        schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     Ok(json!({
         "settings": settings,
@@ -1247,7 +1358,10 @@ async fn create_source(
         };
     }
     let view = manage::view(&state.pool, id).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "source": view, "sync": sync }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "source": view, "sync": sync })),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1260,11 +1374,16 @@ struct UpdateSourceReq {
     category: Option<Option<String>>,
     #[serde(default)]
     enabled: Option<bool>,
+    /// A DESIGN.md palette hue, or `null` for the automatic colour; absent leaves it unchanged.
+    #[serde(default, with = "double_option")]
+    color: Option<Option<i64>>,
 }
 
 mod double_option {
     use serde::{Deserialize, Deserializer};
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
         Ok(Some(Option::deserialize(d)?))
     }
 }
@@ -1281,17 +1400,23 @@ async fn update_source(
         req.name.as_deref(),
         req.category.as_ref().map(|c| c.as_deref()),
         req.enabled,
+        req.color,
     )
     .await?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(manage::view(&state.pool, id).await?))
 }
 
-async fn delete_source(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
+async fn delete_source(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
     let (name, items) = manage::remove(&state.pool, id).await?;
     tracing::info!("source #{id} removed from the web UI ({items} items)");
     let _ = state.tx.send("refresh".into());
-    Ok(Json(json!({ "ok": true, "id": id, "name": name, "items_removed": items })))
+    Ok(Json(
+        json!({ "ok": true, "id": id, "name": name, "items_removed": items }),
+    ))
 }
 
 async fn sync_source(
@@ -1307,16 +1432,21 @@ async fn sync_source(
         Some(mut out) => out.pop().map(|r| r.2).unwrap_or(Value::Null),
         None => running_json(),
     };
-    Ok(Json(json!({ "source": manage::view(&state.pool, id).await?, "sync": sync })))
+    Ok(Json(
+        json!({ "source": manage::view(&state.pool, id).await?, "sync": sync }),
+    ))
 }
 
 async fn sync_all_sources(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let sources: Vec<Source> = sqlx::query_as("SELECT * FROM sources WHERE enabled = 1 ORDER BY id")
-        .fetch_all(&state.pool)
-        .await?;
+    let sources: Vec<Source> =
+        sqlx::query_as("SELECT * FROM sources WHERE enabled = 1 ORDER BY id")
+            .fetch_all(&state.pool)
+            .await?;
     let count = sources.len();
     let Some(out) = run_sync(&state, sources).await? else {
-        return Ok(Json(json!({ "status": "running", "sources": count, "results": [] })));
+        return Ok(Json(
+            json!({ "status": "running", "sources": count, "results": [] }),
+        ));
     };
     let mut totals = json!({ "new": 0, "updated": 0, "skipped": 0, "failed": 0, "errors": 0 });
     for (_, _, r) in &out {
@@ -1331,7 +1461,9 @@ async fn sync_all_sources(State(state): State<AppState>) -> Result<Json<Value>, 
         .into_iter()
         .map(|(id, name, sync)| json!({ "source_id": id, "name": name, "sync": sync }))
         .collect();
-    Ok(Json(json!({ "status": "done", "sources": count, "results": results, "totals": totals })))
+    Ok(Json(
+        json!({ "status": "done", "sources": count, "results": results, "totals": totals }),
+    ))
 }
 
 async fn list_categories(State(state): State<AppState>) -> Result<Json<Vec<Category>>, AppError> {
@@ -1382,8 +1514,13 @@ async fn list_notifications(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let status = q.status.as_deref().unwrap_or("all");
-    if !matches!(status, "all" | "pending" | "sending" | "sent" | "failed" | "skipped") {
-        return Err(AppError::bad("statut inconnu (all, pending, sent, failed, skipped)"));
+    if !matches!(
+        status,
+        "all" | "pending" | "sending" | "sent" | "failed" | "skipped"
+    ) {
+        return Err(AppError::bad(
+            "statut inconnu (all, pending, sent, failed, skipped)",
+        ));
     }
     let rows: Vec<Notification> = sqlx::query_as(
         "SELECT * FROM notifications WHERE (? = 'all' OR status = ?)
@@ -1402,7 +1539,9 @@ async fn test_notification(State(state): State<AppState>) -> Result<Json<Value>,
     match helix_ingest::send_now(&state.pool, &state.notifier, "test", &notice).await {
         Ok((id, delivery)) => {
             let _ = state.tx.send("refresh".into());
-            Ok(Json(json!({ "ok": true, "id": id, "channels": delivery.channels })))
+            Ok(Json(
+                json!({ "ok": true, "id": id, "channels": delivery.channels }),
+            ))
         }
         Err(e) => {
             let _ = state.tx.send("refresh".into());
@@ -1445,7 +1584,11 @@ async fn put_notification_settings(
     body: Result<Json<NotificationSettingsPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
     let Json(patch) = body.map_err(|_| AppError::bad("réglages invalides"))?;
-    let next = state.notifier.settings().patched(patch).map_err(AppError::bad)?;
+    let next = state
+        .notifier
+        .settings()
+        .patched(patch)
+        .map_err(AppError::bad)?;
     notifications::save_settings(&state.pool, &next).await?;
     state.notifier.apply_settings(&next);
     let _ = state.tx.send("refresh".into());
@@ -1458,7 +1601,9 @@ struct ActionRequest {
 }
 
 /// Next due date for "Reporter d'un jour": one day later, keeping the time
-/// of day, and always in the future.
+/// of day, and at least an hour ahead. The hour matters: the reminder key of
+/// the new due time is written now, and a due time a moment away would turn
+/// overdue (and push) before the next reminder cycle (#39).
 ///
 /// "One day" is a calendar day in the notifier timezone, not 24 h: across a
 /// DST change the local wall time (e.g. 09:00) stays the same.
@@ -1468,7 +1613,7 @@ fn postponed_due(due: Option<&str>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Da
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or(now);
     let mut next = add_local_day(base, tz);
-    while next <= now {
+    while next <= now + Duration::hours(1) {
         next = add_local_day(next, tz);
     }
     next
@@ -1495,7 +1640,9 @@ async fn notification_action(
         });
     }
     let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
-    let Some((task_id, action)) = notifications::redeem_action_token(&state.pool, &req.token).await? else {
+    let Some((task_id, action)) =
+        notifications::redeem_action_token(&state.pool, &req.token).await?
+    else {
         return Err(AppError {
             status: StatusCode::FORBIDDEN,
             message: "lien expiré ou déjà utilisé : ouvre Helix".into(),
@@ -1535,7 +1682,9 @@ async fn notification_action(
     cancel_pending_task_reminders(&state.pool, task_id).await?;
     tracing::info!("notification action {action} on task {task_id}");
     let _ = state.tx.send("refresh".into());
-    Ok(Json(json!({ "ok": true, "task_id": task_id, "message": message })))
+    Ok(Json(
+        json!({ "ok": true, "task_id": task_id, "message": message }),
+    ))
 }
 
 async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
@@ -1558,14 +1707,17 @@ async fn put_settings(
     let mut writes = Vec::with_capacity(body.len());
     for (k, v) in body {
         let v = if k == "sync_interval_minutes" {
-            let minutes = v
-                .as_i64()
-                .ok_or_else(|| AppError::bad("la fréquence de synchro doit être un nombre entier de minutes"))?;
+            let minutes = v.as_i64().ok_or_else(|| {
+                AppError::bad("la fréquence de synchro doit être un nombre entier de minutes")
+            })?;
             json!(helix_core::config::clamp_sync_interval(minutes))
         } else {
             v
         };
-        writes.push((k, serde_json::to_string(&v).unwrap_or_else(|_| "null".into())));
+        writes.push((
+            k,
+            serde_json::to_string(&v).unwrap_or_else(|_| "null".into()),
+        ));
     }
     for (k, text) in writes {
         db::set_setting(&state.pool, &k, &text).await?;
@@ -1615,8 +1767,14 @@ async fn calendar_feed(
     let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at")
         .fetch_all(&state.pool)
         .await?;
+    // A moved occurrence (`<master>#<stamp>`) is exported only while its master is live.
+    let live: std::collections::HashSet<String> = rows.iter().map(|e| e.uid.clone()).collect();
     let mut events = Vec::new();
     for e in rows {
+        let (master, moved) = helix_core::ics::split_moved_uid(&e.uid);
+        if moved.is_some() && !live.contains(master) {
+            continue;
+        }
         let Ok(start) = DateTime::parse_from_rfc3339(&e.start_at) else {
             continue;
         };
@@ -1624,6 +1782,7 @@ async fn calendar_feed(
             .end_at
             .as_deref()
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+        let excluded = helix_core::recurrence::parse_exdates(e.exdates.as_deref());
         events.push(helix_core::ics::IcsEvent {
             uid: e.uid,
             title: e.title,
@@ -1633,6 +1792,12 @@ async fn calendar_feed(
             end: end.map(|d| d.with_timezone(&Utc)),
             all_day: e.all_day != 0,
             rrule: e.rrule,
+            cancelled: false,
+            recurrence_id: None,
+            recurrence_is_date: false,
+            sequence: 0,
+            exdates: excluded.instants,
+            exdate_days: excluded.days,
         });
     }
     let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
@@ -1666,11 +1831,22 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
         notifier.clone(),
         tx.clone(),
     ));
-    let action_limiter =
-        Arc::new(RateLimiter::new(ACTION_RATE_PER_MINUTE, std::time::Duration::from_secs(60)));
+    let action_limiter = Arc::new(RateLimiter::new(
+        ACTION_RATE_PER_MINUTE,
+        std::time::Duration::from_secs(60),
+    ));
     let (shutdown, _) = watch::channel(false);
     let enrichment = Arc::new(enrichment::Enrichment::new(&cfg));
-    Ok(AppState { cfg, pool, tx, notifier, engine, action_limiter, shutdown: Arc::new(shutdown), enrichment })
+    Ok(AppState {
+        cfg,
+        pool,
+        tx,
+        notifier,
+        engine,
+        action_limiter,
+        shutdown: Arc::new(shutdown),
+        enrichment,
+    })
 }
 
 #[allow(dead_code)]
@@ -1698,6 +1874,14 @@ mod tests {
     }
 
     #[test]
+    fn postpone_never_lands_within_the_hour() {
+        // 11:00 today is only 30 min away: the postpone goes to tomorrow 11:00.
+        let now = utc("2026-11-29T10:30:00Z");
+        let next = postponed_due(Some("2026-11-28T11:00:00Z"), now, chrono_tz::UTC);
+        assert_eq!(next.to_rfc3339(), "2026-11-30T11:00:00+00:00");
+    }
+
+    #[test]
     fn postpone_keeps_time_and_lands_in_future() {
         let now = utc("2026-11-29T10:00:00Z");
         let tz = chrono_tz::UTC;
@@ -1713,13 +1897,25 @@ mod tests {
     fn postpone_keeps_local_wall_time_across_dst() {
         let tz = chrono_tz::Europe::Zurich;
         // Spring: 2026-03-28 09:00 CET (08:00Z) -> 2026-03-29 09:00 CEST (07:00Z).
-        let spring = postponed_due(Some("2026-03-28T08:00:00Z"), utc("2026-03-28T06:00:00Z"), tz);
+        let spring = postponed_due(
+            Some("2026-03-28T08:00:00Z"),
+            utc("2026-03-28T06:00:00Z"),
+            tz,
+        );
         assert_eq!(spring, utc("2026-03-29T07:00:00Z"));
         // Autumn: 2026-10-24 09:00 CEST (07:00Z) -> 2026-10-25 09:00 CET (08:00Z).
-        let autumn = postponed_due(Some("2026-10-24T07:00:00Z"), utc("2026-10-24T06:00:00Z"), tz);
+        let autumn = postponed_due(
+            Some("2026-10-24T07:00:00Z"),
+            utc("2026-10-24T06:00:00Z"),
+            tz,
+        );
         assert_eq!(autumn, utc("2026-10-25T08:00:00Z"));
         // 02:30 on 2026-03-29 does not exist in Zurich: moved to 03:30 CEST.
-        let gap = postponed_due(Some("2026-03-28T01:30:00Z"), utc("2026-03-28T00:00:00Z"), tz);
+        let gap = postponed_due(
+            Some("2026-03-28T01:30:00Z"),
+            utc("2026-03-28T00:00:00Z"),
+            tz,
+        );
         assert_eq!(gap, utc("2026-03-29T01:30:00Z"));
     }
 

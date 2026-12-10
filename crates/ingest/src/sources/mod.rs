@@ -8,7 +8,7 @@
 //!
 //! See `docs/ADDING-A-SOURCE.md` for the full walkthrough.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use helix_core::{config::Config, models::Source};
 
@@ -81,6 +81,25 @@ impl IncomingItem {
     }
 }
 
+/// Result of one fetch.
+///
+/// `items` is `None` when the server answered 304 Not Modified: the engine
+/// then leaves the stored items alone. `etag` / `last_modified` are the
+/// validators to send back next time. `complete` is false when part of the
+/// feed could not be read: the engine then removes nothing, since a missing
+/// entry is not proof that the event is gone.
+#[derive(Debug, Clone, Default)]
+pub struct Fetched {
+    pub items: Option<Vec<IncomingItem>>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub complete: bool,
+    /// Unreadable entries whose UID is known: their events are protected from removal.
+    pub keep: Vec<String>,
+    /// Number of unreadable entries, shown to the user after the sync.
+    pub unreadable: usize,
+}
+
 /// Contract every source implements.
 ///
 /// `kind()` must match the `kind` column stored in `sources` and the arm in
@@ -89,7 +108,7 @@ impl IncomingItem {
 #[async_trait::async_trait]
 pub trait SourceFetcher: Send + Sync {
     fn kind(&self) -> &'static str;
-    async fn fetch(&self) -> Result<Vec<IncomingItem>>;
+    async fn fetch(&self) -> Result<Fetched>;
 }
 
 /// Supported kinds, shown by `helix source kinds`.
@@ -114,7 +133,13 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
         .unwrap_or(chrono_tz::Europe::Zurich);
     match source.kind.as_str() {
         "local" => Ok(Box::new(LocalFolder::from_config(&source.config, tz)?)),
-        "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz, cfg.sources.allow_private_ics)?)),
+        "ics" => Ok(Box::new(IcsFeed::from_config(
+            &source.config,
+            tz,
+            cfg.sources.allow_private_ics,
+            source.http_etag.clone(),
+            source.http_last_modified.clone(),
+        )?)),
         other => bail!("source kind '{other}' is not implemented yet"),
     }
 }

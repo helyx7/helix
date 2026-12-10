@@ -1,4 +1,5 @@
 [Unit]
+OnFailure=helix-alert@%n.service
 Description=Helix : sauvegarde locale (SQLite + blobs)
 Documentation=https://github.com/helyx7/helix
 
@@ -6,6 +7,7 @@ Documentation=https://github.com/helyx7/helix
 Type=oneshot
 User=helix
 Group=helix
+Environment=HELIX_CONFIG=/srv/helix/config.toml
 Environment=HELIX_DATA_DIR=/srv/helix/data
 # Fichiers créés en 600/700 : la base et les blobs ne sont pas lisibles par les autres.
 UMask=0077
