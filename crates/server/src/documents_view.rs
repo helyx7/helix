@@ -9,13 +9,16 @@
 
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use ammonia::UrlRelative;
 use calamine::{Data, Reader};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use quick_xml::events::Event as XmlEvent;
 use quick_xml::Reader as XmlReader;
+use quick_xml::events::Event as XmlEvent;
 use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Largest file we will parse for a preview.
 pub const MAX_RENDER_BYTES: usize = 15 * 1024 * 1024;
@@ -25,8 +28,19 @@ pub const MAX_TEXT_BYTES: usize = 512 * 1024;
 pub const MAX_SHEET_ROWS: usize = 500;
 pub const MAX_SHEET_COLS: usize = 40;
 pub const MAX_SHEETS: usize = 8;
+/// Cells read from a spreadsheet (all sheets together) before we stop.
+pub const MAX_SHEET_CELLS: usize = 50_000;
 /// Word paragraphs and table rows kept in a preview.
 const MAX_DOCX_BLOCKS: usize = 5_000;
+/// Uncompressed size a zip-based document (docx, xlsx, ods) may expand to.
+/// Checked from the zip directory before any parser inflates an entry.
+pub const MAX_ZIP_UNCOMPRESSED: u64 = 50 * 1024 * 1024;
+/// Entries a zip-based document may hold.
+const MAX_ZIP_ENTRIES: usize = 5_000;
+/// Renders running at once. Each may hold tens of MB while parsing.
+pub const MAX_CONCURRENT_RENDERS: usize = 2;
+/// Shown when a file is too big to preview safely.
+pub const TOO_LARGE_NOTE: &str = "Fichier trop gros pour l’aperçu, télécharge-le.";
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct SheetView {
@@ -56,16 +70,49 @@ pub fn escape_html(text: &str) -> String {
 /// relative/`javascript:` links. Links open in a new tab without a referrer.
 pub fn sanitizer() -> ammonia::Builder<'static> {
     let tags: HashSet<&'static str> = [
-        "a", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote",
-        "pre", "code", "em", "strong", "del", "table", "thead", "tbody", "tr", "th", "td", "span",
-        "input", "div", "sup", "sub",
+        "a",
+        "p",
+        "br",
+        "hr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "ul",
+        "ol",
+        "li",
+        "blockquote",
+        "pre",
+        "code",
+        "em",
+        "strong",
+        "del",
+        "table",
+        "thead",
+        "tbody",
+        "tr",
+        "th",
+        "td",
+        "span",
+        "input",
+        "div",
+        "sup",
+        "sub",
     ]
     .into_iter()
     .collect();
     let mut builder = ammonia::Builder::default();
     builder
         .tags(tags)
-        .clean_content_tags(["script", "style", "iframe", "object", "embed", "svg", "math"].into_iter().collect())
+        .clean_content_tags(
+            [
+                "script", "style", "iframe", "object", "embed", "svg", "math",
+            ]
+            .into_iter()
+            .collect(),
+        )
         .url_schemes(["http", "https", "mailto"].into_iter().collect())
         .url_relative(UrlRelative::Deny)
         .link_rel(Some("noopener noreferrer nofollow"))
@@ -148,7 +195,9 @@ pub fn render_markdown(source: &str) -> String {
 /// Drop a leading `---` YAML frontmatter block (Obsidian properties).
 fn strip_frontmatter(source: &str) -> &str {
     let trimmed = source.trim_start_matches('\u{feff}');
-    let rest = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n"));
+    let rest = trimmed
+        .strip_prefix("---\n")
+        .or_else(|| trimmed.strip_prefix("---\r\n"));
     match rest.and_then(|rest| rest.find("\n---").map(|end| &rest[end + 4..])) {
         Some(after) => after.trim_start_matches(['\r', '\n']),
         None => trimmed,
@@ -202,52 +251,105 @@ pub fn csv_table(bytes: &[u8]) -> Result<SheetView, String> {
         .from_reader(Cursor::new(bytes));
     let mut rows = Vec::new();
     let mut truncated = false;
+    let mut cells_left = MAX_SHEET_CELLS;
     for record in reader.records() {
         let record = record.map_err(|e| format!("CSV illisible : {e}"))?;
-        if rows.len() >= MAX_SHEET_ROWS {
+        if rows.len() >= MAX_SHEET_ROWS || cells_left == 0 {
             truncated = true;
             break;
         }
-        let row: Vec<String> = record.iter().take(MAX_SHEET_COLS).map(str::to_string).collect();
+        let row: Vec<String> = record
+            .iter()
+            .take(MAX_SHEET_COLS.min(cells_left))
+            .map(str::to_string)
+            .collect();
+        cells_left -= row.len();
         rows.push(row);
     }
-    Ok(SheetView { name: "Feuille 1".into(), rows, truncated })
+    Ok(SheetView {
+        name: "Feuille 1".into(),
+        rows,
+        truncated,
+    })
 }
 
-/// Read an .xlsx workbook: first `MAX_SHEETS` sheets, capped rows and columns.
+/// Read a spreadsheet (xlsx, xlsm, xlsb, xls, ods): first `MAX_SHEETS` sheets,
+/// capped rows, columns and total cells. Stops reading once the cell budget is spent.
 pub fn xlsx_tables(bytes: &[u8]) -> Result<Vec<SheetView>, String> {
+    check_zip_budget(bytes)?;
     let mut workbook = calamine::open_workbook_auto_from_rs(Cursor::new(bytes))
         .map_err(|e| format!("Classeur illisible : {e}"))?;
     let names: Vec<String> = workbook.sheet_names().to_vec();
     let mut sheets = Vec::new();
+    let mut cells_left = MAX_SHEET_CELLS;
     for name in names.into_iter().take(MAX_SHEETS) {
+        if cells_left == 0 {
+            sheets.push(SheetView {
+                name,
+                rows: Vec::new(),
+                truncated: true,
+            });
+            continue;
+        }
         let range = workbook
             .worksheet_range(&name)
             .map_err(|e| format!("Feuille illisible : {e}"))?;
         let mut rows = Vec::new();
         let mut truncated = false;
         for row in range.rows() {
-            if rows.len() >= MAX_SHEET_ROWS {
+            if rows.len() >= MAX_SHEET_ROWS || cells_left == 0 {
                 truncated = true;
                 break;
             }
             let cells: Vec<String> = row
                 .iter()
-                .take(MAX_SHEET_COLS)
+                .take(MAX_SHEET_COLS.min(cells_left))
                 .map(|cell| match cell {
                     Data::Empty => String::new(),
                     other => other.to_string(),
                 })
                 .collect();
+            cells_left -= cells.len();
             rows.push(cells);
         }
-        sheets.push(SheetView { name, rows, truncated });
+        sheets.push(SheetView {
+            name,
+            rows,
+            truncated,
+        });
     }
     Ok(sheets)
 }
 
+/// Refuse a zip-based document whose entries would expand past `MAX_ZIP_UNCOMPRESSED`.
+/// Reads only the zip directory (sizes are declared there), so no entry is inflated.
+/// Files that are not zips pass through; their own parser reports the error.
+pub fn check_zip_budget(bytes: &[u8]) -> Result<(), String> {
+    if !bytes.starts_with(b"PK\x03\x04") {
+        return Ok(());
+    }
+    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+        return Ok(());
+    };
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(TOO_LARGE_NOTE.into());
+    }
+    let mut total: u64 = 0;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index_raw(index)
+            .map_err(|e| format!("Document illisible : {e}"))?;
+        total = total.saturating_add(entry.size());
+        if total > MAX_ZIP_UNCOMPRESSED {
+            return Err(TOO_LARGE_NOTE.into());
+        }
+    }
+    Ok(())
+}
+
 /// Turn a .docx into sanitized HTML: headings, paragraphs, lists and tables.
 pub fn docx_html(bytes: &[u8]) -> Result<String, String> {
+    check_zip_budget(bytes)?;
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("Document Word illisible : {e}"))?;
     let mut xml = String::new();
@@ -265,6 +367,14 @@ pub fn docx_html(bytes: &[u8]) -> Result<String, String> {
     Ok(sanitize_html(&html))
 }
 
+/// Rows and the cell being filled, for one `w:tbl`. Tables nest, so each has its own buffer.
+#[derive(Default)]
+struct TableBuf {
+    rows: Vec<Vec<String>>,
+    row: Vec<String>,
+    cell: Option<String>,
+}
+
 /// Convert the body of `word/document.xml` to HTML (not sanitized: the caller does it).
 fn docx_xml_to_html(xml: &str) -> Result<String, String> {
     let mut reader = XmlReader::from_str(xml);
@@ -274,11 +384,8 @@ fn docx_xml_to_html(xml: &str) -> Result<String, String> {
     let mut para_text = String::new();
     let mut para_style = String::new();
     let mut para_list = false;
-    // Table state (tables can nest paragraphs; cells collect their text).
-    let mut table_depth = 0usize;
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut cell: Option<String> = None;
-    let mut row: Vec<String> = Vec::new();
+    // Open tables, innermost last.
+    let mut tables: Vec<TableBuf> = Vec::new();
     let mut in_text = false;
 
     loop {
@@ -297,9 +404,17 @@ fn docx_xml_to_html(xml: &str) -> Result<String, String> {
                     }
                 }
                 "numPr" => para_list = true,
-                "tbl" => table_depth += 1,
-                "tr" => row.clear(),
-                "tc" => cell = Some(String::new()),
+                "tbl" => tables.push(TableBuf::default()),
+                "tr" => {
+                    if let Some(table) = tables.last_mut() {
+                        table.row.clear();
+                    }
+                }
+                "tc" => {
+                    if let Some(table) = tables.last_mut() {
+                        table.cell = Some(String::new());
+                    }
+                }
                 "t" => in_text = true,
                 "tab" => para_text.push('\t'),
                 "br" | "cr" => para_text.push('\n'),
@@ -308,7 +423,8 @@ fn docx_xml_to_html(xml: &str) -> Result<String, String> {
             Ok(XmlEvent::Text(t)) => {
                 if in_text {
                     let raw = t.into_inner();
-                    let text = quick_xml::escape::unescape(&raw).map_err(|e| format!("Document Word illisible : {e}"))?;
+                    let text = quick_xml::escape::unescape(&raw)
+                        .map_err(|e| format!("Document Word illisible : {e}"))?;
                     para_text.push_str(&text);
                 }
             }
@@ -330,34 +446,55 @@ fn docx_xml_to_html(xml: &str) -> Result<String, String> {
             }
             Ok(XmlEvent::End(e)) => match e.local_name().as_ref() {
                 "t" => in_text = false,
-                "p" => {
-                    if let Some(buf) = cell.as_mut() {
-                        if !buf.is_empty() {
-                            buf.push('\n');
+                "p" => match tables.last_mut() {
+                    Some(table) => {
+                        if let Some(buf) = table.cell.as_mut() {
+                            if !buf.is_empty() {
+                                buf.push('\n');
+                            }
+                            buf.push_str(&para_text);
                         }
-                        buf.push_str(&para_text);
-                    } else if table_depth == 0 {
+                    }
+                    None => {
                         blocks += 1;
                         if blocks > MAX_DOCX_BLOCKS {
                             break;
                         }
                         out.push_str(&paragraph_html(&para_style, para_list, &para_text));
                     }
-                }
+                },
                 "tc" => {
-                    row.push(cell.take().unwrap_or_default());
+                    if let Some(table) = tables.last_mut() {
+                        let cell = table.cell.take().unwrap_or_default();
+                        table.row.push(cell);
+                    }
                 }
                 "tr" => {
-                    if rows.len() < MAX_DOCX_BLOCKS {
-                        rows.push(std::mem::take(&mut row));
+                    if let Some(table) = tables.last_mut() {
+                        let row = std::mem::take(&mut table.row);
+                        if table.rows.len() < MAX_DOCX_BLOCKS {
+                            table.rows.push(row);
+                        }
                     }
                 }
                 "tbl" => {
-                    table_depth = table_depth.saturating_sub(1);
-                    if table_depth == 0 {
-                        blocks += 1;
-                        out.push_str(&table_html(&rows));
-                        rows.clear();
+                    let Some(done) = tables.pop() else { continue };
+                    match tables.last_mut() {
+                        // Nested table: flatten it into the enclosing cell as text lines.
+                        Some(parent) => {
+                            if let Some(buf) = parent.cell.as_mut() {
+                                if !buf.is_empty() {
+                                    buf.push('\n');
+                                }
+                                let flat: Vec<String> =
+                                    done.rows.iter().map(|row| row.join(" | ")).collect();
+                                buf.push_str(&flat.join("\n"));
+                            }
+                        }
+                        None => {
+                            blocks += 1;
+                            out.push_str(&table_html(&done.rows));
+                        }
                     }
                 }
                 _ => {}
@@ -373,7 +510,11 @@ fn attr(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<Strin
         .attributes()
         .flatten()
         .find(|a| a.key.local_name().as_ref() == name)
-        .and_then(|a| quick_xml::escape::unescape(&a.value).ok().map(|v| v.into_owned()))
+        .and_then(|a| {
+            quick_xml::escape::unescape(&a.value)
+                .ok()
+                .map(|v| v.into_owned())
+        })
 }
 
 fn paragraph_html(style: &str, list: bool, text: &str) -> String {
@@ -402,7 +543,10 @@ fn table_html(rows: &[Vec<String>]) -> String {
         out.push_str("<tr>");
         for cell in row {
             let tag = if index == 0 { "th" } else { "td" };
-            out.push_str(&format!("<{tag}>{}</{tag}>", escape_html(cell).replace('\n', "<br>")));
+            out.push_str(&format!(
+                "<{tag}>{}</{tag}>",
+                escape_html(cell).replace('\n', "<br>")
+            ));
         }
         out.push_str("</tr>");
     }
@@ -412,11 +556,14 @@ fn table_html(rows: &[Vec<String>]) -> String {
 
 /// Which preview a document gets, from its name first, then its MIME type.
 pub fn view_kind(title: &str, mime: &str) -> &'static str {
-    let ext = title.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+    let ext = title
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
     match ext.as_str() {
         "md" | "markdown" => "markdown",
         "docx" => "docx",
-        "xlsx" | "xlsm" => "xlsx",
+        "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => "xlsx",
         "csv" | "tsv" => "csv",
         "pdf" => "pdf",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp" => "image",
@@ -435,9 +582,17 @@ pub fn view_kind(title: &str, mime: &str) -> &'static str {
 
 /// Files a browser could run if opened directly from this origin.
 pub fn is_active_content(title: &str, mime: &str) -> bool {
-    let ext = title.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "html" | "htm" | "xhtml" | "xml" | "svg" | "svgz")
-        || matches!(mime, "text/html" | "application/xhtml+xml" | "image/svg+xml" | "text/xml" | "application/xml")
+    let ext = title
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "html" | "htm" | "xhtml" | "xml" | "svg" | "svgz"
+    ) || matches!(
+        mime,
+        "text/html" | "application/xhtml+xml" | "image/svg+xml" | "text/xml" | "application/xml"
+    )
 }
 
 /// Render one document for the viewer. Runs on a blocking thread; the caller sets the timeout.
@@ -468,6 +623,54 @@ pub fn render(kind: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
     }
 }
 
+/// Shared render slots: parsing is CPU-heavy, so only `MAX_CONCURRENT_RENDERS` run at once.
+static RENDER_SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+/// Wait up to `wait` for a render slot. `None` means the server is busy.
+pub async fn render_slot(wait: Duration) -> Option<OwnedSemaphorePermit> {
+    let slots = RENDER_SLOTS
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_RENDERS)))
+        .clone();
+    acquire_within(slots, wait).await
+}
+
+async fn acquire_within(slots: Arc<Semaphore>, wait: Duration) -> Option<OwnedSemaphorePermit> {
+    tokio::time::timeout(wait, slots.acquire_owned())
+        .await
+        .ok()?
+        .ok()
+}
+
+/// `Content-Disposition` value: an ASCII `filename=` fallback (no CR, LF, quotes or
+/// backslashes; other non-ASCII becomes `_`) and an RFC 5987 `filename*=UTF-8''…`.
+pub fn content_disposition(disposition: &str, title: &str) -> String {
+    let mut fallback: String = title
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '"' | '\\'))
+        .map(|c| {
+            if c.is_ascii() && !c.is_ascii_control() {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if fallback.trim().is_empty() {
+        fallback = "document".into();
+    }
+    let encoded: String = title
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,7 +693,10 @@ mod tests {
         assert!(!lower.contains("onerror"), "{html}");
         assert!(!lower.contains("onclick"), "{html}");
         assert!(!lower.contains("javascript:"), "{html}");
-        assert!(!lower.contains("../secret.md"), "relative link kept: {html}");
+        assert!(
+            !lower.contains("../secret.md"),
+            "relative link kept: {html}"
+        );
         assert!(lower.contains("https://example.org"), "{html}");
         assert!(html.contains("<h1>Titre</h1>"), "{html}");
     }
@@ -516,7 +722,8 @@ mod tests {
 
     #[test]
     fn sanitizer_blocks_script_and_handlers_directly() {
-        let html = sanitize_html("<p onclick=x>ok</p><script>bad()</script><a href='javascript:1'>l</a>");
+        let html =
+            sanitize_html("<p onclick=x>ok</p><script>bad()</script><a href='javascript:1'>l</a>");
         assert!(html.contains("<p>ok</p>"), "{html}");
         assert!(!html.contains("script"), "{html}");
         assert!(!html.contains("javascript"), "{html}");
@@ -577,7 +784,8 @@ mod tests {
         let mut buffer = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut buffer);
-            zip.start_file("other.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.start_file("other.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
             zip.finish().unwrap();
         }
         assert!(docx_html(&buffer.into_inner()).is_err());
@@ -586,10 +794,22 @@ mod tests {
     fn xlsx_bytes(sheet_xml: &str) -> Vec<u8> {
         use std::io::Write;
         let parts = [
-            ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#),
-            ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#),
-            ("xl/workbook.xml", r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Notes" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
-            ("xl/_rels/workbook.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#),
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Notes" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
             ("xl/worksheets/sheet1.xml", sheet_xml),
         ];
         let mut buffer = Cursor::new(Vec::new());
@@ -614,8 +834,14 @@ mod tests {
         let sheets = xlsx_tables(&xlsx_bytes(sheet)).unwrap();
         assert_eq!(sheets.len(), 1);
         assert_eq!(sheets[0].name, "Notes");
-        assert_eq!(sheets[0].rows[0], vec!["Nom".to_string(), "12.5".to_string()]);
-        assert_eq!(sheets[0].rows[1][0], "<script>x</script>", "cell text stays plain text");
+        assert_eq!(
+            sheets[0].rows[0],
+            vec!["Nom".to_string(), "12.5".to_string()]
+        );
+        assert_eq!(
+            sheets[0].rows[1][0], "<script>x</script>",
+            "cell text stays plain text"
+        );
         assert!(!sheets[0].truncated);
     }
 
@@ -639,5 +865,116 @@ mod tests {
         let (text, truncated) = text_preview(&big);
         assert!(truncated);
         assert_eq!(text.len(), MAX_TEXT_BYTES);
+    }
+
+    /// A zip whose one entry inflates to just over the budget but compresses to a few KB.
+    fn zip_bomb() -> Vec<u8> {
+        use std::io::Write;
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("word/document.xml", options).unwrap();
+            let zeros = vec![0u8; 1024 * 1024];
+            for _ in 0..(MAX_ZIP_UNCOMPRESSED / (1024 * 1024) + 1) {
+                zip.write_all(&zeros).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buffer.into_inner()
+    }
+
+    #[test]
+    fn zip_bomb_is_refused_before_parsing() {
+        let bomb = zip_bomb();
+        assert!(
+            bomb.len() < 1024 * 1024,
+            "crafted bomb should be small: {}",
+            bomb.len()
+        );
+        assert_eq!(check_zip_budget(&bomb).unwrap_err(), TOO_LARGE_NOTE);
+        assert_eq!(docx_html(&bomb).unwrap_err(), TOO_LARGE_NOTE);
+        assert_eq!(xlsx_tables(&bomb).unwrap_err(), TOO_LARGE_NOTE);
+    }
+
+    #[test]
+    fn normal_zip_documents_pass_the_budget() {
+        let docx = docx_bytes(
+            "<w:document><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>",
+        );
+        assert!(check_zip_budget(&docx).is_ok());
+        assert!(check_zip_budget(b"plain text, not a zip").is_ok());
+    }
+
+    #[test]
+    fn content_disposition_is_ascii_safe_and_keeps_the_utf8_name() {
+        let value = content_disposition("inline", "Rapport é\r\nSet-Cookie: x \"q\".md");
+        assert!(
+            value.is_ascii() && !value.contains('\r') && !value.contains('\n'),
+            "{value}"
+        );
+        assert!(
+            value.starts_with("inline; filename=\"Rapport _Set-Cookie: x q.md\"; "),
+            "{value}"
+        );
+        assert!(
+            value
+                .ends_with("filename*=UTF-8''Rapport%20%C3%A9%0D%0ASet-Cookie%3A%20x%20%22q%22.md"),
+            "{value}"
+        );
+        assert_eq!(
+            content_disposition("attachment", "\r\n"),
+            "attachment; filename=\"document\"; filename*=UTF-8''%0D%0A"
+        );
+    }
+
+    #[tokio::test]
+    async fn render_slots_are_bounded_and_released() {
+        let slots = Arc::new(Semaphore::new(2));
+        let first = acquire_within(slots.clone(), Duration::from_millis(20))
+            .await
+            .unwrap();
+        let second = acquire_within(slots.clone(), Duration::from_millis(20))
+            .await
+            .unwrap();
+        assert!(
+            acquire_within(slots.clone(), Duration::from_millis(20))
+                .await
+                .is_none()
+        );
+        drop(first);
+        assert!(
+            acquire_within(slots, Duration::from_millis(20))
+                .await
+                .is_some()
+        );
+        drop(second);
+    }
+
+    #[test]
+    fn legacy_and_open_spreadsheets_use_the_table_viewer() {
+        assert_eq!(view_kind("bilan.xls", ""), "xlsx");
+        assert_eq!(view_kind("bilan.ODS", ""), "xlsx");
+        assert_eq!(view_kind("bilan.xlsb", ""), "xlsx");
+        assert_eq!(view_kind("bilan.xlsx", ""), "xlsx");
+    }
+
+    #[test]
+    fn nested_table_rows_stay_in_their_own_table() {
+        let xml = r#"<w:document><w:body><w:tbl>
+            <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Y</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            </w:tc></w:tr>
+            <w:tr><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl><w:p><w:r><w:t>Fin</w:t></w:r></w:p></w:body></w:document>"#;
+        let html = docx_xml_to_html(xml).unwrap();
+        assert!(html.contains("<tr><th>A<br>X | Y</th></tr>"), "{html}");
+        assert!(html.contains("<tr><td>B</td><td>C</td></tr>"), "{html}");
+        assert!(
+            !html.contains("<th>X</th>") && !html.contains("<td>X</td>"),
+            "{html}"
+        );
+        assert!(html.ends_with("<p>Fin</p>"), "{html}");
     }
 }
