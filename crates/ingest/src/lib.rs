@@ -315,14 +315,20 @@ impl Engine {
 
         if let Some(uid) = &item.event_uid {
             if let Some(start_at) = &start {
+                // The ICS source carries RRULE in `raw` (sources never touch SQL).
+                let rrule = item
+                    .raw
+                    .as_deref()
+                    .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
+                    .and_then(|v| v["rrule"].as_str().map(String::from));
                 sqlx::query(
                     "INSERT INTO events
-                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
                      description = excluded.description, start_at = excluded.start_at,
                      end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
-                     category = excluded.category, labels = excluded.labels",
+                     category = excluded.category, labels = excluded.labels, rrule = excluded.rrule",
                 )
                 .bind(id)
                 .bind(uid)
@@ -334,6 +340,7 @@ impl Engine {
                 .bind(&item.location)
                 .bind(&category)
                 .bind(&labels)
+                .bind(&rrule)
                 .execute(&self.pool)
                 .await?;
             }
@@ -562,6 +569,19 @@ mod trash_sync_tests {
         let mut item = IncomingItem::new("as-1", "assignment", title);
         item.due_at = Some(Utc.with_ymd_and_hms(2026, 5, 2, 8, 0, 0).unwrap());
         item
+    }
+
+    #[tokio::test]
+    async fn synced_rrule_is_stored_and_cleared() {
+        let (engine, source) = engine().await;
+        let mut item = event("Cours");
+        item.raw = Some(r#"{"rrule":"FREQ=WEEKLY;COUNT=3"}"#.into());
+        engine.upsert(&source, item).await.unwrap();
+        let rrule = || sqlx::query_as::<_, (Option<String>,)>("SELECT rrule FROM events").fetch_one(&engine.pool);
+        assert_eq!(rrule().await.unwrap().0.as_deref(), Some("FREQ=WEEKLY;COUNT=3"));
+        // Rule removed from the feed: the event becomes single again.
+        engine.upsert(&source, event("Cours")).await.unwrap();
+        assert_eq!(rrule().await.unwrap().0, None);
     }
 
     #[tokio::test]
