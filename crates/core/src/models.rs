@@ -114,6 +114,14 @@ pub struct Event {
     pub updated_at: Option<String>,
     pub trashed_at: Option<String>,
     pub archived: i64,
+    /// Filled by the event queries only (absent from `SELECT *`): the source
+    /// of the event's item, `None` for manual events.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub source_id: Option<i64>,
+    #[sqlx(default)]
+    #[serde(default)]
+    pub source_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
