@@ -1158,15 +1158,16 @@ async fn document_view(
             json!({ "kind": kind, "note": documents_view::TOO_LARGE_NOTE }),
         ));
     }
-    let bytes = match tokio::fs::read(&path).await {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
-        Err(e) => return Err(AppError::internal(format!("{}: {e}", path.display()))),
-    };
+    // Take a render slot before loading the file, so waiting requests do not hold blobs in memory.
     let Some(permit) = documents_view::render_slot(std::time::Duration::from_secs(5)).await else {
         return Err(AppError::unavailable(
             "Aperçu occupé. Réessaie dans un instant.",
         ));
+    };
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
+        Err(e) => return Err(AppError::internal(format!("{}: {e}", path.display()))),
     };
     let kind_owned = kind.to_string();
     let rendered = tokio::time::timeout(
