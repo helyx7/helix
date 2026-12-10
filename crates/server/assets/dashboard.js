@@ -645,11 +645,9 @@
     return task.status === "open" && task.due_at && new Date(task.due_at).getTime() < Date.now();
   }
 
-  // view=all returns every done task; the lists only keep those finished in the last 24 h (older ones live in the Corbeille).
-  async function recentTasks() {
-    const tasks = await api("/api/tasks?view=all&recent_done=true");
-    const limit = Date.now() - 24 * 3600 * 1000;
-    return tasks.filter((task) => task.status !== "done" || !task.done_at || new Date(task.done_at).getTime() >= limit);
+  // The API keeps only done tasks finished in the last 24 h (older ones live in the Corbeille).
+  function recentTasks() {
+    return api("/api/tasks?view=all&recent_done=true");
   }
 
   function sameDay(a, b) {

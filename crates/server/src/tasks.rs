@@ -352,6 +352,11 @@ fn status_filter(q: &TaskQuery) -> Result<String, AppError> {
             "done" => "status = 'done'".into(),
             "dismissed" => "status = 'dismissed'".into(),
             "history" => "status IN ('done', 'dismissed')".into(),
+            // With recent_done, done tasks older than the window stay in the Corbeille.
+            "all" if q.recent_done => format!(
+                "(status <> 'done' OR julianday(done_at) >= julianday('now', '-{} hours'))",
+                helix_core::trash::RECENT_DONE_HOURS
+            ),
             "all" => "1 = 1".into(),
             _ => return Err(AppError::bad("filtre de tâches invalide")),
         });

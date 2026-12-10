@@ -1319,3 +1319,113 @@ async fn monthly_anchor_follows_due_changes_and_old_rows_are_backfilled() {
         "the 31st comes back after February"
     );
 }
+
+#[tokio::test]
+async fn delete_for_good_only_accepts_items_in_the_trash_archive_or_done() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    sqlx::query(
+        "INSERT INTO tasks (id, title, origin, status) VALUES
+         (800, 'Active', 'manual', 'open'), (801, 'Trashed', 'manual', 'open'), (802, 'Done', 'manual', 'done')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET trashed_at = '2026-12-01T00:00:00Z' WHERE id = 801")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO events (id, uid, title, start_at, end_at, manual) VALUES
+         (810, 'manual-810', 'Active', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 1),
+         (811, 'manual-811', 'Archived', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 1),
+         (812, 'manual-812', 'Trashed', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE events SET archived = 1 WHERE id = 811")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE events SET trashed_at = '2026-12-01T00:00:00Z' WHERE id = 812")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // Items that are neither in the trash, archived nor done are refused and kept.
+    assert_eq!(
+        app.call("DELETE", "/api/trash/task/800", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        app.call("DELETE", "/api/trash/event/810", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE id = 800")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE id = 810")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
+
+    // Trashed, archived and done items can still go for good.
+    app.ok("DELETE", "/api/trash/task/801", None).await;
+    app.ok("DELETE", "/api/trash/task/802", None).await;
+    app.ok("DELETE", "/api/trash/event/811", None).await;
+    app.ok("DELETE", "/api/trash/event/812", None).await;
+    let gone: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks WHERE id IN (801, 802)")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(gone, 0);
+
+    // An active item works once it is trashed first.
+    app.ok("DELETE", "/api/tasks/800", None).await;
+    app.ok("DELETE", "/api/trash/task/800", None).await;
+    assert_eq!(
+        app.call("DELETE", "/api/trash/task/999", None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn task_list_view_all_honours_recent_done() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let now = Utc::now();
+    sqlx::query(
+        "INSERT INTO tasks (id, title, origin, status, done_at) VALUES
+         (900, 'Ouverte', 'manual', 'open', NULL),
+         (901, 'Finie il y a deux jours', 'manual', 'done', ?),
+         (902, 'Finie à l’instant', 'manual', 'done', ?)",
+    )
+    .bind((now - Duration::days(2)).to_rfc3339())
+    .bind(now.to_rfc3339())
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+
+    let mut recent = ids(&app
+        .ok("GET", "/api/tasks?view=all&recent_done=true", None)
+        .await);
+    recent.sort();
+    assert_eq!(
+        recent,
+        vec![900, 902],
+        "old done tasks stay in the Corbeille"
+    );
+
+    let mut everything = ids(&app.ok("GET", "/api/tasks?view=all", None).await);
+    everything.sort();
+    assert_eq!(
+        everything,
+        vec![900, 901, 902],
+        "without recent_done nothing changes"
+    );
+}
