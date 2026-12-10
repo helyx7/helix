@@ -26,7 +26,9 @@ pub struct Fetched {
 - **conditionnel si possible** : si le serveur répond `304 Not Modified`, renvoyer
   `items: None` (le moteur ne touche à rien et ne supprime rien). Sinon renvoyer
   `ETag` / `Last-Modified` pour la prochaine fois, stockés dans `sources`
-  (`http_etag`, `http_last_modified`) seulement si la synchro s'est bien passée ;
+  (`http_etag`, `http_last_modified`) seulement si la synchro s'est bien passée.
+  Une correction du parseur ne s'applique pas à un flux inchangé (304) : vider
+  ces deux champs, sinon elle attend la prochaine modification du flux ;
 - **borné** : timeout sur chaque requête réseau ;
 - **tolérant** : ignorer un élément invalide plutôt que faire échouer tout le
   lot (logger un `warn`).
