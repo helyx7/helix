@@ -105,6 +105,17 @@ impl Raw {
     }
 }
 
+/// A moved occurrence is kept as `<master>#<original start>` (see `parse`): split it back.
+fn split_moved_uid(uid: &str) -> (&str, Option<DateTime<Utc>>) {
+    match uid.split_once('#') {
+        Some((master, stamp)) if !master.is_empty() => match NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ") {
+            Ok(naive) => (master, Some(Utc.from_utc_datetime(&naive))),
+            Err(_) => (uid, None),
+        },
+        _ => (uid, None),
+    }
+}
+
 /// The series' local start time on `day`, in UTC (`None` if that local time does not exist).
 fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTime<Utc>> {
     let time = start.with_timezone(&tz).time();
@@ -506,7 +517,8 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     s.push_str(&fold(&format!("X-WR-CALNAME:{}", escape(name))));
     for e in events {
         s.push_str("BEGIN:VEVENT\r\n");
-        let uid = sanitize_token(&e.uid, |c| c.is_ascii_graphic() && !matches!(c, ';' | ',' | ':' | '"'));
+        let (master, moved_from) = split_moved_uid(&e.uid);
+        let uid = sanitize_token(master, |c| c.is_ascii_graphic() && !matches!(c, ';' | ',' | ':' | '"'));
         s.push_str(&fold(&format!("UID:{}", if uid.is_empty() { "helix-event".into() } else { uid })));
         s.push_str(&fold(&format!(
             "DTSTAMP:{}",
@@ -521,6 +533,14 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             s.push_str(&fold(&format!("DTSTART:{}", e.start.format("%Y%m%dT%H%M%SZ"))));
             if let Some(end) = e.end {
                 s.push_str(&fold(&format!("DTEND:{}", end.format("%Y%m%dT%H%M%SZ"))));
+            }
+        }
+        // A moved occurrence is linked to its series: same UID, plus the slot it moved from.
+        if let Some(original) = e.recurrence_id.or(moved_from) {
+            if e.all_day {
+                s.push_str(&fold(&format!("RECURRENCE-ID;VALUE=DATE:{}", original.with_timezone(&tz).format("%Y%m%d"))));
+            } else {
+                s.push_str(&fold(&format!("RECURRENCE-ID:{}", original.format("%Y%m%dT%H%M%SZ"))));
             }
         }
         s.push_str(&fold(&format!("SUMMARY:{}", escape(&e.title))));
@@ -831,6 +851,44 @@ mod tests {
         let e = parse(input, santiago).events.remove(0);
         assert_eq!(e.start, start);
         assert_eq!(e.end, start.checked_add_signed(Duration::days(1)));
+    }
+
+    #[test]
+    fn moved_occurrence_round_trips_under_its_series() {
+        let tz = chrono_tz::Europe::Zurich;
+        let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let master = IcsEvent {
+            uid: "series".into(),
+            title: "Cours".into(),
+            description: None,
+            location: None,
+            start: at(1, 8),
+            end: Some(at(1, 9)),
+            all_day: false,
+            rrule: Some("FREQ=WEEKLY".into()),
+            cancelled: false,
+            recurrence_id: None,
+            exdate_days: vec![],
+            exdates: vec![],
+        };
+        // The 7 Dec 08:00 slot was moved to 10:00.
+        let moved = IcsEvent {
+            uid: "series#20261207T080000Z".into(),
+            title: "Cours déplacé".into(),
+            start: at(7, 10),
+            end: Some(at(7, 11)),
+            recurrence_id: None,
+            ..master.clone()
+        };
+        let out = calendar("Test", &[master, moved], tz);
+        assert_eq!(out.matches("UID:series\r\n").count(), 2, "{out}");
+        assert!(out.contains("RECURRENCE-ID:20261207T080000Z\r\n"), "{out}");
+
+        let back = parse(&out, tz).events;
+        let master = back.iter().find(|e| e.uid == "series").expect("master");
+        assert_eq!(master.exdates, vec![at(7, 8)]);
+        let moved = back.iter().find(|e| e.uid == "series#20261207T080000Z").expect("moved event");
+        assert_eq!((moved.title.as_str(), moved.start, moved.end), ("Cours déplacé", at(7, 10), Some(at(7, 11))));
     }
 
     #[test]
