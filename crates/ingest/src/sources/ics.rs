@@ -266,8 +266,7 @@ impl SourceFetcher for IcsFeed {
         let mut out = Vec::with_capacity(events.len());
         // Cancelled events are left out: the engine then removes them like
         // any future event that vanished from the feed.
-        // shortcut: moved/changed single occurrences are ignored (series shows its original time), upgrade when a real iCalendar library handles RECURRENCE-ID/EXDATE.
-        for ev in events.into_iter().filter(|e| !e.cancelled && e.recurrence_id.is_none()) {
+        for ev in events.into_iter().filter(|e| !e.cancelled) {
             let mut item = IncomingItem::new(ev.uid.clone(), "event", ev.title);
             item.body_md = ev.description;
             item.start_at = Some(ev.start);

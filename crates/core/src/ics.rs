@@ -70,6 +70,10 @@ impl Raw {
     }
 }
 
+/// Events of a feed. An occurrence override (`RECURRENCE-ID`) is left out when
+/// its series master (same UID, no `RECURRENCE-ID`) is in the same feed: the
+/// master's RRULE already shows the series, and the override would duplicate
+/// it. Without a master the override is kept as a normal event.
 pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
     let unfolded = input
         .replace("\r\n ", "")
@@ -79,6 +83,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
         .replace("\n\t", "");
 
     let mut out = Vec::new();
+    let mut masters = std::collections::HashSet::new();
     let mut cur: Option<Raw> = None;
     for line in unfolded.lines() {
         let line = line.trim_end_matches('\r');
@@ -86,6 +91,10 @@ pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
             cur = Some(Raw::default());
         } else if line.eq_ignore_ascii_case("END:VEVENT") {
             if let Some(raw) = cur.take() {
+                // Recorded even if the master itself is unreadable: its series still exists.
+                if raw.recurrence_id.is_none() {
+                    masters.extend(raw.uid.clone());
+                }
                 if let Some(ev) = raw.into_event(default_tz) {
                     out.push(ev);
                 }
@@ -96,6 +105,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
             }
         }
     }
+    out.retain(|e| e.recurrence_id.is_none() || !masters.contains(&e.uid));
     out
 }
 
@@ -287,10 +297,17 @@ mod tests {
     fn reads_recurrence_override_apart_from_master() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC);
-        assert_eq!(evs.len(), 2);
+        assert_eq!(evs.len(), 1, "the override is dropped, the master keeps its RRULE");
         assert_eq!(evs[0].rrule.as_deref(), Some("FREQ=WEEKLY"));
         assert_eq!(evs[0].recurrence_id, None);
-        assert_eq!(evs[1].recurrence_id.as_deref(), Some("20261202T090000"));
+    }
+
+    #[test]
+    fn override_without_master_is_kept_as_an_event() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC);
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].recurrence_id.as_deref(), Some("20261202T090000"));
     }
 
     #[test]
