@@ -24,8 +24,13 @@ if [ "$MODE" = "system" ]; then
   if ! id helix >/dev/null 2>&1; then
     sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helix
   fi
-  sudo install -d -o helix -g helix "$DATA"
+  # /srv/helix belongs to root: the hub may write data/ and config.toml, not replace
+  # the directory's contents (secrets, restic). Safe on an existing install: the
+  # owner and mode of the parent are fixed, its contents are left alone.
+  sudo install -d -o root -g root -m 755 "$DATA"
   sudo install -d -o helix -g helix -m 750 "$DATA/data"
+  # The hub writes config.toml on first run; create it helix-owned so that works.
+  [ -e "$CONF" ] || sudo install -m600 -o helix -g helix /dev/null "$CONF"
   sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
   sudo install -Dm755 scripts/backup.sh /usr/local/lib/helix/backup.sh
