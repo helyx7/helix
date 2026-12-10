@@ -650,16 +650,14 @@ async fn empty_trash_and_the_30_day_purge() {
         ids(&app.ok("GET", "/api/trash", None).await["tasks"]),
         vec![new_task]
     );
-    // The worker tick runs the purge too.
+    // The scheduler's cleanup pass runs this with the trash_days setting (default 30).
     sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
         .bind(ago(Duration::days(31)))
         .bind(new_task)
         .execute(pool)
         .await
         .unwrap();
-    helix_ingest::reminders::run_cycle(pool, &app.state.notifier, "https://h.test")
-        .await
-        .unwrap();
+    helix_core::trash::purge_expired_after(pool, 30).await.unwrap();
     assert_eq!(app.ok("GET", "/api/trash", None).await["tasks"], json!([]));
 
     // Emptying only touches trashed rows (not archived events or old done tasks).
