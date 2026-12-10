@@ -1311,21 +1311,26 @@ dialog.sheet[open] { animation: sheet-in .22s var(--ease) both; }
 .agenda-task time { color: var(--faint); font-variant-numeric: tabular-nums; }
 .agenda-task.is-overdue { border-color: var(--danger-line); color: var(--danger-text); }
 .agenda-task:hover { border-style: solid; color: var(--text); }
-/* Agenda calendars: one checkbox per calendar, its colour as the dot; wraps on phone. */
+/* Agenda calendars: one checkbox per calendar, its colour as the dot; scrolls sideways on phone. */
 .calendar-filters { min-width: 0; margin: 0 0 var(--gap); padding: 0; border: 0; }
 .calendar-filter-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.calendar-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-xs); font-weight: 640; cursor: pointer; }
+.calendar-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px 4px 10px; border: 1px solid var(--control-line); border-radius: var(--radius-pill); background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-xs); font-weight: 640; cursor: pointer; }
 .calendar-filter:has(input:checked) { border-color: hsl(var(--hue) 32% 34%); background: hsl(var(--hue) 28% 12%); color: var(--text); }
 .calendar-filter input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.calendar-filter:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .calendar-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--space-2); }
-.calendar-swatch { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; min-width: 32px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-2xs); font-weight: 640; cursor: pointer; }
+.calendar-swatch { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; min-width: 32px; padding: 4px 8px; border: 1px solid var(--control-line); border-radius: var(--radius-pill); background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-2xs); font-weight: 640; cursor: pointer; }
 .calendar-swatch::before { content: ""; flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%; background: hsl(var(--hue) 70% 62%); }
-.calendar-swatch.is-auto::before { background: transparent; border: 1px dashed var(--line-strong); box-sizing: border-box; }
-.calendar-swatch[aria-pressed="true"] { border-color: hsl(var(--hue) 32% 34%); background: hsl(var(--hue) 28% 12%); color: var(--text); }
+.calendar-swatch.is-auto::before { background: transparent; border: 1px dashed var(--control-line); box-sizing: border-box; }
+.calendar-swatch[aria-pressed="true"] { border-color: hsl(var(--hue) 32% 34%); background: hsl(var(--hue) 28% 12%); color: var(--text); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus); }
 .calendar-swatch.is-auto[aria-pressed="true"] { border-color: var(--line-active); background: var(--surface-active); }
 @media (pointer: coarse) { .calendar-swatch { min-height: var(--tap); min-width: var(--tap); } }
 .calendar-hidden-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--fs-sm); }
 @media (pointer: coarse) { .calendar-filter { min-height: var(--tap); } }
+@media (max-width: 640px) {
+  .calendar-filter-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .calendar-filter { flex: 0 0 auto; }
+}
 .switch-field { align-content: start; }
 .event-actions { flex-wrap: wrap; }
 

@@ -2277,7 +2277,7 @@
   }
 
   // DESIGN.md data palette: one hue per calendar (source), manual events keep their category hue.
-  const CALENDAR_HUES = [350, 22, 42, 285, 205, 150];
+  const CALENDAR_HUES = [185, 22, 42, 285, 205, 150];
   // The calendar's chosen colour (Réglages) wins over its automatic one; a manual event colour wins over both.
   function eventHue(event) {
     if (event.source_id == null) return hexHue(event.color) ?? categoryHue(event.category);
@@ -2318,11 +2318,12 @@
       if (key !== "manual") names[key] = { name: info.name || names[key]?.name || null, color: info.color };
     }
     writePref("calendar-names", JSON.stringify(names));
-    const keys = new Set([...seen.keys(), ...hiddenCalendars()]);
+    // A hidden key without a known name is a deleted source: keep it out of the filters (pruneCalendars drops it).
+    const keys = new Set([...seen.keys(), ...[...hiddenCalendars()].filter((key) => key === "manual" || names[key]?.name)]);
     const calendars = [...keys].map((key) => {
       if (key === "manual") return { key, name: "Manuels", hue: calendarHue(key) };
       const known = names[key] || {};
-      return { key, name: known.name || `Agenda ${key}`, hue: calendarHue(key, known.color ?? null) };
+      return { key, name: known.name || "Agenda sans nom", hue: calendarHue(key, known.color ?? null) };
     });
     return calendars.sort((a, b) => a.name.localeCompare(b.name, "fr"));
   }
@@ -2330,6 +2331,14 @@
   // Forget hidden calendars whose source was deleted. Only called with the complete source list.
   function pruneCalendars(sourceList) {
     const known = new Set(sourceList.map((source) => String(source.id)));
+    // Store each source's name and colour so idle or renamed calendars show their real name.
+    const names = calendarNames();
+    for (const key of Object.keys(names)) if (key !== "manual" && !known.has(key)) delete names[key];
+    for (const source of sourceList) {
+      const key = String(source.id);
+      names[key] = { name: source.name || names[key]?.name || null, color: source.color ?? null };
+    }
+    writePref("calendar-names", JSON.stringify(names));
     const hidden = hiddenCalendars();
     const kept = [...hidden].filter((key) => key === "manual" || known.has(key));
     if (kept.length !== hidden.size) writePref("hidden-calendars", JSON.stringify(kept));
@@ -2349,8 +2358,22 @@
     if (input.checked) hidden.delete(input.value);
     else hidden.add(input.value);
     writePref("hidden-calendars", JSON.stringify([...hidden]));
-    await refresh({ quiet: true });
+    try {
+      await refresh({ quiet: true });
+    } catch (failure) {
+      toast(failure.message);
+    }
     document.querySelector(`.calendar-filter input[value="${CSS.escape(input.value)}"]`)?.focus();
+  }
+
+  // Shows every calendar again (used by the "all hidden" empty state).
+  async function showAllCalendars() {
+    writePref("hidden-calendars", "[]");
+    try {
+      await refresh({ quiet: true });
+    } catch (failure) {
+      toast(failure.message);
+    }
   }
 
   const occStart = (event) => event.occurrence_start || event.start_at;
@@ -2470,6 +2493,8 @@
       </div>
       ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     const body = days.map(dayHtml).join("");
+    const weekInRange = events.filter((event) => inWeek(occStart(event)));
+    const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Agenda", "Cours, rendez-vous et échéances de la semaine. Transforme un événement en tâche quand une action est nécessaire.", actions)}
       <div class="agenda-toolbar">
@@ -2482,7 +2507,7 @@
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       ${calendarFilterBar(calendarFilters(events))}
-      <div class="agenda agenda-${mode}">${body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
+      <div class="agenda agenda-${mode}">${allCalendarsHidden ? '<section class="panel"><div class="empty-state"><strong>Tous les agendas sont masqués.</strong><p>Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.</p><button class="btn btn-small" type="button" onclick="HelixUI.showAllCalendars()">Tout afficher</button></div></section>' : body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
     if (state.focusEvent) {
       const id = state.focusEvent;
       state.focusEvent = null;
@@ -3689,7 +3714,7 @@
   }
 
   // Colour of one calendar: a palette swatch, or "Auto" for the automatic hue.
-  const CALENDAR_LABELS = { 350: "rose", 22: "orange", 42: "ambre", 285: "violet", 205: "bleu", 150: "vert" };
+  const CALENDAR_LABELS = { 185: "turquoise", 22: "orange", 42: "ambre", 285: "violet", 205: "bleu", 150: "vert" };
   function calendarColorPicker(source) {
     const id = Number(source.id);
     const current = source.color ?? null;
@@ -3981,6 +4006,7 @@
     copyCalendarUrl,
     archiveAllPastEvents,
     toggleCalendar,
+    showAllCalendars,
     setSourceColor,
     createTaskFromEvent,
     createTaskFromItem,
