@@ -942,6 +942,8 @@ mod tests {
             rrule: Some("FREQ=WEEKLY".into()),
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
+            sequence: 0,
             exdate_days: vec![],
             exdates: vec![],
         };
@@ -980,6 +982,8 @@ mod tests {
             rrule: Some("FREQ=WEEKLY".into()),
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
+            sequence: 0,
             exdate_days: vec![NaiveDate::from_ymd_opt(2026, 3, 29).unwrap()],
             exdates: vec![],
         };
