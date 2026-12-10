@@ -316,8 +316,8 @@
     }
   }
 
-  function navButton(view, label, icon, extra = "") {
-    const badge = view === "trash" ? badgeHtml("trash") : "";
+  function navButton(view, label, icon, extra = "", withCount = false) {
+    const badge = view === "trash" || withCount ? badgeHtml(view) : "";
     return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
@@ -351,12 +351,12 @@
         <aside class="side-rail" aria-label="Navigation principale">
           <div class="brand">
             <span class="brand-mark">${icons.helix}</span>
-            <span><span class="brand-name">Helix</span><span class="brand-caption">Ton espace de travail</span></span>
+            <span class="brand-name">Helix</span>
           </div>
           <div class="nav-section">
             <div class="nav-label">Organiser</div>
-            ${navButton("today", "Aujourd'hui", "today")}
-            ${navButton("tasks", "Tâches", "tasks")}
+            ${navButton("today", "Aujourd'hui", "today", "", true)}
+            ${navButton("tasks", "Tâches", "tasks", "", true)}
             ${navButton("calendar", "Agenda", "calendar")}
             ${navButton("inbox", "Boîte de réception", "inbox")}
           </div>
@@ -864,6 +864,8 @@
     const dueToday = tasks.filter((task) =>
       task.status === "open" && task.due_at && sameDay(task.due_at, now) && !isOverdue(task),
     );
+    setBadge("today", dueToday.length);
+    setBadge("tasks", tasks.filter((task) => task.status === "open").length);
     const dueWeek = tasks.filter((task) => {
       if (task.status !== "open" || !task.due_at || isOverdue(task) || sameDay(task.due_at, now)) return false;
       const time = new Date(task.due_at).getTime();
