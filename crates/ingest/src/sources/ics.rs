@@ -280,7 +280,13 @@ impl SourceFetcher for IcsFeed {
             item.event_uid = Some(ev.uid);
             // Never copy the feed URL into items: it is a secret.
             item.category = self.cfg.category.clone();
-            let exdates: Vec<String> = ev.exdates.iter().map(|d| d.to_rfc3339()).collect();
+            // Instants as RFC3339, date-only EXDATEs as YYYY-MM-DD (see recurrence::parse_exdates).
+            let exdates: Vec<String> = ev
+                .exdates
+                .iter()
+                .map(|d| d.to_rfc3339())
+                .chain(ev.exdate_days.iter().map(|d| d.format("%Y-%m-%d").to_string()))
+                .collect();
             item.raw = Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
             out.push(item);
         }

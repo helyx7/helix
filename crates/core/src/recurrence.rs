@@ -540,3 +540,54 @@ mod tests {
         assert_eq!(got, ["2026-12-01 23:00 Tue", "2026-12-02 23:00 Wed"]);
     }
 }
+
+/// Deleted occurrences of a series, as stored in `events.exdates`: RFC3339
+/// instants, plus `YYYY-MM-DD` for an EXDATE given as a date.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Excluded {
+    pub instants: Vec<DateTime<Utc>>,
+    pub days: Vec<NaiveDate>,
+}
+
+pub fn parse_exdates(json: Option<&str>) -> Excluded {
+    let mut out = Excluded::default();
+    let Some(list) = json.and_then(|j| serde_json::from_str::<Vec<String>>(j).ok()) else {
+        return out;
+    };
+    for s in list {
+        if let Ok(at) = DateTime::parse_from_rfc3339(&s) {
+            out.instants.push(at.with_timezone(&Utc));
+        } else if let Ok(day) = NaiveDate::parse_from_str(&s, "%Y-%m-%d") {
+            out.days.push(day);
+        }
+    }
+    out
+}
+
+/// Is the occurrence starting at `occ` deleted? A date-only EXDATE deletes
+/// every occurrence of its local day; an all-day series compares days only.
+pub fn is_excluded(occ: DateTime<Utc>, all_day: bool, ex: &Excluded, tz: Tz) -> bool {
+    let day = occ.with_timezone(&tz).date_naive();
+    if all_day {
+        ex.days.contains(&day) || ex.instants.iter().any(|x| x.with_timezone(&tz).date_naive() == day)
+    } else {
+        ex.instants.contains(&occ) || ex.days.contains(&day)
+    }
+}
+
+#[cfg(test)]
+mod exdate_tests {
+    use super::*;
+
+    #[test]
+    fn date_only_exdate_excludes_the_whole_local_day_of_a_timed_series() {
+        let tz = chrono_tz::Europe::Zurich;
+        let ex = parse_exdates(Some(r#"["2026-12-07","2026-12-14T07:00:00Z"]"#));
+        let at = |h: u32, d: u32| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        assert!(is_excluded(at(7, 7), false, &ex, tz), "the whole day goes");
+        assert!(is_excluded(at(16, 7), false, &ex, tz));
+        assert!(!is_excluded(at(7, 8), false, &ex, tz));
+        assert!(is_excluded(at(7, 14), false, &ex, tz), "instant match still works");
+        assert!(!is_excluded(at(8, 14), false, &ex, tz));
+    }
+}

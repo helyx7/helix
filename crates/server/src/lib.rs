@@ -1628,15 +1628,7 @@ async fn calendar_feed(
             .end_at
             .as_deref()
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
-        let exdates: Vec<DateTime<Utc>> = e
-            .exdates
-            .as_deref()
-            .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc))
-            .collect();
+        let excluded = helix_core::recurrence::parse_exdates(e.exdates.as_deref());
         events.push(helix_core::ics::IcsEvent {
             uid: e.uid,
             title: e.title,
@@ -1648,7 +1640,8 @@ async fn calendar_feed(
             rrule: e.rrule,
             cancelled: false,
             recurrence_id: None,
-            exdates,
+            exdates: excluded.instants,
+            exdate_days: excluded.days,
         });
     }
     let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());

@@ -9,7 +9,7 @@ use axum::Json;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::models::Event;
-use helix_core::recurrence::{to_utc, RRule};
+use helix_core::recurrence::{is_excluded, parse_exdates, to_utc, RRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -115,24 +115,8 @@ pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: us
     let end = e.end_at.as_deref().and_then(utc);
     let duration = end.map(|x| x - start).filter(|d| *d >= Duration::zero()).unwrap_or_else(Duration::zero);
     let in_range = |s: DateTime<Utc>| s < to && s + duration.max(Duration::seconds(1)) > from;
-    // Deleted occurrences (EXDATE). All-day ones are days: compare dates.
-    let exdates: Vec<DateTime<Utc>> = e
-        .exdates
-        .as_deref()
-        .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|s| utc(s))
-        .collect();
-    let deleted = |s: DateTime<Utc>| {
-        exdates.iter().any(|x| {
-            if e.all_day != 0 {
-                x.with_timezone(&tz).date_naive() == s.with_timezone(&tz).date_naive()
-            } else {
-                *x == s
-            }
-        })
-    };
+    let excluded = parse_exdates(e.exdates.as_deref());
+    let deleted = |s: DateTime<Utc>| is_excluded(s, e.all_day != 0, &excluded, tz);
     match e.rrule.as_deref().map(|r| RRule::parse(r, tz)) {
         Some(Ok(rule)) => rule
             .occurrences(start, duration, tz, from, to, max)
@@ -143,7 +127,7 @@ pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: us
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
             helix_core::recurrence::warn_unsupported_once(e.id, &err);
-            if in_range(start) { vec![view(e, start, end, true)] } else { Vec::new() }
+            if in_range(start) && !deleted(start) { vec![view(e, start, end, true)] } else { Vec::new() }
         }
         None => {
             if in_range(start) {
@@ -677,6 +661,36 @@ mod tests {
         assert_eq!(clean_color(Some("#FF5268".into())).unwrap().as_deref(), Some("#ff5268"));
         assert!(clean_color(Some("red".into())).is_err());
         assert!(clean_color(Some("#12345".into())).is_err());
+    }
+
+    fn series(rrule: &str, start: &str, exdates: &str) -> Event {
+        serde_json::from_value(serde_json::json!({
+            "id": 2, "item_id": null, "uid": "s", "title": "Cours",
+            "start_at": start, "end_at": null, "all_day": 0,
+            "location": null, "rrule": rrule, "category": null, "labels": null,
+            "created_at": "2026-11-01T00:00:00Z", "description": null, "color": null,
+            "reminder_minutes": null, "hidden": 0, "note": null, "manual": 0, "updated_at": null,
+            "trashed_at": null, "archived": 0, "exdates": exdates
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn date_only_exdate_hides_the_day_of_a_timed_series() {
+        let e = series("FREQ=WEEKLY;COUNT=3", "2026-11-30T08:00:00Z", r#"["2026-12-07"]"#);
+        let starts: Vec<String> = expand(&e, chrono_tz::UTC, utc("2026-11-01T00:00:00Z").unwrap(), utc("2027-01-01T00:00:00Z").unwrap(), 100)
+            .iter()
+            .map(|v| v.occurrence_start.clone())
+            .collect();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert!(!starts.iter().any(|s| s.starts_with("2026-12-07")), "{starts:?}");
+    }
+
+    #[test]
+    fn deleted_first_instance_of_an_unsupported_series_is_not_shown() {
+        let e = series("FREQ=FOO", "2026-11-30T08:00:00Z", r#"["2026-11-30T08:00:00Z"]"#);
+        let out = expand(&e, chrono_tz::UTC, utc("2026-11-01T00:00:00Z").unwrap(), utc("2027-01-01T00:00:00Z").unwrap(), 100);
+        assert!(out.is_empty(), "a deleted first instance must stay hidden");
     }
 
     #[test]
