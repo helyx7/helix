@@ -836,10 +836,12 @@ mod http_cache_tests {
     }
 
     /// First request: 200 with an ETag and `body`; then 304 for `If-None-Match: "v1"`.
-    fn cached_feed_server(body: String) -> u16 {
+    fn cached_feed_server(body: String) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let not_modified = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = not_modified.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
@@ -847,6 +849,7 @@ mod http_cache_tests {
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
                 let reply = if request.contains("if-none-match: \"v1\"") {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n".to_string()
                 } else {
                     format!("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
@@ -854,7 +857,7 @@ mod http_cache_tests {
                 let _ = stream.write_all(reply.as_bytes());
             }
         });
-        port
+        (port, not_modified)
     }
 
     /// Serves whatever `body` holds at each connection (200 with an ETag, never 304).
@@ -1073,7 +1076,7 @@ mod http_cache_tests {
     async fn unreadable_notice_survives_an_error_and_a_304() {
         // cours-2 keeps its UID but its DTSTART is unreadable: one unreadable event.
         let broken = FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
-        let port = cached_feed_server(broken);
+        let (port, not_modified) = cached_feed_server(broken);
         let (engine, pool) = feed_engine(port).await;
         let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
         let state = |pool: sqlx::SqlitePool| async move {
@@ -1108,6 +1111,7 @@ mod http_cache_tests {
             .unwrap();
         let second = engine.sync_source(&reload().await.unwrap()).await;
         assert!(second.error.is_none(), "{second:?}");
+        assert_eq!(not_modified.load(std::sync::atomic::Ordering::SeqCst), 1, "the last sync must be the 304");
         assert_eq!(state(pool.clone()).await, ("ok".into(), None, notice));
     }
 }
