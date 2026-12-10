@@ -223,7 +223,7 @@ quel que soit le choix : fusion des overrides, masquage de l'occurrence remplac�
 La table Windows → IANA (CLDR `windowsZones.xml` : `W. Europe Standard Time` →
 `Europe/Berlin`) est déjà faite, voir étape 2. `recurrence.rs` des tâches n'est pas touché.
 
-**Plan de migration** :
+**Plan de migration (abandonné, voir la mise à jour du 2026-12-10 ci-dessous)** :
 
 1. Tests d'abord : export Outlook anonymisé (`crates/core/tests/fixtures/outlook-serie.ics`,
    sans adresse ni jeton). Les tests attendus échouent sur le code actuel.
@@ -257,3 +257,21 @@ maître ; un override déplacé devient un événement propre, d'UID
 le retrait des événements disparus ; un override annulé supprime seulement
 l'occurrence ; un override sans maître dans le flux reste un événement ordinaire.
 Le `shortcut:` de `sources/ics.rs` est retiré.
+
+**Statut (2026-12-10, ADR-013 révisé)** : **on garde notre parseur ; les tests sont la
+spécification.** La migration vers icalendar est abandonnée (étapes 3 à 6 ci-dessus
+non faites).
+
+Raisons, vérifiées en lisant le source icalendar 0.17.17 :
+
+- `read_calendar` rend `Err` pour tout le document à la moindre erreur de structure
+  (END:VEVENT manquant, ligne mal formée) : un VEVENT illisible ferait échouer tout le
+  flux, alors que notre parseur isole chaque bloc (`rejected_uids`, aucun effacement).
+- Il ne lit que `DTEND` : pas de `DURATION`. Pas de fuseaux Windows (`W. Europe…`),
+  pas de fusion `RECURRENCE-ID`, pas de `SEQUENCE`, pas de suffixe d'UID.
+- Environ 25 tests de notre parseur fixent ces comportements ; une migration les mettrait
+  en danger (folding, échappements, identité des UID donc clés de synchro).
+
+Le crate reste une option future pour l'expansion RRULE seulement (`recurrence`), si nos
+cas limites le justifient. Aucune dépendance n'est ajoutée.
+
