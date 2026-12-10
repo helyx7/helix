@@ -1353,3 +1353,79 @@ async fn cleanup_delays_and_morning_hour_are_editable_with_bounds() {
     );
     app.bad("PUT", "/api/notifications/settings", json!({"morning_hour": 24})).await;
 }
+
+#[tokio::test]
+async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for_good() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    let days_ago = |d: i64| (Utc::now() - Duration::days(d)).to_rfc3339();
+    sqlx::query(
+        "INSERT INTO tasks (id, title, origin, status, dismissed_at) VALUES
+         (950, 'Retirée hier', 'manual', 'dismissed', ?),
+         (951, 'Retirée il y a 5 jours', 'manual', 'dismissed', ?),
+         (952, 'Ouverte', 'manual', 'open', NULL),
+         (953, 'Source retirée', 'source', 'dismissed', ?)",
+    )
+    .bind(days_ago(0))
+    .bind(days_ago(5))
+    .bind(days_ago(5))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Lists: retired one day or less stays; older ones only in the Corbeille.
+    let mut listed = ids(&app.ok("GET", "/api/tasks?view=all&recent_done=true", None).await);
+    listed.sort();
+    assert_eq!(listed, vec![950, 952]);
+    let trash = app.ok("GET", "/api/trash", None).await;
+    let retired: Vec<i64> = ids(&trash["dismissed"]);
+    assert!(retired.contains(&951) && retired.contains(&953) && !retired.contains(&950));
+
+    // The window is a setting (#54): 7 days keeps them visible.
+    app.ok("PUT", "/api/defaults", Some(json!({"retired_task_days": 7}))).await;
+    let mut listed = ids(&app.ok("GET", "/api/tasks?view=all&recent_done=true", None).await);
+    listed.sort();
+    assert_eq!(listed, vec![950, 951, 952, 953]);
+    app.ok("PUT", "/api/defaults", Some(json!({"retired_task_days": null}))).await;
+
+    // Restore brings a retired task back as open.
+    app.ok("POST", "/api/trash/task/951/restore", None).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM tasks WHERE id = 951")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "open");
+    sqlx::query("UPDATE tasks SET status = 'dismissed', dismissed_at = ? WHERE id = 951")
+        .bind(days_ago(5))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Delete for good: a manual row goes, a source row keeps a tombstone.
+    app.ok("DELETE", "/api/trash/task/951", None).await;
+    app.ok("DELETE", "/api/trash/task/953", None).await;
+    let (manual,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE id = 951")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (tomb,): (i64,) = sqlx::query_as("SELECT purged FROM tasks WHERE id = 953")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!((manual, tomb), (0, 1));
+
+    // An active task is not deletable for good (guard from #18).
+    assert_eq!(
+        app.call("DELETE", "/api/trash/task/952", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // "Retirer" sets the retirement date.
+    app.ok("POST", "/api/tasks/952/action", Some(json!({"action": "dismiss"}))).await;
+    let (at,): (Option<String>,) = sqlx::query_as("SELECT dismissed_at FROM tasks WHERE id = 952")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(at.is_some());
+}
