@@ -657,7 +657,9 @@ async fn empty_trash_and_the_30_day_purge() {
         .execute(pool)
         .await
         .unwrap();
-    helix_core::trash::purge_expired_after(pool, 30).await.unwrap();
+    helix_core::trash::purge_expired_after(pool, 30)
+        .await
+        .unwrap();
     assert_eq!(app.ok("GET", "/api/trash", None).await["tasks"], json!([]));
 
     // Emptying only touches trashed rows (not archived events or old done tasks).

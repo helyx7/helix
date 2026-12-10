@@ -51,10 +51,12 @@ pub async fn cleanup_pass(engine: &Engine) {
             return;
         }
     };
-    if let Err(e) = helix_core::trash::purge_expired_after(&engine.pool, settings.trash_days).await {
+    if let Err(e) = helix_core::trash::purge_expired_after(&engine.pool, settings.trash_days).await
+    {
         tracing::warn!("trash purge failed: {e}");
     }
-    match helix_core::trash::archive_past_events(&engine.pool, now, settings.past_event_days).await {
+    match helix_core::trash::archive_past_events(&engine.pool, now, settings.past_event_days).await
+    {
         Ok(0) => {}
         Ok(n) => tracing::info!("{n} événement(s) passé(s) archivé(s)"),
         Err(e) => tracing::warn!("archive past events failed: {e}"),

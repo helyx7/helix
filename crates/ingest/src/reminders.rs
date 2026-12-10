@@ -1215,19 +1215,29 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 10, 0, 0, 0)
             .unwrap()
             .with_timezone(&Utc);
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', ?, 1)")
-            .bind(midnight.to_rfc3339())
-            .execute(&pool)
-            .await
-            .unwrap();
-        let at = |h: u32, m: u32| tz.with_ymd_and_hms(2026, 12, 10, h, m, 0).unwrap().with_timezone(&Utc);
+        sqlx::query(
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', ?, 1)",
+        )
+        .bind(midnight.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let at = |h: u32, m: u32| {
+            tz.with_ymd_and_hms(2026, 12, 10, h, m, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
         assert_eq!(
-            enqueue_event_reminders_at(&pool, &notifier, BASE, at(7, 30)).await.unwrap(),
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at(7, 30))
+                .await
+                .unwrap(),
             0,
             "07:30 is before the 08:00 setting"
         );
         assert_eq!(
-            enqueue_event_reminders_at(&pool, &notifier, BASE, at(8, 5)).await.unwrap(),
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at(8, 5))
+                .await
+                .unwrap(),
             1
         );
     }

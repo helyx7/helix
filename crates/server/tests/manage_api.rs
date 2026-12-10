@@ -1326,32 +1326,62 @@ async fn cleanup_delays_and_morning_hour_are_editable_with_bounds() {
     let app = App::new(&temp).await;
     let d = app.ok("GET", "/api/defaults", None).await;
     assert_eq!(
-        (d["trash_days"].clone(), d["done_task_days"].clone(), d["retired_task_days"].clone(), d["past_event_days"].clone()),
+        (
+            d["trash_days"].clone(),
+            d["done_task_days"].clone(),
+            d["retired_task_days"].clone(),
+            d["past_event_days"].clone()
+        ),
         (json!(30), json!(1), json!(3), json!(2))
     );
-    app.ok("PUT", "/api/defaults", Some(json!({"trash_days": 45, "done_task_days": 7}))).await;
+    app.ok(
+        "PUT",
+        "/api/defaults",
+        Some(json!({"trash_days": 45, "done_task_days": 7})),
+    )
+    .await;
     let d = app.ok("GET", "/api/defaults", None).await;
-    assert_eq!((d["trash_days"].clone(), d["done_task_days"].clone()), (json!(45), json!(7)));
-    assert_eq!(d["defaults"]["trash_days"], 30, "config.toml default is still reported");
+    assert_eq!(
+        (d["trash_days"].clone(), d["done_task_days"].clone()),
+        (json!(45), json!(7))
+    );
+    assert_eq!(
+        d["defaults"]["trash_days"], 30,
+        "config.toml default is still reported"
+    );
 
-    app.bad("PUT", "/api/defaults", json!({"past_event_days": 0})).await;
-    app.bad("PUT", "/api/defaults", json!({"trash_days": 366})).await;
-    app.bad("PUT", "/api/defaults", json!({"trash_days": "x"})).await;
+    app.bad("PUT", "/api/defaults", json!({"past_event_days": 0}))
+        .await;
+    app.bad("PUT", "/api/defaults", json!({"trash_days": 366}))
+        .await;
+    app.bad("PUT", "/api/defaults", json!({"trash_days": "x"}))
+        .await;
     app.bad("PUT", "/api/defaults", json!({"nope": 1})).await;
     // A refused request writes nothing.
     assert_eq!(app.ok("GET", "/api/defaults", None).await["trash_days"], 45);
 
     // null gives the value back to config.toml.
-    app.ok("PUT", "/api/defaults", Some(json!({"trash_days": null}))).await;
+    app.ok("PUT", "/api/defaults", Some(json!({"trash_days": null})))
+        .await;
     assert_eq!(app.ok("GET", "/api/defaults", None).await["trash_days"], 30);
 
     // The 07:00 reminder hour is one of the notification settings.
-    app.ok("PUT", "/api/notifications/settings", Some(json!({"morning_hour": 8}))).await;
+    app.ok(
+        "PUT",
+        "/api/notifications/settings",
+        Some(json!({"morning_hour": 8})),
+    )
+    .await;
     assert_eq!(
         app.ok("GET", "/api/notifications/settings", None).await["settings"]["morning_hour"],
         8
     );
-    app.bad("PUT", "/api/notifications/settings", json!({"morning_hour": 24})).await;
+    app.bad(
+        "PUT",
+        "/api/notifications/settings",
+        json!({"morning_hour": 24}),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1375,7 +1405,9 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
     .unwrap();
 
     // Lists: retired one day or less stays; older ones only in the Corbeille.
-    let mut listed = ids(&app.ok("GET", "/api/tasks?view=all&recent_done=true", None).await);
+    let mut listed = ids(&app
+        .ok("GET", "/api/tasks?view=all&recent_done=true", None)
+        .await);
     listed.sort();
     assert_eq!(listed, vec![950, 952]);
     let trash = app.ok("GET", "/api/trash", None).await;
@@ -1383,11 +1415,23 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
     assert!(retired.contains(&951) && retired.contains(&953) && !retired.contains(&950));
 
     // The window is a setting (#54): 7 days keeps them visible.
-    app.ok("PUT", "/api/defaults", Some(json!({"retired_task_days": 7}))).await;
-    let mut listed = ids(&app.ok("GET", "/api/tasks?view=all&recent_done=true", None).await);
+    app.ok(
+        "PUT",
+        "/api/defaults",
+        Some(json!({"retired_task_days": 7})),
+    )
+    .await;
+    let mut listed = ids(&app
+        .ok("GET", "/api/tasks?view=all&recent_done=true", None)
+        .await);
     listed.sort();
     assert_eq!(listed, vec![950, 951, 952, 953]);
-    app.ok("PUT", "/api/defaults", Some(json!({"retired_task_days": null}))).await;
+    app.ok(
+        "PUT",
+        "/api/defaults",
+        Some(json!({"retired_task_days": null})),
+    )
+    .await;
 
     // Restore brings a retired task back as open.
     app.ok("POST", "/api/trash/task/951/restore", None).await;
@@ -1422,7 +1466,12 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
     );
 
     // "Retirer" sets the retirement date.
-    app.ok("POST", "/api/tasks/952/action", Some(json!({"action": "dismiss"}))).await;
+    app.ok(
+        "POST",
+        "/api/tasks/952/action",
+        Some(json!({"action": "dismiss"})),
+    )
+    .await;
     let (at,): (Option<String>,) = sqlx::query_as("SELECT dismissed_at FROM tasks WHERE id = 952")
         .fetch_one(&pool)
         .await
