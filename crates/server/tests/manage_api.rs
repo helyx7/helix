@@ -1393,3 +1393,29 @@ async fn delete_for_good_only_accepts_items_in_the_trash_archive_or_done() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn task_list_view_all_honours_recent_done() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let now = Utc::now();
+    sqlx::query(
+        "INSERT INTO tasks (id, title, origin, status, done_at) VALUES
+         (900, 'Ouverte', 'manual', 'open', NULL),
+         (901, 'Finie il y a deux jours', 'manual', 'done', ?),
+         (902, 'Finie à l’instant', 'manual', 'done', ?)",
+    )
+    .bind((now - Duration::days(2)).to_rfc3339())
+    .bind(now.to_rfc3339())
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+
+    let mut recent = ids(&app.ok("GET", "/api/tasks?view=all&recent_done=true", None).await);
+    recent.sort();
+    assert_eq!(recent, vec![900, 902], "old done tasks stay in the Corbeille");
+
+    let mut everything = ids(&app.ok("GET", "/api/tasks?view=all", None).await);
+    everything.sort();
+    assert_eq!(everything, vec![900, 901, 902], "without recent_done nothing changes");
+}
