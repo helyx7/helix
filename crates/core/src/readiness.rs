@@ -410,6 +410,8 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         },
     ));
 
+    checks.push(offsite_backup_check(&backup_state_dir()));
+
     let service = cmd_ok("systemctl", &["--user", "is-active", "--quiet", "helix"])
         || cmd_ok("systemctl", &["is-active", "--quiet", "helix"]);
     checks.push(Check::new(
@@ -783,6 +785,79 @@ fn free_gb(path: &Path) -> Option<u64> {
     Some(kb / 1024 / 1024)
 }
 
+/// Where scripts/backup-status.sh writes its results (root-owned, outside the data dir).
+fn backup_state_dir() -> std::path::PathBuf {
+    std::env::var_os("HELIX_BACKUP_STATE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/helix-backup"))
+}
+
+/// Off-site copy health, from `offsite.json` written by helix-offsite.service.
+fn offsite_backup_check(state_dir: &Path) -> Check {
+    let status = std::fs::read_to_string(state_dir.join("offsite.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    offsite_check_from(status.as_ref())
+}
+
+/// A copy older than this many days is a warning: the timer runs every day.
+const OFFSITE_MAX_AGE_DAYS: f64 = 8.0;
+const OFFSITE_SETUP: &str =
+    "sudo nano /etc/helix/restic.env (voir docs/SERVER.md, « Sauvegarde hors site »)";
+const OFFSITE_LOGS: &str = "journalctl -u helix-offsite -n 40 --no-pager";
+
+fn offsite_check_from(status: Option<&serde_json::Value>) -> Check {
+    let not_configured = || {
+        Check::new(
+            "offsite",
+            "Copie hors site",
+            Status::Warn,
+            "sauvegarde hors site non configurée",
+            Some(OFFSITE_SETUP),
+        )
+    };
+    let Some(status) = status else {
+        return not_configured();
+    };
+    if status["offsite_configured"].as_bool() != Some(true) {
+        return not_configured();
+    }
+    let result = status["result"].as_str().unwrap_or("inconnu");
+    if result != "success" {
+        return Check::new(
+            "offsite",
+            "Copie hors site",
+            Status::Warn,
+            format!("dernière copie hors site en échec ({result})"),
+            Some(OFFSITE_LOGS),
+        );
+    }
+    let age = status["at"].as_str().and_then(age_days);
+    match age {
+        Some(d) if d <= OFFSITE_MAX_AGE_DAYS => Check::new(
+            "offsite",
+            "Copie hors site",
+            Status::Ok,
+            format!("copie hors site il y a {}", human_age(d)),
+            None,
+        ),
+        Some(d) => Check::new(
+            "offsite",
+            "Copie hors site",
+            Status::Warn,
+            format!("dernière copie hors site il y a {}", human_age(d)),
+            Some(OFFSITE_LOGS),
+        ),
+        None => Check::new(
+            "offsite",
+            "Copie hors site",
+            Status::Warn,
+            "date de la dernière copie hors site illisible",
+            Some(OFFSITE_LOGS),
+        ),
+    }
+}
+
 fn newest_backup_age_days(dir: &Path) -> Option<f64> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut newest: Option<std::time::SystemTime> = None;
@@ -813,6 +888,76 @@ mod tests {
             r.wireguard.status,
             r.remote.status,
         ]
+    }
+
+    fn offsite_status(configured: bool, result: &str, days_ago: i64) -> serde_json::Value {
+        let at = (Utc::now() - chrono::Duration::days(days_ago))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        serde_json::json!({
+            "at": at,
+            "result": result,
+            "exit_status": "0",
+            "offsite_configured": configured,
+        })
+    }
+
+    #[test]
+    fn offsite_missing_status_warns_not_configured() {
+        let c = offsite_check_from(None);
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("non configurée"));
+        assert!(c.action.is_some());
+    }
+
+    #[test]
+    fn offsite_not_configured_warns() {
+        let c = offsite_check_from(Some(&offsite_status(false, "success", 0)));
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("non configurée"));
+    }
+
+    #[test]
+    fn offsite_recent_success_is_ok() {
+        let c = offsite_check_from(Some(&offsite_status(true, "success", 1)));
+        assert_eq!(c.status, Status::Ok);
+        assert!(c.action.is_none());
+    }
+
+    #[test]
+    fn offsite_failed_run_warns_with_result() {
+        let c = offsite_check_from(Some(&offsite_status(true, "exit-code", 0)));
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("exit-code"));
+    }
+
+    #[test]
+    fn offsite_older_than_eight_days_warns() {
+        let c = offsite_check_from(Some(&offsite_status(true, "success", 9)));
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("il y a"));
+    }
+
+    #[test]
+    fn offsite_unreadable_date_warns() {
+        let v = serde_json::json!({"at": "pas une date", "result": "success", "offsite_configured": true});
+        let c = offsite_check_from(Some(&v));
+        assert_eq!(c.status, Status::Warn);
+    }
+
+    #[test]
+    fn offsite_check_reads_file_in_state_dir() {
+        let dir = std::env::temp_dir().join(format!("helix-offsite-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("offsite.json"),
+            offsite_status(true, "success", 0).to_string(),
+        )
+        .unwrap();
+        assert_eq!(offsite_backup_check(&dir).status, Status::Ok);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Directory with no file at all: not configured.
+        assert_eq!(offsite_backup_check(&dir).status, Status::Warn);
     }
 
     #[test]
