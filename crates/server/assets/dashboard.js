@@ -2275,13 +2275,15 @@
 
   // DESIGN.md data palette: one hue per calendar (source), manual events keep their category hue.
   const CALENDAR_HUES = [350, 22, 42, 285, 205, 150];
+  // The calendar's chosen colour (Réglages) wins over its automatic one; a manual event colour wins over both.
   function eventHue(event) {
     if (event.source_id == null) return hexHue(event.color) ?? categoryHue(event.category);
-    return hexHue(event.color) ?? CALENDAR_HUES[Number(event.source_id) % CALENDAR_HUES.length];
+    return hexHue(event.color) ?? event.source_color ?? CALENDAR_HUES[Number(event.source_id) % CALENDAR_HUES.length];
   }
 
-  function calendarHue(key) {
-    return key === "manual" ? categoryHue(null) : CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
+  function calendarHue(key, color = null) {
+    if (key === "manual") return categoryHue(null);
+    return color ?? CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
   }
 
   function calendarNames() {
@@ -2304,19 +2306,21 @@
 
   function calendarFilters(events) {
     const names = calendarNames();
-    const found = new Map(); // key -> source name (null when unknown)
+    const seen = new Map(); // key -> { name, color } from this week's events
     for (const event of events) {
       const key = calendarKey(event);
-      if (!found.has(key)) found.set(key, event.source_name || null);
+      if (!seen.has(key)) seen.set(key, { name: event.source_name || null, color: event.source_color ?? null });
     }
-    for (const key of hiddenCalendars()) if (!found.has(key)) found.set(key, null);
-    for (const [key, sourceName] of found) if (key !== "manual" && sourceName) names[key] = sourceName;
+    for (const [key, info] of seen) {
+      if (key !== "manual") names[key] = { name: info.name || names[key]?.name || null, color: info.color };
+    }
     writePref("calendar-names", JSON.stringify(names));
-    const calendars = [...found].map(([key]) => ({
-      key,
-      name: key === "manual" ? "Manuels" : names[key] || `Agenda ${key}`,
-      hue: calendarHue(key),
-    }));
+    const keys = new Set([...seen.keys(), ...hiddenCalendars()]);
+    const calendars = [...keys].map((key) => {
+      if (key === "manual") return { key, name: "Manuels", hue: calendarHue(key) };
+      const known = names[key] || {};
+      return { key, name: known.name || `Agenda ${key}`, hue: calendarHue(key, known.color ?? null) };
+    });
     return calendars.sort((a, b) => a.name.localeCompare(b.name, "fr"));
   }
 
@@ -3670,6 +3674,7 @@
         <span class="settings-source-detail" title="${esc(source.location || "")}">${esc(source.kind_label || source.kind)} · ${esc(String(source.location || "").split("/").filter(Boolean).pop() || source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
         ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
+        ${calendarColorPicker(source)}
       </span>
       <span class="source-admin-actions">
         <label class="switch" title="Inclure dans la synchro automatique"><input type="checkbox" role="switch" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
@@ -3677,6 +3682,27 @@
         <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.removeSource(${Number(source.id)})">Retirer</button>
       </span>
     </div>`;
+  }
+
+  // Colour of one calendar: a palette swatch, or "Auto" for the automatic hue.
+  const CALENDAR_LABELS = { 350: "rose", 22: "orange", 42: "ambre", 285: "violet", 205: "bleu", 150: "vert" };
+  function calendarColorPicker(source) {
+    const id = Number(source.id);
+    const current = source.color ?? null;
+    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? 350}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelixUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
+    return `<span class="calendar-colors" role="group" aria-label="Couleur de l’agenda ${esc(source.name)}">${swatch(null, "Automatique", "Auto")}${CALENDAR_HUES.map((hue) => swatch(hue, `Couleur ${CALENDAR_LABELS[hue]}`, "")).join("")}</span>`;
+  }
+
+  async function setSourceColor(id, hue, button) {
+    if (button) button.disabled = true;
+    try {
+      await api(`/api/sources/${id}`, { method: "PATCH", body: JSON.stringify({ color: hue }) });
+      await refresh({ quiet: true });
+      document.querySelector(`[data-source-id="${id}"] .calendar-swatch[data-color="${hue ?? "auto"}"]`)?.focus();
+    } catch (failure) {
+      if (button) button.disabled = false;
+      toast(failure.message);
+    }
   }
 
   function sourcesEmptyState() {
@@ -3951,6 +3977,7 @@
     copyCalendarUrl,
     archiveAllPastEvents,
     toggleCalendar,
+    setSourceColor,
     createTaskFromEvent,
     createTaskFromItem,
     createTaskFromPastEvent,
