@@ -1429,3 +1429,24 @@ async fn task_list_view_all_honours_recent_done() {
         "without recent_done nothing changes"
     );
 }
+
+#[tokio::test]
+async fn health_lists_a_failing_source_first_and_needs_login() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::query(
+        "INSERT INTO sources (kind, name, config, last_status, last_error, last_sync_at)
+         VALUES ('ics', 'Moodle', '{}', 'error', 'HTTP 404', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    let h = app.ok("GET", "/api/health", None).await;
+    assert_eq!(h["status"], "problems");
+    assert_eq!(h["problems"][0]["id"], "source:Moodle");
+    assert_eq!(h["problems"][0]["level"], "error");
+    assert_eq!(h["problems"][0]["detail"], "HTTP 404");
+    assert_eq!(h["facts"]["failed_sends"], 0);
+    let r = app.raw("GET", "/api/health", None, false).await;
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+}

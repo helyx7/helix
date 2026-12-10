@@ -126,6 +126,10 @@ fn weekday_fr(d: chrono::Weekday) -> &'static str {
 
 /// Timed tasks get one push this many minutes before their due time.
 const TASK_SOON_MINUTES: i64 = 30;
+/// An error-level health problem is alerted once it lasts this long.
+const HEALTH_GRACE_MINUTES: i64 = 60;
+/// And at most once per this many hours while it lasts.
+const HEALTH_REALERT_HOURS: i64 = 24;
 
 /// Create upcoming reminders and one overdue push for open tasks.
 ///
@@ -328,6 +332,84 @@ pub async fn skip_new_task_reminders(
         .execute(pool)
         .await?;
         created += result.rows_affected() as usize;
+    }
+    Ok(created)
+}
+
+/// Ntfy alert for an error-level health problem that lasts: one push after
+/// an hour, then at most one per day while it lasts. A problem that clears
+/// is forgotten, so its next occurrence starts a new grace period. Quiet
+/// hours are enforced by the dispatcher, like every other push.
+pub async fn enqueue_health_alerts(
+    pool: &SqlitePool,
+    base_url: &str,
+    problems: &[helix_core::health::Problem],
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    use helix_core::health::Level;
+    let errors: Vec<&helix_core::health::Problem> = problems
+        .iter()
+        .filter(|p| p.level == Level::Error)
+        .collect();
+    let watched: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT problem_id, first_seen, last_alert FROM health_alerts")
+            .fetch_all(pool)
+            .await?;
+    for (id, _, _) in &watched {
+        if !errors.iter().any(|p| &p.id == id) {
+            sqlx::query("DELETE FROM health_alerts WHERE problem_id = ?")
+                .bind(id)
+                .execute(pool)
+                .await?;
+        }
+    }
+    let mut created = 0usize;
+    for problem in errors {
+        let row = watched.iter().find(|(id, _, _)| *id == problem.id);
+        let first_seen = match row {
+            Some((_, first, _)) => DateTime::parse_from_rfc3339(first)
+                .map(|d| d.with_timezone(&Utc))
+                .unwrap_or(now),
+            None => {
+                sqlx::query("INSERT INTO health_alerts (problem_id, first_seen) VALUES (?, ?)")
+                    .bind(&problem.id)
+                    .bind(now.to_rfc3339())
+                    .execute(pool)
+                    .await?;
+                now
+            }
+        };
+        if now - first_seen < Duration::minutes(HEALTH_GRACE_MINUTES) {
+            continue;
+        }
+        let last = row
+            .and_then(|(_, _, last)| last.as_deref())
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .map(|d| d.with_timezone(&Utc));
+        if last.is_some_and(|t| now - t < Duration::hours(HEALTH_REALERT_HOURS)) {
+            continue;
+        }
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO notifications
+             (kind, title, body, channel, priority, tags, click, dedupe_key, status)
+             VALUES ('health', ?, ?, 'ntfy', 4, 'warning', ?, ?, 'pending')",
+        )
+        .bind(format!("Helix : {}", public_text(&problem.title, 200)))
+        .bind(format!(
+            "{}\n{}",
+            public_text(&problem.detail, 300),
+            public_text(&problem.action, 300)
+        ))
+        .bind(base_url)
+        .bind(format!("health:{}:{}", problem.id, now.timestamp()))
+        .execute(pool)
+        .await?;
+        created += result.rows_affected() as usize;
+        sqlx::query("UPDATE health_alerts SET last_alert = ? WHERE problem_id = ?")
+            .bind(now.to_rfc3339())
+            .bind(&problem.id)
+            .execute(pool)
+            .await?;
     }
     Ok(created)
 }
@@ -1343,6 +1425,77 @@ mod tests {
             enqueue_due_reminders_at(&pool, &notifier, BASE, now)
                 .await
                 .unwrap(),
+            1
+        );
+    }
+
+    fn health_problem(id: &str, level: helix_core::health::Level) -> helix_core::health::Problem {
+        helix_core::health::Problem {
+            id: id.into(),
+            area: "sources",
+            level,
+            title: format!("Source en erreur : {id}"),
+            detail: "HTTP 404".into(),
+            action: "Réglages → Sources".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn lasting_error_problem_alerts_after_an_hour_and_once_a_day() {
+        use helix_core::health::Level::{Error, Warning};
+        let (url, seen) = fake_ntfy(vec!["200 OK", "200 OK", "200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let t0 = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+        let error = vec![health_problem("source:Moodle", Error)];
+        let alert = |at: DateTime<Utc>, problems: &[helix_core::health::Problem]| {
+            let pool = pool.clone();
+            let problems = problems.to_vec();
+            async move {
+                enqueue_health_alerts(&pool, BASE, &problems, at)
+                    .await
+                    .unwrap()
+            }
+        };
+        // A warning is never alerted; a fresh error waits an hour.
+        let warning = vec![health_problem("update", Warning)];
+        assert_eq!(alert(t0, &warning).await, 0);
+        assert_eq!(alert(t0 + Duration::hours(2), &warning).await, 0);
+        assert_eq!(
+            alert(t0 + Duration::hours(2), &error).await,
+            0,
+            "grace starts now"
+        );
+        assert_eq!(
+            alert(t0 + Duration::hours(2) + Duration::minutes(59), &error).await,
+            0
+        );
+
+        // Still there after an hour: one push, sent.
+        assert_eq!(
+            alert(t0 + Duration::hours(3) + Duration::minutes(1), &error).await,
+            1
+        );
+        assert_eq!(
+            dispatch_notifications(&pool, &notifier, BASE)
+                .await
+                .unwrap(),
+            (1, 0)
+        );
+        assert_eq!(
+            seen.lock().unwrap()[0].1["title"],
+            "Helix : Source en erreur : source:Moodle"
+        );
+        // Not again the same day.
+        assert_eq!(alert(t0 + Duration::hours(4), &error).await, 0);
+        // 24 h after the last alert (03:01): again, at 28:00.
+        assert_eq!(alert(t0 + Duration::hours(27), &error).await, 0);
+        assert_eq!(alert(t0 + Duration::hours(28), &error).await, 1);
+
+        // Cleared, then back: the grace starts again, no stale alert.
+        assert_eq!(alert(t0 + Duration::hours(29), &[]).await, 0);
+        assert_eq!(alert(t0 + Duration::hours(30), &error).await, 0);
+        assert_eq!(
+            alert(t0 + Duration::hours(31) + Duration::minutes(1), &error).await,
             1
         );
     }

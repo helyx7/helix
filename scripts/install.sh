@@ -30,6 +30,8 @@ if [ "$MODE" = "system" ]; then
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
   sudo install -Dm755 scripts/backup.sh /usr/local/lib/helix/backup.sh
   sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helix/self-update.sh
+  # Root-owned state of the automatic update; the hub only reads status.json in it.
+  sudo install -d -o root -g root -m 711 /var/lib/helix-update
   sudo install -m644 deploy/helix-backup.service deploy/helix-backup.timer \
     deploy/helix-update.service deploy/helix-update.timer deploy/helix-alert@.service \
     /etc/systemd/system/

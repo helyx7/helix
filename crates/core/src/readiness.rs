@@ -769,7 +769,7 @@ fn cmd_ok(program: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-fn free_gb(path: &Path) -> Option<u64> {
+pub(crate) fn free_gb(path: &Path) -> Option<u64> {
     let out = Command::new("df")
         .arg("-Pk")
         .arg(path)
@@ -783,7 +783,7 @@ fn free_gb(path: &Path) -> Option<u64> {
     Some(kb / 1024 / 1024)
 }
 
-fn newest_backup_age_days(dir: &Path) -> Option<f64> {
+pub(crate) fn newest_backup_age_days(dir: &Path) -> Option<f64> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut newest: Option<std::time::SystemTime> = None;
     for entry in entries.flatten() {
