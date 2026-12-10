@@ -2949,6 +2949,8 @@
     markdown: { label: "Markdown", className: "is-markdown" },
     image: { label: "Image", className: "is-image" },
     word: { label: "Word", className: "is-word" },
+    excel: { label: "Excel", className: "is-other" },
+    csv: { label: "CSV", className: "is-other" },
     other: { label: "Fichier", className: "is-other" },
   };
 
@@ -2959,6 +2961,8 @@
     if (mime.includes("markdown") || name.endsWith(".md")) return "markdown";
     if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg)$/.test(name)) return "image";
     if (mime.includes("word") || name.endsWith(".docx")) return "word";
+    if (mime.includes("spreadsheet") || /\.(xlsx|xlsm)$/.test(name)) return "excel";
+    if (mime.includes("csv") || /\.(csv|tsv)$/.test(name)) return "csv";
     return "other";
   }
 
@@ -3068,59 +3072,169 @@
     }
   }
 
+  // Document viewer: a side panel on wide screens, full screen on phones.
+  // Previews come from /api/documents/{id}/view (sanitized on the server).
+  let docViewerKeys = null;
+
+  function closeDocument() {
+    const panel = document.querySelector(".doc-viewer");
+    if (!panel) return;
+    panel.remove();
+    if (docViewerKeys) document.removeEventListener("keydown", docViewerKeys);
+    docViewerKeys = null;
+  }
+
+  function docSheet(sheet) {
+    const table = document.createElement("table");
+    table.className = "doc-table";
+    sheet.rows.forEach((row, index) => {
+      const tr = document.createElement("tr");
+      row.forEach((cell) => {
+        const el = document.createElement(index === 0 ? "th" : "td");
+        el.textContent = cell;
+        tr.appendChild(el);
+      });
+      table.appendChild(tr);
+    });
+    return table;
+  }
+
+  function renderDocBody(body, doc, view, fileUrl) {
+    const kind = view.kind;
+    const note = view.note ? `<p class="doc-note">${esc(view.note)}</p>` : "";
+    const fallback = `<div class="doc-preview-fallback">${icons.documents}<p>Aperçu indisponible pour ce format. Télécharge le fichier pour le lire.</p>${note}</div>`;
+    if (kind === "pdf") {
+      body.innerHTML = `<iframe class="doc-frame" src="${fileUrl}#view=FitH" title="Aperçu de ${esc(doc.title)}"></iframe>`;
+    } else if (kind === "image") {
+      body.innerHTML = `<button class="doc-zoom" type="button" aria-label="Agrandir ou réduire l’image" aria-pressed="false"><img class="doc-image" src="${fileUrl}" alt="Aperçu de ${esc(doc.title)}"></button>`;
+      const zoom = body.querySelector(".doc-zoom");
+      zoom.addEventListener("click", () => {
+        const on = zoom.getAttribute("aria-pressed") !== "true";
+        zoom.setAttribute("aria-pressed", String(on));
+        zoom.classList.toggle("is-zoomed", on);
+      });
+    } else if (kind === "markdown" || kind === "docx") {
+      if (!view.html && !view.note) return void (body.innerHTML = fallback);
+      body.innerHTML = `${note}<div class="doc-rendered">${view.html || ""}</div>`;
+      if (kind === "markdown") wireDocMarkdown(body);
+      if (view.truncated) body.insertAdjacentHTML("beforeend", '<p class="doc-note">Document coupé : seule la première partie est affichée.</p>');
+    } else if (kind === "xlsx" || kind === "csv") {
+      const sheets = view.sheets || [];
+      if (!sheets.length) return void (body.innerHTML = fallback);
+      body.innerHTML = `${note}<div class="doc-sheet-tabs" role="tablist"></div><div class="doc-sheet-wrap"></div>`;
+      const tabs = body.querySelector(".doc-sheet-tabs");
+      const wrap = body.querySelector(".doc-sheet-wrap");
+      const show = (index) => {
+        const sheet = sheets[index];
+        wrap.replaceChildren(docSheet(sheet));
+        if (sheet.truncated) {
+          const info = document.createElement("p");
+          info.className = "doc-note";
+          info.textContent = `Affichage limité à ${sheet.rows.length} lignes. Télécharge le fichier pour tout voir.`;
+          wrap.appendChild(info);
+        }
+        tabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
+      };
+      sheets.forEach((sheet, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "doc-sheet-tab";
+        button.setAttribute("role", "tab");
+        button.textContent = sheet.name;
+        button.addEventListener("click", () => show(index));
+        tabs.appendChild(button);
+      });
+      if (sheets.length < 2) tabs.remove();
+      show(0);
+    } else if (kind === "text") {
+      body.innerHTML = `${note}<pre class="doc-code"></pre>`;
+      body.querySelector(".doc-code").textContent = view.text || "";
+      if (view.truncated) body.insertAdjacentHTML("beforeend", '<p class="doc-note">Fichier coupé : seule la première partie est affichée.</p>');
+    } else {
+      body.innerHTML = fallback;
+    }
+  }
+
+  // Table of contents from h1–h3; [[wikilinks]] open a document with the same name, if one exists.
+  function wireDocMarkdown(body) {
+    const rendered = body.querySelector(".doc-rendered");
+    const headings = [...rendered.querySelectorAll("h1, h2, h3")];
+    if (headings.length > 1) {
+      const nav = document.createElement("nav");
+      nav.className = "doc-toc";
+      nav.setAttribute("aria-label", "Sommaire du document");
+      headings.forEach((heading, index) => {
+        heading.id = `doc-h-${index}`;
+        const link = document.createElement("a");
+        link.href = `#doc-h-${index}`;
+        link.className = `doc-toc-${heading.tagName.toLowerCase()}`;
+        link.textContent = heading.textContent;
+        nav.appendChild(link);
+      });
+      rendered.before(nav);
+    }
+    rendered.addEventListener("click", (event) => {
+      const link = event.target.closest(".doc-wikilink");
+      if (!link) return;
+      event.preventDefault();
+      const target = link.dataset.wikilink.trim().toLocaleLowerCase("fr");
+      const match = (state.documents || []).find((item) => {
+        const name = item.title.replace(/\.[^.]+$/, "").toLocaleLowerCase("fr");
+        return name === target;
+      });
+      if (match) openDocument(match.id);
+      else toast(`Pas de document « ${link.dataset.wikilink} » dans Documents.`);
+    });
+  }
+
   async function openDocument(id) {
     const doc = (state.documents || []).find((item) => Number(item.id) === Number(id));
     if (!doc) return toast("Document introuvable. Actualise la page.");
     const kind = documentKind(doc);
     const meta = DOCUMENT_KINDS[kind];
     const fileUrl = `/api/documents/${Number(doc.id)}/file`;
-    let preview = "";
-    if (kind === "image") {
-      preview = `<img class="doc-preview-image" src="${fileUrl}" alt="Aperçu de ${esc(doc.title)}">`;
-    } else if (kind === "pdf") {
-      preview = `<iframe class="doc-preview" src="${fileUrl}#view=FitH" title="Aperçu de ${esc(doc.title)}"></iframe>`;
-    } else if (kind === "markdown") {
-      preview = '<div class="doc-preview-text" id="docPreviewText"><span class="doc-preview-loading">Chargement de l’aperçu…</span></div>';
-    } else {
-      preview = `<div class="doc-preview-fallback">${icons.documents}<p>Ce format ne s’affiche pas dans le navigateur. Ouvre le fichier pour le consulter.</p></div>`;
-    }
+    closeDocument();
+    const panel = document.createElement("aside");
+    panel.className = "doc-viewer";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "false");
+    panel.setAttribute("aria-labelledby", "docViewerTitle");
     const related = (doc.related || []).map((item) =>
       `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`,
     ).join("");
-    const dialog = document.createElement("dialog");
-    dialog.className = "doc-dialog";
-    dialog.innerHTML = `<div class="dialog-panel">
-      <header class="dialog-head">
-        <div><span class="doc-kind ${meta.className}">${meta.label}</span><h2>${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${doc.module ? ` · Module ${esc(doc.module)}${doc.module_label ? ` — ${esc(doc.module_label)}` : ""}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div>
-        <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="this.closest('dialog').close();this.closest('dialog').remove()">${icons.close}<span>Fermer</span></button>
+    panel.innerHTML = `<header class="doc-viewer-head">
+        <div class="doc-viewer-title"><span class="doc-kind ${meta.className}">${meta.label}</span><h2 id="docViewerTitle">${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${doc.module ? ` · Module ${esc(doc.module)}${doc.module_label ? ` — ${esc(doc.module_label)}` : ""}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div>
+        <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer l’aperçu" data-doc-close>${icons.close}<span>Fermer</span></button>
       </header>
-      <div class="dialog-body">
-        ${doc.description ? `<p class="doc-dialog-description">${esc(doc.description)}</p>` : ""}
-        ${preview}
-        ${related ? `<h3 class="panel-title">Références</h3><ul class="doc-related">${related}</ul>` : ""}
-        <div class="doc-dialog-actions"><a class="btn btn-primary" href="${fileUrl}" target="_blank" rel="noreferrer">${icons.documents}<span>Ouvrir le fichier</span></a></div>
+      <div class="doc-viewer-actions">
+        <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${icons.documents}<span>Télécharger</span></a>
+        <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${icons.documents}<span>Ouvrir la source</span></a>
+        <button class="btn btn-small" type="button" data-doc-task>${icons.add}<span>Créer une tâche</span></button>
       </div>
-    </div>`;
-    document.body.appendChild(dialog);
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) {
-        dialog.close();
-        dialog.remove();
-      }
+      <div class="doc-viewer-body"><p class="doc-preview-loading">Chargement de l’aperçu…</p></div>
+      ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">Références</h3><ul class="doc-related">${related}</ul></footer>` : ""}`;
+    document.body.appendChild(panel);
+    panel.querySelector("[data-doc-close]").addEventListener("click", closeDocument);
+    panel.querySelector("[data-doc-task]").addEventListener("click", () => {
+      closeDocument();
+      if (doc.item_id) createTaskFromItem(doc.item_id);
+      else openTaskComposer({ title: doc.title, due_at: "", category: doc.module_label || "" });
     });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
-    dialog.showModal();
-    if (kind === "markdown") {
-      try {
-        const response = await fetch(fileUrl, { credentials: "same-origin" });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const text = await response.text();
-        const target = document.getElementById("docPreviewText");
-        if (target) target.textContent = text.slice(0, 60000);
-      } catch (failure) {
-        const target = document.getElementById("docPreviewText");
-        if (target) target.textContent = `Aperçu indisponible : ${failure.message}`;
-      }
+    docViewerKeys = (event) => { if (event.key === "Escape") closeDocument(); };
+    document.addEventListener("keydown", docViewerKeys);
+    panel.querySelector("[data-doc-close]").focus();
+
+    const body = panel.querySelector(".doc-viewer-body");
+    if (kind === "pdf" || kind === "image") {
+      renderDocBody(body, doc, { kind }, fileUrl);
+      return;
+    }
+    try {
+      const view = await api(`/api/documents/${Number(doc.id)}/view`);
+      if (!panel.isConnected) return; // closed while loading
+      renderDocBody(body, doc, view, fileUrl);
+    } catch (failure) {
+      if (panel.isConnected) body.innerHTML = `<p class="doc-note">Aperçu indisponible : ${esc(failure.message)}</p>`;
     }
   }
 
