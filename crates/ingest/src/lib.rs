@@ -163,6 +163,12 @@ impl Engine {
             Err(e) => return self.fail(run_id, source, e.to_string()).await,
         };
 
+        // An ICS feed is a full snapshot: remember what it still contains.
+        let seen: Vec<String> = if source.kind == "ics" {
+            items.iter().map(|i| i.external_id.clone()).collect()
+        } else {
+            Vec::new()
+        };
         let mut outcome = SyncOutcome::default();
         for item in items {
             match self.upsert(source, item).await {
@@ -179,6 +185,14 @@ impl Engine {
                     outcome.failed += 1;
                     tracing::warn!("item failed: {e}");
                 }
+            }
+        }
+
+        if !seen.is_empty() {
+            match self.remove_vanished_events(source, &seen).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
+                Err(e) => tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name),
             }
         }
 
@@ -210,6 +224,27 @@ impl Engine {
             Err(e) => tracing::warn!("dispatch notifications failed: {e}"),
         }
         outcome
+    }
+
+    /// Delete events of `source` the feed no longer lists (deleted or cancelled
+    /// upstream). Only future or recurring ones: feeds such as Moodle drop past
+    /// events on their own, and those must stay in the agenda. Events the user
+    /// trashed, archived, hid or wrote a note on are left alone. Never called
+    /// with an empty feed.
+    async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
+        let r = sqlx::query(
+            "DELETE FROM items WHERE source_id = ? AND kind = 'event'
+             AND external_id NOT IN (SELECT value FROM json_each(?))
+             AND id IN (SELECT item_id FROM events
+                        WHERE (julianday(start_at) > julianday('now') OR rrule IS NOT NULL)
+                        AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
+                        AND coalesce(note, '') = '')",
+        )
+        .bind(source.id)
+        .bind(serde_json::to_string(seen)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected())
     }
 
     async fn fail(&self, run_id: i64, source: &Source, error: String) -> SyncOutcome {
@@ -569,6 +604,38 @@ mod trash_sync_tests {
         let mut item = IncomingItem::new("as-1", "assignment", title);
         item.due_at = Some(Utc.with_ymd_and_hms(2026, 5, 2, 8, 0, 0).unwrap());
         item
+    }
+
+    fn at(uid: &str, days: i64) -> IncomingItem {
+        let mut item = IncomingItem::new(uid, "event", uid);
+        item.event_uid = Some(uid.into());
+        item.start_at = Some(Utc::now() + chrono::Duration::days(days));
+        item
+    }
+
+    async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {
+        sqlx::query_as::<_, (String,)>("SELECT uid FROM events ORDER BY uid")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.0)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn vanished_future_events_go_past_and_annotated_ones_stay() {
+        let (engine, source) = engine().await;
+        for (uid, days) in [("future", 3), ("past", -3), ("noted", 4), ("kept", 5)] {
+            engine.upsert(&source, at(uid, days)).await.unwrap();
+        }
+        sqlx::query("UPDATE events SET note = 'apporter le PC' WHERE uid = 'noted'").execute(&engine.pool).await.unwrap();
+
+        let n = engine.remove_vanished_events(&source, &["kept".into()]).await.unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(uids(&engine.pool).await, ["kept", "noted", "past"]);
+        let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items").fetch_one(&engine.pool).await.unwrap();
+        assert_eq!(items, 3, "the item row goes with its event");
     }
 
     #[tokio::test]

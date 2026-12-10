@@ -1633,6 +1633,7 @@ async fn calendar_feed(
             end: end.map(|d| d.with_timezone(&Utc)),
             all_day: e.all_day != 0,
             rrule: e.rrule,
+            cancelled: false,
         });
     }
     let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
