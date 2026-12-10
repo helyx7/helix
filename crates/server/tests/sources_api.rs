@@ -194,8 +194,10 @@ fn fake_feed(reply: String) -> String {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
-            // Read the whole request head first: answering after one read can
-            // reset the connection while the client is still sending.
+            // Only the request head is read (the body is not drained; all
+            // callers send GETs). Answering after one read can reset the
+            // connection while the client is still sending.
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
             let mut head = Vec::new();
             let mut buf = [0u8; 1024];
             while !head.windows(4).any(|w| w == b"\r\n\r\n") {
