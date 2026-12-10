@@ -1,4 +1,5 @@
 [Unit]
+OnFailure=helix-alert@%n.service
 Description=Helix : mise à jour automatique (tags signés)
 After=network-online.target
 Wants=network-online.target

@@ -65,6 +65,8 @@ enum NotifyCmd {
     Test,
     /// Send today's digest now (preview; the morning one still goes out).
     Digest,
+    /// Send a custom notification (used by systemd OnFailure alerts).
+    Send { title: String, body: String },
     /// Show the most recent notifications.
     History {
         #[arg(long, default_value_t = 20)]
@@ -347,6 +349,14 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
                     notifier.config().ntfy_url.trim_end_matches('/'),
                     if notifier.ntfy_token_set() { "oui" } else { "non" });
             }
+        }
+        NotifyCmd::Send { title, body } => {
+            let notice = helix_notify::Notice::new(title, body).priority(4).tag("warning");
+            let (id, delivery) = helix_ingest::send_now(&pool, &notifier, "alert", &notice).await?;
+            if delivery.channels.is_empty() {
+                bail!("notification #{id} non envoyée : {}", delivery.errors.join(" ; "));
+            }
+            println!("✓ notification #{id} envoyée via : {}", delivery.channels.join(", "));
         }
         NotifyCmd::Digest => match helix_ingest::send_digest_now(&pool, &notifier, &base).await? {
             Some((id, delivery)) => {
