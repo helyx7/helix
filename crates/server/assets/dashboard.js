@@ -344,10 +344,19 @@
     if (dashboard) setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
   }
 
+  // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
+  function setTaskBadge(tasks) {
+    setBadge("tasks", tasks.filter((task) => task.status === "open").length);
+  }
+  function loadTaskCount() {
+    optionalApi("/api/tasks?view=all&recent_done=true").then((tasks) => { if (Array.isArray(tasks)) setTaskBadge(tasks); }).catch(() => {});
+  }
+
   async function showApp() {
     if (state.offlineTimer) clearInterval(state.offlineTimer);
     state.offlineTimer = null;
     setServerOnline(true);
+    loadTaskCount();
     root.innerHTML = `
       <div class="app-shell">
         <aside class="side-rail" aria-label="Navigation principale">
@@ -868,7 +877,7 @@
       task.status === "open" && task.due_at && sameDay(task.due_at, now) && !isOverdue(task),
     );
     setBadge("today", dueToday.length);
-    setBadge("tasks", tasks.filter((task) => task.status === "open").length);
+    setTaskBadge(tasks);
     const dueWeek = tasks.filter((task) => {
       if (task.status !== "open" || !task.due_at || isOverdue(task) || sameDay(task.due_at, now)) return false;
       const time = new Date(task.due_at).getTime();
@@ -1404,6 +1413,7 @@
         <button type="button" aria-pressed="${mode === "board"}" onclick="HelixUI.setTaskMode('board')">${icons.today}<span>Tableau</span></button>
       </div>
       <button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
+    setTaskBadge(tasks);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Tâches", "Organise, priorise et déplace tes tâches. Une décision explicite quand une échéance est dépassée.", actions)}
       <section class="panel task-filters-panel">
@@ -1457,7 +1467,17 @@
     }).join("");
     board.innerHTML = columns;
     bindBoardDrag(board);
+    bindBoardFade(board);
     hidePendingRows();
+  }
+
+  // The right-edge fade means "more columns": it is dropped once the board is scrolled to its end.
+  function syncBoardFade(board) {
+    board.classList.toggle("is-scroll-end", board.scrollLeft + board.clientWidth >= board.scrollWidth - 2);
+  }
+  function bindBoardFade(board) {
+    syncBoardFade(board);
+    board.onscroll = () => syncBoardFade(board); // a property, not addEventListener: re-renders must not stack listeners
   }
 
   // Desktop drag & drop. Touch and keyboard use the "Déplacer" menu on each card.
@@ -2304,12 +2324,21 @@
   // The calendar's chosen colour (Réglages) wins over its automatic one; a manual event colour wins over both.
   function eventHue(event) {
     if (event.source_id == null) return hexHue(event.color) ?? categoryHue(event.category);
-    return hexHue(event.color) ?? event.source_color ?? CALENDAR_HUES[Number(event.source_id) % CALENDAR_HUES.length];
+    return hexHue(event.color) ?? nearestCalendarHue(event.source_color) ?? CALENDAR_HUES[Number(event.source_id) % CALENDAR_HUES.length];
+  }
+
+  // Colours saved before the palette changed (e.g. 350) map to the nearest swatch on the hue circle.
+  function nearestCalendarHue(hue) {
+    if (hue == null) return null;
+    return CALENDAR_HUES.reduce((best, candidate) => {
+      const gap = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+      return gap(candidate, hue) < gap(best, hue) ? candidate : best;
+    });
   }
 
   function calendarHue(key, color = null) {
     if (key === "manual") return categoryHue(null);
-    return color ?? CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
+    return nearestCalendarHue(color) ?? CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
   }
 
   function calendarNames() {
@@ -3262,7 +3291,9 @@
       <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
         <nav class="settings-nav" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
           const [summary, alert] = summaries[id];
-          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${id === shown}" onclick="HelixUI.showSettingsSection('${id}')"><span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
+          // On the phone the section list is the menu: no section is current until one is open.
+          const current = id === shown && (Boolean(state.settingsSection) || window.matchMedia("(min-width: 801px)").matches);
+          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${current}" onclick="HelixUI.showSettingsSection('${id}')"><span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
         }).join("")}</nav>
         <div class="settings-content">${SETTINGS_SECTIONS.map(([id, label]) => `
           <section class="settings-pane" data-section="${id}" aria-labelledby="settings-title-${id}" ${id === shown ? "" : "hidden"}>
@@ -3796,8 +3827,8 @@
   const CALENDAR_LABELS = { 185: "turquoise", 22: "orange", 42: "ambre", 285: "violet", 205: "bleu", 150: "vert" };
   function calendarColorPicker(source) {
     const id = Number(source.id);
-    const current = source.color ?? null;
-    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? 350}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelixUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
+    const current = nearestCalendarHue(source.color);
+    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? CALENDAR_HUES[0]}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelixUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
     return `<span class="calendar-colors" role="group" aria-label="Couleur de l’agenda ${esc(source.name)}">${swatch(null, "Automatique", "Auto")}${CALENDAR_HUES.map((hue) => swatch(hue, `Couleur ${CALENDAR_LABELS[hue]}`, "")).join("")}</span>`;
   }
 
