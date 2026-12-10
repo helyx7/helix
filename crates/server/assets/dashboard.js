@@ -1352,9 +1352,9 @@
       <label class="search-bar">${icons.search}<span class="visually-hidden">Rechercher dans les tâches</span><input id="taskSearch" type="search" placeholder="Rechercher…" value="${esc(state.taskQuery)}"></label>
       <details class="filters-disclosure disclosure" ${wide || count ? "open" : ""}><summary>Filtres${count ? ` (${count})` : ""}</summary>
       <div class="task-toolbar-filters">
-        <label class="form-field compact-field">Priorité<select data-task-filter="priority">${option("", "Toutes", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
-        <label class="form-field compact-field">Catégorie<select data-task-filter="category">${option("", "Toutes", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
-        ${caps.tags ? `<label class="form-field compact-field">Étiquette<select data-task-filter="tag">${option("", "Toutes", filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
+        <label class="form-field compact-field"><span class="field-name">Priorité</span><select data-task-filter="priority">${option("", "Priorité", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
+        <label class="form-field compact-field"><span class="field-name">Catégorie</span><select data-task-filter="category">${option("", "Catégorie", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
+        ${caps.tags ? `<label class="form-field compact-field"><span class="field-name">Étiquette</span><select data-task-filter="tag">${option("", "Étiquette", filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
         ${active ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.clearTaskFilters()">Effacer les filtres</button>' : ""}
       </div>
       </details>
