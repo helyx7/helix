@@ -461,8 +461,8 @@ impl Engine {
         }
 
         if item.kind != "event" {
-            if let Some(due_at) = &due {
-                sqlx::query(
+            if let (Some(due_at), Some(due_utc)) = (&due, item.due_at) {
+                let created_task = sqlx::query(
                     "INSERT INTO tasks
                      (item_id, title, due_at, due_all_day, priority, category, labels, managed_by_source)
                      SELECT ?, ?, ?, ?, 0, ?, ?, 1
@@ -477,6 +477,19 @@ impl Engine {
                 .bind(id)
                 .execute(&self.pool)
                 .await?;
+                // First import: deadlines already past must not push "en retard" (#17).
+                if created_task.rows_affected() == 1 {
+                    reminders::skip_new_task_reminders(
+                        &self.pool,
+                        self.notifier.timezone(),
+                        Some(id),
+                        created_task.last_insert_rowid(),
+                        due_utc,
+                        item.all_day,
+                        Utc::now(),
+                    )
+                    .await?;
+                }
 
                 // Source-managed tasks track updated assignment text/dates
                 // until the user edits or triages them.
@@ -726,6 +739,27 @@ mod trash_sync_tests {
         item.event_uid = Some(uid.into());
         item.start_at = Some(Utc::now() + chrono::Duration::days(days));
         item
+    }
+
+    #[tokio::test]
+    async fn first_import_of_a_past_deadline_is_not_pushed_as_overdue() {
+        let (engine, source) = engine().await;
+        // assignment() is due 2 May 2026: already past for any run date after it.
+        engine.upsert(&source, assignment("Rendu passé")).await.unwrap();
+        let (status, kind): (String, String) = sqlx::query_as(
+            "SELECT n.status, n.kind FROM notifications n JOIN tasks t ON t.id = n.task_id",
+        )
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+        assert_eq!((status.as_str(), kind.as_str()), ("skipped", "overdue"));
+        // A later sync of the same item does not create a second row.
+        engine.upsert(&source, assignment("Rendu passé")).await.unwrap();
+        let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {
