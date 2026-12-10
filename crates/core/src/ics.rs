@@ -17,6 +17,8 @@ pub struct IcsEvent {
     pub recurrence_id: Option<String>,
     /// `EXDATE`: occurrences of the series that were deleted.
     pub exdates: Vec<DateTime<Utc>>,
+    /// `EXDATE;VALUE=DATE`: deleted days (any occurrence on that day).
+    pub exdate_days: Vec<NaiveDate>,
 }
 
 #[derive(Default)]
@@ -74,7 +76,14 @@ impl Raw {
             exdates: self
                 .exdates
                 .iter()
+                .filter(|(v, p)| !is_date_value(v, p))
                 .filter_map(|(v, p)| parse_dt(v, p, default_tz).map(|(d, _)| d))
+                .collect(),
+            exdate_days: self
+                .exdates
+                .iter()
+                .filter(|(v, p)| is_date_value(v, p))
+                .filter_map(|(v, _)| NaiveDate::parse_from_str(v.trim(), "%Y%m%d").ok())
                 .collect(),
         })
     }
@@ -134,6 +143,10 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     }
     out.retain(|e| e.recurrence_id.is_none() || !masters.contains(&e.uid));
     Parsed { events: out, rejected_uids, rejected_without_uid }
+}
+
+fn is_date_value(value: &str, params: &[String]) -> bool {
+    params.iter().any(|p| p.eq_ignore_ascii_case("VALUE=DATE")) || value.trim().len() == 8
 }
 
 fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<Utc>, bool)> {
@@ -433,6 +446,9 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 s.push_str(&fold(&format!("EXDATE:{}", x.format("%Y%m%dT%H%M%SZ"))));
             }
         }
+        for d in &e.exdate_days {
+            s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
+        }
         s.push_str("END:VEVENT\r\n");
     }
     s.push_str("END:VCALENDAR\r\n");
@@ -459,6 +475,7 @@ mod tests {
             cancelled: false,
             recurrence_id: None,
             exdates: vec![],
+            exdate_days: vec![],
         };
         let out = calendar("Test", &[ev], tz);
         assert!(!out.lines().any(|l| l.starts_with("ATTENDEE")), "{out}");
@@ -546,6 +563,7 @@ mod tests {
             rrule: Some("FREQ=WEEKLY".into()),
             cancelled: false,
             recurrence_id: None,
+            exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()],
             exdates: vec![
                 Utc.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).unwrap(),
                 Utc.with_ymd_and_hms(2026, 12, 21, 8, 0, 0).unwrap(),
@@ -554,7 +572,10 @@ mod tests {
         let out = calendar("Test", &[ev.clone()], tz);
         assert!(out.contains("EXDATE:20261207T080000Z\r\n"), "{out}");
         assert!(out.contains("EXDATE:20261221T080000Z\r\n"), "{out}");
-        assert_eq!(parse(&out, tz).events[0].exdates, ev.exdates);
+        assert!(out.contains("EXDATE;VALUE=DATE:20261214\r\n"), "{out}");
+        let back = &parse(&out, tz).events[0];
+        assert_eq!(back.exdates, ev.exdates);
+        assert_eq!(back.exdate_days, ev.exdate_days);
     }
 
     #[test]
@@ -571,6 +592,7 @@ mod tests {
             cancelled: false,
             recurrence_id: None,
             exdates: vec![],
+            exdate_days: vec![],
         };
         let out = calendar("Test", &[ev], chrono_tz::Europe::Zurich);
         assert!(out.contains("SUMMARY:Cours\\; test"));

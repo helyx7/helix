@@ -704,7 +704,7 @@ pub async fn enqueue_event_reminders_at(
     let tz = notifier.timezone();
     let rows: Vec<EventReminderRow> = sqlx::query_as(
         "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day, e.reminder_minutes,
-                coalesce(NULLIF(e.description, ''), i.body_md) AS description
+                coalesce(NULLIF(e.description, ''), i.body_md) AS description, e.exdates
          FROM events e LEFT JOIN items i ON i.id = e.item_id
          WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR julianday(e.start_at) > julianday(?, '-1 day'))",
     )
@@ -731,7 +731,12 @@ pub async fn enqueue_event_reminders_at(
             }
             None => vec![start],
         };
+        let excluded = helix_core::recurrence::parse_exdates(row.exdates.as_deref());
         for occ in starts {
+            // A deleted occurrence (EXDATE) gets no reminder.
+            if helix_core::recurrence::is_excluded(occ, all_day, &excluded, tz) {
+                continue;
+            }
             let local = occ.with_timezone(&tz);
             let (remind, expires) = if all_day {
                 let day = local.date_naive();
@@ -803,6 +808,7 @@ struct EventReminderRow {
     all_day: i64,
     reminder_minutes: Option<i64>,
     description: Option<String>,
+    exdates: Option<String>,
 }
 
 /// Drop pending reminders of an event (edited, hidden or deleted).
@@ -1228,6 +1234,24 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 3);
+    }
+
+    #[tokio::test]
+    async fn deleted_occurrence_of_a_series_gets_no_reminder() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        // Weekly 10:00 Zurich (09:00Z), the 17 March occurrence deleted.
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('series', 'Cours', ?, 0, 'FREQ=WEEKLY;COUNT=3', ?)")
+            .bind("2026-03-10T09:00:00+00:00")
+            .bind(r#"["2026-03-17T09:00:00+00:00"]"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // 30 minutes before the deleted occurrence: nothing.
+        let deleted = Utc.with_ymd_and_hms(2026, 3, 17, 8, 50, 0).unwrap();
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, deleted).await.unwrap(), 0);
+        // The next occurrence still gets its reminder.
+        let next = Utc.with_ymd_and_hms(2026, 3, 24, 8, 50, 0).unwrap();
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, next).await.unwrap(), 1);
     }
 
     #[tokio::test]
