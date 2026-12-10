@@ -3257,7 +3257,7 @@
     const shown = state.settingsSection || "general";
     // A save triggers a background re-render: carry the "Enregistré" lines over it.
     const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
-    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "")}
+    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "Notifications, sources, agenda et compte.")}
       <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
         <nav class="settings-nav" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
           const [summary, alert] = summaries[id];

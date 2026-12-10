@@ -743,20 +743,18 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .stack { display: grid; gap: var(--space-3); }
 
 /* Réglages view: section menu + one section of aligned rows (label and help left, control right). */
-.settings-view { max-width: 1040px; }
-.settings-view .page-head { margin-bottom: var(--space-4); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
-.settings-view .page-head h1 { font-size: 24px; letter-spacing: -.02em; }
-.settings-view .page-subtitle { display: none; }
-.settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start; gap: var(--space-7); }
-.settings-nav { position: sticky; top: 0; display: grid; gap: var(--space-1); }
-.settings-nav-item { display: grid; align-content: center; min-width: 0; min-height: var(--tap); padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 620; text-align: start; }
+.settings-layout { display: grid; max-width: 1040px; grid-template-columns: 220px minmax(0, 1fr); align-items: start; gap: var(--space-7); }
+.settings-nav { position: sticky; top: 0; display: grid; gap: 2px; }
+.settings-nav-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-2); min-width: 0; min-height: 32px; padding: 5px var(--space-2); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 540; text-align: start; }
 .settings-nav-item:hover { background: var(--surface-hover); color: var(--text); }
-.settings-nav-item[aria-current="true"] { border-color: var(--line-active); background: var(--surface-active); color: var(--text); }
+/* Same active style as the rail (.nav-link). */
+.settings-nav-item[aria-current="true"] { background: var(--accent-soft); color: #fff2f4; }
+.settings-nav-item[aria-current="true"]::before { content: ""; position: absolute; inset-block: 8px; inset-inline-start: 0; width: 2px; border-radius: 0 2px 2px 0; background: var(--accent); }
 .settings-nav-summary { display: none; overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .settings-nav-item.is-alert .settings-nav-summary { display: block; color: var(--danger); }
 .settings-content { min-width: 0; }
 .settings-back { display: none; }
-.settings-title { margin: 0 0 var(--space-2); color: var(--text); font-size: var(--fs-lg); font-weight: 680; line-height: var(--tap); }
+.settings-title { margin: 0 0 var(--space-2); color: var(--text); font-size: var(--fs-lg); font-weight: 680; line-height: 32px; }
 .settings-title:focus:not(:focus-visible) { outline: none; }
 .settings-intro { max-width: 68ch; margin: 0 0 var(--space-2); color: var(--muted); font-size: var(--fs-sm); }
 .settings-block { margin: 0 0 var(--space-6); }
@@ -767,10 +765,9 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .settings-label { color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
 .settings-help { color: var(--muted); font-size: var(--fs-2xs); }
 .settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; }
-.settings-control input:not([type="checkbox"]):not([type="radio"]), .settings-control select { width: 200px; min-height: var(--tap); }
+.settings-control input:not([type="checkbox"]):not([type="radio"]), .settings-control select { width: 200px; }
 .settings-control input:disabled { cursor: not-allowed; opacity: .55; }
 .settings-control .switch { justify-content: flex-end; min-width: var(--tap); }
-.settings-control .segmented label { min-height: var(--tap); }
 .settings-value { color: var(--text-soft); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .settings-row.is-stacked { grid-template-columns: minmax(0, 1fr); }
 .settings-row.is-stacked .settings-control { justify-content: flex-start; }
@@ -779,7 +776,6 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .settings-view .sync-times { margin-top: var(--space-3); }
 .settings-view .save-status:empty, .settings-view .form-error:empty { min-height: 0; margin: 0; }
 .settings-view .save-status:not(:empty) { margin-top: var(--space-2); text-align: end; }
-.settings-view .disclosure > summary, .settings-view .btn { min-height: var(--tap); }
 @media (min-width: 1100px) {
   .settings-view .source-admin-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .settings-view .source-admin-actions { grid-column: 3; margin-top: 0; }
@@ -787,8 +783,9 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 @media (max-width: 800px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .settings-nav { position: static; gap: 0; }
-  .settings-nav-item { min-height: 56px; padding: var(--space-2) 0; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; }
+  .settings-nav-item { display: grid; align-content: center; min-height: 56px; padding: var(--space-2) 0; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; }
   .settings-nav-item[aria-current="true"] { background: transparent; }
+  .settings-nav-item[aria-current="true"]::before { content: none; }
   .settings-nav-summary { display: block; }
   .settings-layout:not(.is-open) .settings-content, .settings-layout.is-open .settings-nav { display: none; }
   .settings-back { display: inline-flex; margin-inline-start: calc(var(--space-3) * -1); }
@@ -1670,6 +1667,8 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .btn:not(.btn-primary, .btn-danger, .btn-complete):hover { background: var(--surface-hover); }
   .btn-small { min-height: 32px; padding: 5px var(--space-2); font-size: var(--fs-2xs); }
   .btn-primary { box-shadow: none; }
+  .segmented button, .segmented label { min-height: 30px; }
+  .disclosure > summary { min-height: 36px; }
   input, textarea, select { min-height: 36px; padding: 8px var(--space-3); font-size: 14px; }
   select { font-weight: 400; }
   .task-toolbar .compact-field select, .task-toolbar .search-bar input { min-height: 36px; }
@@ -1718,3 +1717,8 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .task-card-labels .tag { display: block; min-width: 0; min-height: 18px; padding: 0 6px; overflow: hidden; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-labels .tag.is-more { flex: 0 0 auto; }
 @media (min-width: 801px) { .task-card-labels { padding-inline-start: 28px; } }
+
+/* Touch screens: settings menu, buttons and disclosures keep 44px targets. */
+@media (pointer: coarse) {
+  .settings-nav-item, .settings-view .btn, .settings-view .disclosure > summary, .settings-view .segmented label { min-height: var(--tap); }
+}
