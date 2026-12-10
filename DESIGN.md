@@ -237,6 +237,7 @@ Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs 
 - Hairline dividers between rows and none above the first.
 - A task row has a check box on the left; its title is bold; tags and the time follow in Muted, then the action buttons.
 - A reminder row has a status icon, the title, the body, tags for status, urgency, type and channel, and a right-aligned time. Skipped reminders are muted to 62%.
+- Overdue = a 3px `--danger` bar on the left edge, drawn as an inset shadow so it follows the card's radius, full height, on task rows, board cards, agenda chips, event cards and past-event rows. This is the one exception to the no-one-sided-bar rule. It is never the only cue: the row also shows the « À décider » tag or the red date (`--danger-text`).
 
 ### Tags and Counters
 - Pill shape, 11–12px text, a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
@@ -286,6 +287,6 @@ Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs 
 - **Don't** introduce a light theme or a second accent hue. The identity is red/black.
 - **Don't** use blue or teal neutrals. The greys are wine-tinted.
 - **Don't** hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.
-- **Don't** put a red bar down one side of a row or card. Only the active rail nav item carries the 3px red bar; other highlights use a tint plus a full 1px border.
+- **Don't** put a red bar down one side of a row or card. Only the active rail nav item and the overdue mark (see Rows) carry a 3px red bar; other highlights use a tint plus a full 1px border.
 - **Don't** show more than one red primary button in the same view of a screen.
 - **Don't** let a decorative shape look like a control. Status marks (the overdue clock) must not look like checkboxes.
