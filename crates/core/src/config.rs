@@ -71,7 +71,9 @@ pub struct PathsConfig {
 impl Default for PathsConfig {
     fn default() -> Self {
         let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        Self { data_dir: base.join(APP_NAME) }
+        Self {
+            data_dir: base.join(APP_NAME),
+        }
     }
 }
 
@@ -129,7 +131,11 @@ pub struct SyncConfig {
 
 impl Default for SyncConfig {
     fn default() -> Self {
-        Self { interval_minutes: 15, run_on_start: true, source_timeout_secs: 180 }
+        Self {
+            interval_minutes: 15,
+            run_on_start: true,
+            source_timeout_secs: 180,
+        }
     }
 }
 
@@ -151,7 +157,10 @@ pub struct CalendarConfig {
 
 impl Default for CalendarConfig {
     fn default() -> Self {
-        Self { timezone: "Europe/Zurich".into(), token: String::new() }
+        Self {
+            timezone: "Europe/Zurich".into(),
+            token: String::new(),
+        }
     }
 }
 
@@ -170,15 +179,18 @@ impl Config {
         if let Ok(p) = std::env::var("HELIX_CONFIG") {
             return PathBuf::from(p);
         }
-        dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(APP_NAME).join("config.toml")
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(APP_NAME)
+            .join("config.toml")
     }
 
     pub fn load() -> Result<Self> {
         let path = Self::config_path();
         let exists = path.exists();
         let mut cfg = if exists {
-            let text = fs::read_to_string(&path)
-                .with_context(|| format!("reading {}", path.display()))?;
+            let text =
+                fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
         } else {
             Self::default()
@@ -205,7 +217,10 @@ impl Config {
         if let Ok(v) = std::env::var("HELIX_BIND") {
             self.server.bind = v;
         }
-        if let Some(v) = std::env::var("HELIX_PORT").ok().and_then(|v| v.parse().ok()) {
+        if let Some(v) = std::env::var("HELIX_PORT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
             self.server.port = v;
         }
         if let Ok(v) = std::env::var("HELIX_BASE_URL") {
@@ -258,7 +273,11 @@ impl Config {
     }
 
     pub fn ensure_dirs(&self) -> Result<()> {
-        for dir in [&self.paths.data_dir, &self.documents_dir(), &self.blobs_dir()] {
+        for dir in [
+            &self.paths.data_dir,
+            &self.documents_dir(),
+            &self.blobs_dir(),
+        ] {
             fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
         Ok(())
@@ -390,7 +409,9 @@ impl NotificationSettings {
 
 /// Parse "7, 3,1" into `[7, 3, 1]`, ignoring garbage.
 pub fn parse_lead_days(raw: &str) -> Vec<i64> {
-    raw.split(',').filter_map(|s| s.trim().parse().ok()).collect()
+    raw.split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect()
 }
 
 /// Parse a strict-enough "HH:MM" (also accepts "7:00").
@@ -431,7 +452,10 @@ mod tests {
         let cfg = NotificationsConfig::default();
         let settings = NotificationSettings::from_config(&cfg);
         assert_eq!(settings.lead_days, vec![7, 3, 1]);
-        let mut other = NotificationsConfig { lead_days: "2".into(), ..Default::default() };
+        let mut other = NotificationsConfig {
+            lead_days: "2".into(),
+            ..Default::default()
+        };
         settings.apply_to(&mut other);
         assert_eq!(other.lead_days, "7,3,1");
     }

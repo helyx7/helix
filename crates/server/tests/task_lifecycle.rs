@@ -1,8 +1,8 @@
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, Response, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
 use helix_core::{auth, config::Config};
 use helix_server::{build_state, router};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -14,10 +14,8 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
         let n = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "helix-task-lifecycle-{}-{n}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("helix-task-lifecycle-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create isolated test directory");
         Self(path)
     }
@@ -114,17 +112,16 @@ async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     assert_eq!(created["status"], "open");
 
     // Overdue open tasks are not moved automatically: they wait in the inbox.
-    let review = body_json(
-        send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
-    )
-    .await;
+    let review =
+        body_json(send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await).await;
     let queued = review.as_array().expect("review queue");
     assert_eq!(queued.len(), 1);
-    assert_eq!((queued[0]["id"].as_i64(), queued[0]["status"].as_str()), (Some(task_id), Some("open")));
-    let late = body_json(
-        send(&app, "GET", "/api/tasks?view=late", Some(&cookie), None).await,
-    )
-    .await;
+    assert_eq!(
+        (queued[0]["id"].as_i64(), queued[0]["status"].as_str()),
+        (Some(task_id), Some("open"))
+    );
+    let late =
+        body_json(send(&app, "GET", "/api/tasks?view=late", Some(&cookie), None).await).await;
     assert!(late.as_array().expect("late list").is_empty());
 
     let kept = send(
@@ -138,16 +135,12 @@ async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     assert_eq!(kept.status(), StatusCode::OK);
     assert_eq!(body_json(kept).await["status"], "late");
 
-    let review = body_json(
-        send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
-    )
-    .await;
+    let review =
+        body_json(send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await).await;
     assert!(review.as_array().expect("review queue").is_empty());
 
-    let active = body_json(
-        send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await,
-    )
-    .await;
+    let active =
+        body_json(send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await).await;
     assert_eq!(active.as_array().expect("active tasks").len(), 1);
     assert_eq!(active[0]["status"], "late");
 
@@ -168,20 +161,23 @@ async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     assert_eq!(reminded["remind_at"], "2099-03-11T09:00:00Z");
     assert_eq!(reminded["due_at"], "2020-01-10T16:00:00Z");
 
-    let review = body_json(
-        send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await,
-    )
-    .await;
+    let review =
+        body_json(send(&app, "GET", "/api/tasks?view=review", Some(&cookie), None).await).await;
     assert!(review.as_array().expect("review queue").is_empty());
     let reminders = body_json(
-        send(&app, "GET", "/api/tasks?view=reminders", Some(&cookie), None).await,
+        send(
+            &app,
+            "GET",
+            "/api/tasks?view=reminders",
+            Some(&cookie),
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(reminders.as_array().expect("scheduled reminders").len(), 1);
-    let active = body_json(
-        send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await,
-    )
-    .await;
+    let active =
+        body_json(send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await).await;
     assert!(active.as_array().expect("active tasks").is_empty());
 
     let rescheduled = send(
@@ -245,14 +241,19 @@ async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     assert_eq!(dismissed.status(), StatusCode::OK);
     assert_eq!(body_json(dismissed).await["status"], "dismissed");
 
-    let active = body_json(
-        send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await,
-    )
-    .await;
+    let active =
+        body_json(send(&app, "GET", "/api/tasks?view=active", Some(&cookie), None).await).await;
     assert!(active.as_array().expect("active tasks").is_empty());
 
     let removed = body_json(
-        send(&app, "GET", "/api/tasks?view=dismissed", Some(&cookie), None).await,
+        send(
+            &app,
+            "GET",
+            "/api/tasks?view=dismissed",
+            Some(&cookie),
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(removed.as_array().expect("dismissed tasks").len(), 1);
@@ -316,48 +317,100 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
     let list = |view: &'static str| {
         let app = app.clone();
         let cookie = cookie.clone();
-        async move { body_json(send(&app, "GET", &format!("/api/tasks?view={view}"), Some(&cookie), None).await).await }
+        async move {
+            body_json(
+                send(
+                    &app,
+                    "GET",
+                    &format!("/api/tasks?view={view}"),
+                    Some(&cookie),
+                    None,
+                )
+                .await,
+            )
+            .await
+        }
     };
     let row = list("active").await[0].clone();
     assert_eq!(row["description"], "Corps de l'élément");
 
     // Own description wins; a description-only PATCH keeps the source link.
-    let patched = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
-        Some(json!({ "description": "  Ma note  " }))).await;
+    let patched = send(
+        &app,
+        "PATCH",
+        &format!("/api/tasks/{task_id}"),
+        Some(&cookie),
+        Some(json!({ "description": "  Ma note  " })),
+    )
+    .await;
     assert_eq!(patched.status(), StatusCode::OK);
     let row = body_json(patched).await;
     assert_eq!(row["description"], "Ma note");
     assert_eq!(row["managed_by_source"], 1);
 
     // Title edit still detaches the task from its source, as before.
-    let patched = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
-        Some(json!({ "title": "Devoir modifié" }))).await;
+    let patched = send(
+        &app,
+        "PATCH",
+        &format!("/api/tasks/{task_id}"),
+        Some(&cookie),
+        Some(json!({ "title": "Devoir modifié" })),
+    )
+    .await;
     assert_eq!(body_json(patched).await["managed_by_source"], 0);
 
     // An explicit clear persists: null, and blank too, return null, not the item body.
     for clear in [json!(null), json!("   ")] {
-        let cleared = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
-            Some(json!({ "description": clear }))).await;
+        let cleared = send(
+            &app,
+            "PATCH",
+            &format!("/api/tasks/{task_id}"),
+            Some(&cookie),
+            Some(json!({ "description": clear })),
+        )
+        .await;
         assert_eq!(body_json(cleared).await["description"], Value::Null);
         let listed = list("active").await;
         assert_eq!(listed[0]["description"], Value::Null);
     }
     // A task never edited still falls back to its item body.
-    let other_item = sqlx::query("INSERT INTO items (external_id, title, body_md) VALUES ('t-2', 'Autre', 'Autre corps')")
-        .execute(&pool).await.expect("insert item").last_insert_rowid();
+    let other_item = sqlx::query(
+        "INSERT INTO items (external_id, title, body_md) VALUES ('t-2', 'Autre', 'Autre corps')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert item")
+    .last_insert_rowid();
     sqlx::query("INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES (?, 'Autre', 'open', 1)")
         .bind(other_item).execute(&pool).await.expect("insert task");
     let listed = list("active").await;
-    let untouched = listed.as_array().unwrap().iter().find(|t| t["title"] == "Autre").unwrap();
+    let untouched = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Autre")
+        .unwrap();
     assert_eq!(untouched["description"], "Autre corps");
 
     // Length is bounded on create and patch.
     let long = "x".repeat(20_001);
-    let too_long = send(&app, "POST", "/api/tasks", Some(&cookie),
-        Some(json!({ "title": "Long", "description": long }))).await;
+    let too_long = send(
+        &app,
+        "POST",
+        "/api/tasks",
+        Some(&cookie),
+        Some(json!({ "title": "Long", "description": long })),
+    )
+    .await;
     assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
-    let too_long = send(&app, "PATCH", &format!("/api/tasks/{task_id}"), Some(&cookie),
-        Some(json!({ "description": long }))).await;
+    let too_long = send(
+        &app,
+        "PATCH",
+        &format!("/api/tasks/{task_id}"),
+        Some(&cookie),
+        Some(json!({ "description": long })),
+    )
+    .await;
     assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -367,15 +420,27 @@ async fn sync_interval_setting_is_validated_and_reported() {
     let (app, _pool, cookie) = app_with_login(&temp).await;
 
     // One bad key rejects the whole request: nothing is written.
-    let bad = send(&app, "PUT", "/api/settings", Some(&cookie),
-        Some(json!({ "sync_interval_minutes": 20.5, "other_key": 1 }))).await;
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "sync_interval_minutes": 20.5, "other_key": 1 })),
+    )
+    .await;
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     let settings = body_json(send(&app, "GET", "/api/settings", Some(&cookie), None).await).await;
     assert!(settings.get("other_key").is_none());
     assert!(settings.get("sync_interval_minutes").is_none());
 
-    let ok = send(&app, "PUT", "/api/settings", Some(&cookie),
-        Some(json!({ "sync_interval_minutes": 99 }))).await;
+    let ok = send(
+        &app,
+        "PUT",
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "sync_interval_minutes": 99 })),
+    )
+    .await;
     assert_eq!(ok.status(), StatusCode::OK);
     let config = body_json(send(&app, "GET", "/api/config", Some(&cookie), None).await).await;
     assert_eq!(config["sync_interval_minutes"], 99);
@@ -401,8 +466,14 @@ async fn event_description_falls_back_to_linked_item_body() {
     .await
     .expect("insert event");
     let events = body_json(
-        send(&app, "GET", "/api/events?from=2026-01-01T00:00:00Z&to=2026-12-31T00:00:00Z", Some(&cookie), None)
-            .await,
+        send(
+            &app,
+            "GET",
+            "/api/events?from=2026-01-01T00:00:00Z&to=2026-12-31T00:00:00Z",
+            Some(&cookie),
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(events[0]["description"], "Salle B12");

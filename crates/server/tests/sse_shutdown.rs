@@ -1,7 +1,7 @@
 //! Graceful shutdown must not wait for open SSE (`/api/stream`) connections.
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, header};
 use helix_core::{auth, config::Config};
 use helix_server::{build_state, router};
 use serde_json::json;
@@ -17,7 +17,9 @@ async fn shutdown_closes_open_sse_streams_quickly() {
     cfg.paths.data_dir = dir.join("data");
     cfg.notifications.desktop = false;
     let state = build_state(cfg).await.unwrap();
-    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
     let app = router(state.clone());
 
     let login = app
@@ -25,12 +27,20 @@ async fn shutdown_closes_open_sse_streams_quickly() {
         .oneshot(
             Request::post("/api/login")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"username":"u","password":"test-password-123"}).to_string()))
+                .body(Body::from(
+                    json!({"username":"u","password":"test-password-123"}).to_string(),
+                ))
                 .unwrap(),
         )
         .await
         .unwrap();
-    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
     let _ = to_bytes(login.into_body(), usize::MAX).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -66,7 +76,11 @@ async fn shutdown_closes_open_sse_streams_quickly() {
         .await
         .expect("graceful shutdown waited for the SSE stream")
         .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(2), "shutdown took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "shutdown took {:?}",
+        started.elapsed()
+    );
 
     // The client sees the stream end (EOF), not a hang.
     let eof = tokio::task::spawn_blocking(move || {

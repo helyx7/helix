@@ -8,7 +8,7 @@
 //!
 //! See `docs/ADDING-A-SOURCE.md` for the full walkthrough.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use helix_core::{config::Config, models::Source};
 

@@ -1,11 +1,11 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use clap::{Parser, Subcommand};
 use helix_core::config::Config;
 use helix_core::db;
 use helix_core::models::Source;
-use helix_ingest::manage::{self, SourceError};
 use helix_ingest::Engine;
+use helix_ingest::manage::{self, SourceError};
 use helix_notify::Notifier;
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -96,7 +96,9 @@ enum SourceCmd {
     },
     List,
     /// Remove a source and everything it imported (items, documents, events).
-    Remove { id: i64 },
+    Remove {
+        id: i64,
+    },
     /// List the source kinds this build supports.
     Kinds,
 }
@@ -135,7 +137,10 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
 
     // Automatic sync: schedule from the UI (settings key `sync`), checked
     // every 30 s; a first run shortly after boot when run_on_start is set.
-    tokio::spawn(helix_ingest::scheduler::run(state.engine.clone(), cfg.sync.run_on_start));
+    tokio::spawn(helix_ingest::scheduler::run(
+        state.engine.clone(),
+        cfg.sync.run_on_start,
+    ));
 
     // Notification worker: reminders 7/3/1, overdue push, daily digest,
     // then send what is due. Every minute so the digest is on time; each
@@ -148,7 +153,13 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            match helix_ingest::run_cycle(&worker_pool, &worker_notifier, &worker_cfg.server.base_url).await {
+            match helix_ingest::run_cycle(
+                &worker_pool,
+                &worker_notifier,
+                &worker_cfg.server.base_url,
+            )
+            .await
+            {
                 Ok((sent, failed)) if sent + failed > 0 => {
                     tracing::info!("notifications: {sent} envoyée(s), {failed} échec(s)");
                 }
@@ -181,7 +192,9 @@ async fn shutdown_signal() {
     };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut sig) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             sig.recv().await;
         }
     };
@@ -201,8 +214,7 @@ async fn user(cmd: UserCmd) -> Result<()> {
             let password = if let Ok(p) = std::env::var("HELIX_PASSWORD") {
                 p
             } else {
-                let first =
-                    rpassword::prompt_password(format!("Mot de passe pour {username} : "))?;
+                let first = rpassword::prompt_password(format!("Mot de passe pour {username} : "))?;
                 let second = rpassword::prompt_password("Confirmer le mot de passe : ")?;
                 if first != second {
                     bail!("les mots de passe ne correspondent pas");
@@ -231,18 +243,38 @@ async fn source(cmd: SourceCmd) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
     match cmd {
-        SourceCmd::AddLocal { name, path, category } => {
+        SourceCmd::AddLocal {
+            name,
+            path,
+            category,
+        } => {
             // The CLI is the admin path: no local_roots restriction.
             match manage::add_local(&pool, &name, &path, category.as_deref(), None).await {
                 Ok(_) => println!("source locale ajoutée : {name}"),
-                Err(SourceError::Duplicate(id)) => println!("source locale déjà présente (#{id}) : {name}"),
+                Err(SourceError::Duplicate(id)) => {
+                    println!("source locale déjà présente (#{id}) : {name}")
+                }
                 Err(e) => bail!("{e}"),
             }
         }
-        SourceCmd::AddIcs { name, url, category } => {
-            match manage::add_ics(&pool, &name, &url, category.as_deref(), cfg.sources.allow_private_ics).await {
+        SourceCmd::AddIcs {
+            name,
+            url,
+            category,
+        } => {
+            match manage::add_ics(
+                &pool,
+                &name,
+                &url,
+                category.as_deref(),
+                cfg.sources.allow_private_ics,
+            )
+            .await
+            {
                 Ok(_) => println!("source ICS ajoutée : {name} ({})", manage::url_hint(&url)),
-                Err(SourceError::Duplicate(id)) => println!("source ICS déjà présente (#{id}) : {name}"),
+                Err(SourceError::Duplicate(id)) => {
+                    println!("source ICS déjà présente (#{id}) : {name}")
+                }
                 Err(e) => bail!("{e}"),
             }
         }
@@ -303,7 +335,10 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
 
     for (name, o) in outcomes {
         if quiet {
-            println!("{name}: +{} ~{} ={} !{}", o.new, o.updated, o.skipped, o.failed);
+            println!(
+                "{name}: +{} ~{} ={} !{}",
+                o.new, o.updated, o.skipped, o.failed
+            );
         } else {
             println!(
                 "{name}: nouveaux={} mis à jour={} inchangés={} échecs={}{}",
@@ -336,31 +371,54 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
     match cmd {
         NotifyCmd::Test => {
             if !notifier.ntfy_configured() && !notifier.config().desktop {
-                bail!("aucun canal configuré : définis ntfy_topic dans {}", Config::config_path().display());
+                bail!(
+                    "aucun canal configuré : définis ntfy_topic dans {}",
+                    Config::config_path().display()
+                );
             }
             let notice = helix_ingest::test_notice(&base);
             let (id, delivery) = helix_ingest::send_now(&pool, &notifier, "test", &notice).await?;
-            println!("✓ notification #{id} envoyée via : {}", delivery.channels.join(", "));
+            println!(
+                "✓ notification #{id} envoyée via : {}",
+                delivery.channels.join(", ")
+            );
             for e in delivery.errors {
                 println!("  ! {e}");
             }
             if notifier.ntfy_configured() {
-                println!("  ntfy : {} (jeton : {})",
+                println!(
+                    "  ntfy : {} (jeton : {})",
                     notifier.config().ntfy_url.trim_end_matches('/'),
-                    if notifier.ntfy_token_set() { "oui" } else { "non" });
+                    if notifier.ntfy_token_set() {
+                        "oui"
+                    } else {
+                        "non"
+                    }
+                );
             }
         }
         NotifyCmd::Send { title, body } => {
-            let notice = helix_notify::Notice::new(title, body).priority(4).tag("warning");
+            let notice = helix_notify::Notice::new(title, body)
+                .priority(4)
+                .tag("warning");
             let (id, delivery) = helix_ingest::send_now(&pool, &notifier, "alert", &notice).await?;
             if delivery.channels.is_empty() {
-                bail!("notification #{id} non envoyée : {}", delivery.errors.join(" ; "));
+                bail!(
+                    "notification #{id} non envoyée : {}",
+                    delivery.errors.join(" ; ")
+                );
             }
-            println!("✓ notification #{id} envoyée via : {}", delivery.channels.join(", "));
+            println!(
+                "✓ notification #{id} envoyée via : {}",
+                delivery.channels.join(", ")
+            );
         }
         NotifyCmd::Digest => match helix_ingest::send_digest_now(&pool, &notifier, &base).await? {
             Some((id, delivery)) => {
-                println!("✓ résumé #{id} envoyé via : {}", delivery.channels.join(", "))
+                println!(
+                    "✓ résumé #{id} envoyé via : {}",
+                    delivery.channels.join(", ")
+                )
             }
             None => println!("rien aujourd'hui : pas d'échéance, de retard ni d'événement"),
         },
@@ -377,7 +435,10 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
                 println!("aucune notification");
             }
             for (id, kind, status, title, at, error) in rows {
-                println!("#{id:<5} {:<20} {kind:<8} {status:<8} {title}", at.unwrap_or_default());
+                println!(
+                    "#{id:<5} {:<20} {kind:<8} {status:<8} {title}",
+                    at.unwrap_or_default()
+                );
                 if let Some(e) = error {
                     println!("       ! {e}");
                 }

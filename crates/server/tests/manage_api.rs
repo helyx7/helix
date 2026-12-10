@@ -1,9 +1,9 @@
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, Response, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
 use chrono::{Duration, TimeZone, Utc};
 use helix_core::{auth, config::Config};
-use helix_server::{build_state, router, AppState};
-use serde_json::{json, Value};
+use helix_server::{AppState, build_state, router};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -15,7 +15,8 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("helix-manage-api-{}-{n}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("helix-manage-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -41,28 +42,61 @@ impl App {
         cfg.notifications.ntfy_topic.clear();
         cfg.calendar.token = "test-calendar-token".into();
         let state = build_state(cfg).await.unwrap();
-        auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+        auth::create_user(&state.pool, "u", "test-password-123")
+            .await
+            .unwrap();
         let router = router(state.clone());
-        let mut app = App { state, router, cookie: String::new() };
-        let login = app.raw("POST", "/api/login", Some(json!({"username":"u","password":"test-password-123"})), false).await;
-        app.cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+        let mut app = App {
+            state,
+            router,
+            cookie: String::new(),
+        };
+        let login = app
+            .raw(
+                "POST",
+                "/api/login",
+                Some(json!({"username":"u","password":"test-password-123"})),
+                false,
+            )
+            .await;
+        app.cookie = login.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
         app
     }
 
-    async fn raw(&self, method: &str, uri: &str, body: Option<Value>, auth: bool) -> Response<Body> {
-        let mut req = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+    async fn raw(
+        &self,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+        auth: bool,
+    ) -> Response<Body> {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json");
         if auth {
             req = req.header(header::COOKIE, &self.cookie);
         }
         let bytes = body.map(|v| v.to_string()).unwrap_or_default();
-        self.router.clone().oneshot(req.body(Body::from(bytes)).unwrap()).await.unwrap()
+        self.router
+            .clone()
+            .oneshot(req.body(Body::from(bytes)).unwrap())
+            .await
+            .unwrap()
     }
 
     async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
         let r = self.raw(method, uri, body, true).await;
         let status = r.status();
         let bytes = to_bytes(r.into_body(), usize::MAX).await.unwrap();
-        let v = serde_json::from_slice(&bytes).unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
+        let v = serde_json::from_slice(&bytes)
+            .unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
         (status, v)
     }
 
@@ -80,7 +114,11 @@ impl App {
 }
 
 fn ids(v: &Value) -> Vec<i64> {
-    v.as_array().unwrap().iter().map(|t| t["id"].as_i64().unwrap()).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect()
 }
 
 #[tokio::test]
@@ -141,15 +179,34 @@ async fn task_crud_with_rich_fields() {
     assert_eq!(t["tags"], json!(["maths", "Examen"]));
     assert_eq!(t["origin"], "manual");
     assert_eq!(t["deletable"], true);
-    assert_eq!((t["checklist_done"].as_i64(), t["checklist_total"].as_i64()), (Some(1), Some(2)));
+    assert_eq!(
+        (t["checklist_done"].as_i64(), t["checklist_total"].as_i64()),
+        (Some(1), Some(2))
+    );
 
     // Validation.
-    assert!(app.bad("POST", "/api/tasks", json!({"title":"x","priority":4})).await.contains("priorité"));
+    assert!(
+        app.bad("POST", "/api/tasks", json!({"title":"x","priority":4}))
+            .await
+            .contains("priorité")
+    );
     app.bad("POST", "/api/tasks", json!({"title":""})).await;
-    app.bad("POST", "/api/tasks", json!({"title":"x","due_at":"2026-12-10T10:00:00Z","due_date":"2026-12-10"})).await;
-    app.bad("POST", "/api/tasks", json!({"title":"x","recurrence":{"freq":"daily","interval":0}})).await;
-    app.bad("POST", "/api/tasks", json!({"title":"x","unknown":1})).await;
-    app.bad("POST", "/api/tasks", json!({"title":"x","event_id":999})).await;
+    app.bad(
+        "POST",
+        "/api/tasks",
+        json!({"title":"x","due_at":"2026-12-10T10:00:00Z","due_date":"2026-12-10"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/tasks",
+        json!({"title":"x","recurrence":{"freq":"daily","interval":0}}),
+    )
+    .await;
+    app.bad("POST", "/api/tasks", json!({"title":"x","unknown":1}))
+        .await;
+    app.bad("POST", "/api/tasks", json!({"title":"x","event_id":999}))
+        .await;
 
     // PATCH: set and clear.
     let p = app
@@ -163,17 +220,43 @@ async fn task_crud_with_rich_fields() {
     assert_eq!(p["due_all_day"], false);
     assert_eq!(p["description"], Value::Null);
     assert_eq!(p["tags"], json!(["bac"]));
-    let cleared = app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"due_at":null,"category":null}))).await;
-    assert_eq!((cleared["due_at"].clone(), cleared["category"].clone()), (Value::Null, Value::Null));
-    app.bad("PATCH", &format!("/api/tasks/{id}"), json!({"priority":9})).await;
+    let cleared = app
+        .ok(
+            "PATCH",
+            &format!("/api/tasks/{id}"),
+            Some(json!({"due_at":null,"category":null})),
+        )
+        .await;
+    assert_eq!(
+        (cleared["due_at"].clone(), cleared["category"].clone()),
+        (Value::Null, Value::Null)
+    );
+    app.bad("PATCH", &format!("/api/tasks/{id}"), json!({"priority":9}))
+        .await;
 
     // DELETE moves to the trash.
-    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (500, 'Synchro', 'source')").execute(&app.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (500, 'Synchro', 'source')")
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
     // Any task can be trashed (restorable); only "delete for good" differs by origin.
-    assert_eq!(app.ok("DELETE", "/api/tasks/500", None).await["trashed"], true);
+    assert_eq!(
+        app.ok("DELETE", "/api/tasks/500", None).await["trashed"],
+        true
+    );
     app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
-    app.ok("DELETE", &format!("/api/trash/task/{id}"), None).await;
-    assert_eq!(app.call("PATCH", &format!("/api/tasks/{id}"), Some(json!({"title":"x"}))).await.0, StatusCode::NOT_FOUND);
+    app.ok("DELETE", &format!("/api/trash/task/{id}"), None)
+        .await;
+    assert_eq!(
+        app.call(
+            "PATCH",
+            &format!("/api/tasks/{id}"),
+            Some(json!({"title":"x"}))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -182,25 +265,89 @@ async fn task_filters_search_and_sorting() {
     let app = App::new(&temp).await;
     let mk = |title: &str, extra: Value| {
         let mut body = json!({ "title": title });
-        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         body
     };
     let a = app.ok("POST", "/api/tasks", Some(mk("Alpha 50%", json!({"priority":3,"tags":["urgent"],"category":"Travail","due_at":"2026-12-01T10:00:00Z"})))).await["id"].as_i64().unwrap();
     let b = app.ok("POST", "/api/tasks", Some(mk("Bravo", json!({"priority":1,"description":"contient le mot clé","due_at":"2026-12-20T10:00:00Z"})))).await["id"].as_i64().unwrap();
-    let c = app.ok("POST", "/api/tasks", Some(mk("Charlie", json!({"priority":2,"tags":["Urgent","perso"]})))).await["id"].as_i64().unwrap();
-    app.ok("POST", &format!("/api/tasks/{b}/action"), Some(json!({"action":"complete"}))).await;
+    let c = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(mk(
+                "Charlie",
+                json!({"priority":2,"tags":["Urgent","perso"]}),
+            )),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    app.ok(
+        "POST",
+        &format!("/api/tasks/{b}/action"),
+        Some(json!({"action":"complete"})),
+    )
+    .await;
 
     assert_eq!(ids(&app.ok("GET", "/api/tasks", None).await), vec![a, c]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=done", None).await), vec![b]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&sort=title&order=desc", None).await), vec![c, b, a]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&priority_min=2&sort=priority", None).await), vec![a, c]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?tag=urgent", None).await), vec![a, c]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?category=Travail", None).await), vec![a]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&q=mot%20cl%C3%A9", None).await), vec![b]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?q=50%25", None).await), vec![a]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?status=all&due_from=2026-12-10&due_to=2026-12-31", None).await), vec![b]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?has_due=false", None).await), vec![c]);
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?view=history", None).await), vec![b]);
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?status=done", None).await),
+        vec![b]
+    );
+    assert_eq!(
+        ids(&app
+            .ok("GET", "/api/tasks?status=all&sort=title&order=desc", None)
+            .await),
+        vec![c, b, a]
+    );
+    assert_eq!(
+        ids(&app
+            .ok(
+                "GET",
+                "/api/tasks?status=all&priority_min=2&sort=priority",
+                None
+            )
+            .await),
+        vec![a, c]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?tag=urgent", None).await),
+        vec![a, c]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?category=Travail", None).await),
+        vec![a]
+    );
+    assert_eq!(
+        ids(&app
+            .ok("GET", "/api/tasks?status=all&q=mot%20cl%C3%A9", None)
+            .await),
+        vec![b]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?q=50%25", None).await),
+        vec![a]
+    );
+    assert_eq!(
+        ids(&app
+            .ok(
+                "GET",
+                "/api/tasks?status=all&due_from=2026-12-10&due_to=2026-12-31",
+                None
+            )
+            .await),
+        vec![b]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?has_due=false", None).await),
+        vec![c]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?view=history", None).await),
+        vec![b]
+    );
     app.bad("GET", "/api/tasks?status=nope", json!({})).await;
     app.bad("GET", "/api/tasks?sort=nope", json!({})).await;
 
@@ -210,34 +357,74 @@ async fn task_filters_search_and_sorting() {
     assert_eq!(tags.as_array().unwrap().len(), 2);
 
     // Manual ordering.
-    app.ok("PATCH", &format!("/api/tasks/{c}"), Some(json!({"position": -1}))).await;
-    assert_eq!(ids(&app.ok("GET", "/api/tasks?sort=manual", None).await), vec![c, a]);
+    app.ok(
+        "PATCH",
+        &format!("/api/tasks/{c}"),
+        Some(json!({"position": -1})),
+    )
+    .await;
+    assert_eq!(
+        ids(&app.ok("GET", "/api/tasks?sort=manual", None).await),
+        vec![c, a]
+    );
 }
 
 #[tokio::test]
 async fn checklist_add_toggle_reorder_delete() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Valise"}))).await["id"].as_i64().unwrap();
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Valise"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
     let base = format!("/api/tasks/{id}/checklist");
-    app.ok("POST", &base, Some(json!({"text":"Passeport"}))).await;
-    app.ok("POST", &base, Some(json!({"text":"Chargeur"}))).await;
+    app.ok("POST", &base, Some(json!({"text":"Passeport"})))
+        .await;
+    app.ok("POST", &base, Some(json!({"text":"Chargeur"})))
+        .await;
     let t = app.ok("POST", &base, Some(json!({"text":"Billets"}))).await;
-    let items: Vec<i64> = t["checklist"].as_array().unwrap().iter().map(|c| c["id"].as_i64().unwrap()).collect();
+    let items: Vec<i64> = t["checklist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_i64().unwrap())
+        .collect();
     assert_eq!(items.len(), 3);
     app.bad("POST", &base, json!({"text":"  "})).await;
 
-    let t = app.ok("PATCH", &format!("{base}/{}", items[1]), Some(json!({"done":true}))).await;
+    let t = app
+        .ok(
+            "PATCH",
+            &format!("{base}/{}", items[1]),
+            Some(json!({"done":true})),
+        )
+        .await;
     assert_eq!(t["checklist_done"], 1);
     let order = vec![items[2], items[0], items[1]];
-    let t = app.ok("PUT", &format!("{base}/order"), Some(json!({"ids": order}))).await;
-    let texts: Vec<&str> = t["checklist"].as_array().unwrap().iter().map(|c| c["text"].as_str().unwrap()).collect();
+    let t = app
+        .ok("PUT", &format!("{base}/order"), Some(json!({"ids": order})))
+        .await;
+    let texts: Vec<&str> = t["checklist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["text"].as_str().unwrap())
+        .collect();
     assert_eq!(texts, ["Billets", "Passeport", "Chargeur"]);
-    app.bad("PUT", &format!("{base}/order"), json!({"ids":[items[0]]})).await;
+    app.bad("PUT", &format!("{base}/order"), json!({"ids":[items[0]]}))
+        .await;
 
-    let t = app.ok("DELETE", &format!("{base}/{}", items[0]), None).await;
+    let t = app
+        .ok("DELETE", &format!("{base}/{}", items[0]), None)
+        .await;
     assert_eq!(t["checklist_total"], 2);
-    assert_eq!(app.call("DELETE", &format!("{base}/{}", items[0]), None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.call("DELETE", &format!("{base}/{}", items[0]), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -259,12 +446,24 @@ async fn completing_a_recurring_task_creates_the_next_occurrence() {
         )
         .await;
     let id = t["id"].as_i64().unwrap();
-    let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+    let done = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
     assert_eq!(done["status"], "done");
     let next_id = done["next_task_id"].as_i64().expect("next occurrence");
 
     let next = app.ok("GET", "/api/tasks?status=open", None).await;
-    let next = next.as_array().unwrap().iter().find(|t| t["id"] == next_id).unwrap().clone();
+    let next = next
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == next_id)
+        .unwrap()
+        .clone();
     let next_due = chrono::DateTime::parse_from_rfc3339(next["due_at"].as_str().unwrap()).unwrap();
     assert!(next_due > Utc::now());
     assert!(next_due < Utc::now() + Duration::days(7));
@@ -274,10 +473,26 @@ async fn completing_a_recurring_task_creates_the_next_occurrence() {
     assert_eq!(next["recurrence"]["freq"], "weekly");
 
     // Completing twice does not spawn twice; a plain task has no next.
-    let again = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+    let again = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
     assert_eq!(again["next_task_id"], Value::Null);
-    let plain = app.ok("POST", "/api/tasks", Some(json!({"title":"Une fois"}))).await["id"].as_i64().unwrap();
-    let d = app.ok("POST", &format!("/api/tasks/{plain}/action"), Some(json!({"action":"complete"}))).await;
+    let plain = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Une fois"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let d = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{plain}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
     assert_eq!(d["next_task_id"], Value::Null);
 }
 
@@ -305,28 +520,89 @@ async fn manual_events_crud_and_recurring_expansion() {
     assert_eq!(e["rrule"], "FREQ=WEEKLY;BYDAY=TU,TH;COUNT=4");
     assert_eq!(e["color"], "#ff5268");
 
-    let list = app.ok("GET", "/api/events?from=2026-11-30&to=2026-12-31", None).await;
-    let starts: Vec<&str> = list.as_array().unwrap().iter().map(|o| o["occurrence_start"].as_str().unwrap()).collect();
-    assert_eq!(starts, ["2026-12-01T16:00:00Z", "2026-12-03T16:00:00Z", "2026-12-08T16:00:00Z", "2026-12-10T16:00:00Z"]);
+    let list = app
+        .ok("GET", "/api/events?from=2026-11-30&to=2026-12-31", None)
+        .await;
+    let starts: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["occurrence_start"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            "2026-12-01T16:00:00Z",
+            "2026-12-03T16:00:00Z",
+            "2026-12-08T16:00:00Z",
+            "2026-12-10T16:00:00Z"
+        ]
+    );
     assert_eq!(list[1]["occurrence_end"], "2026-12-03T17:00:00Z");
 
     // All-day.
-    let day = app.ok("POST", "/api/events", Some(json!({"title":"Vacances","start_at":"2026-12-24","end_at":"2026-12-26"}))).await;
+    let day = app
+        .ok(
+            "POST",
+            "/api/events",
+            Some(json!({"title":"Vacances","start_at":"2026-12-24","end_at":"2026-12-26"})),
+        )
+        .await;
     assert_eq!(day["all_day"], true);
     assert_eq!(day["end_at"], "2026-12-26T23:00:00Z");
 
-    app.bad("POST", "/api/events", json!({"title":"x","start_at":"demain"})).await;
-    app.bad("POST", "/api/events", json!({"title":"x","start_at":"2026-12-01T10:00:00Z","rrule":"FREQ=YEARLY"})).await;
-    app.bad("POST", "/api/events", json!({"title":"x","start_at":"2026-12-01T10:00:00Z","color":"rouge"})).await;
-    app.bad("POST", "/api/events", json!({"title":"x","start_at":"2026-12-01T10:00:00Z","end_at":"2026-12-01T09:00:00Z"})).await;
+    app.bad(
+        "POST",
+        "/api/events",
+        json!({"title":"x","start_at":"demain"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/events",
+        json!({"title":"x","start_at":"2026-12-01T10:00:00Z","rrule":"FREQ=YEARLY"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/events",
+        json!({"title":"x","start_at":"2026-12-01T10:00:00Z","color":"rouge"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/events",
+        json!({"title":"x","start_at":"2026-12-01T10:00:00Z","end_at":"2026-12-01T09:00:00Z"}),
+    )
+    .await;
 
-    let p = app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"title":"Piano","rrule":null,"location":null}))).await;
-    assert_eq!((p["title"].as_str(), p["rrule"].clone(), p["location"].clone()), (Some("Piano"), Value::Null, Value::Null));
+    let p = app
+        .ok(
+            "PATCH",
+            &format!("/api/events/{id}"),
+            Some(json!({"title":"Piano","rrule":null,"location":null})),
+        )
+        .await;
+    assert_eq!(
+        (
+            p["title"].as_str(),
+            p["rrule"].clone(),
+            p["location"].clone()
+        ),
+        (Some("Piano"), Value::Null, Value::Null)
+    );
 
-    assert_eq!(app.ok("DELETE", &format!("/api/events/{id}"), None).await["trashed"], true);
+    assert_eq!(
+        app.ok("DELETE", &format!("/api/events/{id}"), None).await["trashed"],
+        true
+    );
     assert!(app.ok("GET", &format!("/api/events/{id}"), None).await["trashed_at"].is_string());
-    app.ok("DELETE", &format!("/api/trash/event/{id}"), None).await;
-    assert_eq!(app.call("GET", &format!("/api/events/{id}"), None).await.0, StatusCode::NOT_FOUND);
+    app.ok("DELETE", &format!("/api/trash/event/{id}"), None)
+        .await;
+    assert_eq!(
+        app.call("GET", &format!("/api/events/{id}"), None).await.0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -337,28 +613,76 @@ async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() 
         .execute(&app.state.pool)
         .await
         .unwrap();
-    let msg = app.bad("PATCH", "/api/events/7", json!({"title":"Autre"})).await;
+    let msg = app
+        .bad("PATCH", "/api/events/7", json!({"title":"Autre"}))
+        .await;
     assert!(msg.contains("synchronisé"));
     // A synced event can be trashed too (restorable).
-    assert_eq!(app.ok("DELETE", "/api/events/7", None).await["trashed"], true);
+    assert_eq!(
+        app.ok("DELETE", "/api/events/7", None).await["trashed"],
+        true
+    );
     app.ok("POST", "/api/trash/event/7/restore", None).await;
-    let p = app.ok("PATCH", "/api/events/7", Some(json!({"note":"Prendre la calculatrice","reminder_minutes":60,"color":"#00aa00"}))).await;
-    assert_eq!((p["note"].as_str(), p["reminder_minutes"].as_i64(), p["editable"].as_bool()), (Some("Prendre la calculatrice"), Some(60), Some(false)));
+    let p = app
+        .ok(
+            "PATCH",
+            "/api/events/7",
+            Some(json!({"note":"Prendre la calculatrice","reminder_minutes":60,"color":"#00aa00"})),
+        )
+        .await;
+    assert_eq!(
+        (
+            p["note"].as_str(),
+            p["reminder_minutes"].as_i64(),
+            p["editable"].as_bool()
+        ),
+        (Some("Prendre la calculatrice"), Some(60), Some(false))
+    );
 
     let manual = app.ok("POST", "/api/events", Some(json!({"title":"Réunion projet","start_at":"2026-12-16T09:00:00Z","description":"Ordre du jour"}))).await;
-    let feed = app.raw("GET", "/cal/test-calendar-token/helix.ics", None, false).await;
-    let ics = String::from_utf8(to_bytes(feed.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    let feed = app
+        .raw("GET", "/cal/test-calendar-token/helix.ics", None, false)
+        .await;
+    let ics = String::from_utf8(
+        to_bytes(feed.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
     assert!(ics.contains("SUMMARY:Réunion projet"), "{ics}");
     assert!(ics.contains(manual["uid"].as_str().unwrap()));
     assert!(ics.contains("SUMMARY:Examen"));
 
-    app.ok("PATCH", "/api/events/7", Some(json!({"hidden":true}))).await;
-    let list = app.ok("GET", "/api/events?from=2026-12-01&to=2026-12-31", None).await;
+    app.ok("PATCH", "/api/events/7", Some(json!({"hidden":true})))
+        .await;
+    let list = app
+        .ok("GET", "/api/events?from=2026-12-01&to=2026-12-31", None)
+        .await;
     assert!(list.as_array().unwrap().iter().all(|e| e["id"] != 7));
-    let all = app.ok("GET", "/api/events?from=2026-12-01&to=2026-12-31&include_hidden=true", None).await;
-    assert!(all.as_array().unwrap().iter().any(|e| e["id"] == 7 && e["hidden"] == true));
-    let feed = app.raw("GET", "/cal/test-calendar-token/helix.ics", None, false).await;
-    let ics = String::from_utf8(to_bytes(feed.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    let all = app
+        .ok(
+            "GET",
+            "/api/events?from=2026-12-01&to=2026-12-31&include_hidden=true",
+            None,
+        )
+        .await;
+    assert!(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == 7 && e["hidden"] == true)
+    );
+    let feed = app
+        .raw("GET", "/cal/test-calendar-token/helix.ics", None, false)
+        .await;
+    let ics = String::from_utf8(
+        to_bytes(feed.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
     assert!(!ics.contains("SUMMARY:Examen"));
 }
 
@@ -375,33 +699,71 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
         .unwrap();
     let pool = &app.state.pool;
     let notifier = &app.state.notifier;
-    let enqueue = |at| helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", at);
+    let enqueue =
+        |at| helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", at);
     // 31 minutes before the start: window (start - 30 min) not open yet.
     assert_eq!(enqueue(start - Duration::minutes(31)).await.unwrap(), 0);
     let at = start - Duration::minutes(29);
     assert_eq!(enqueue(at).await.unwrap(), 1);
     assert_eq!(enqueue(at).await.unwrap(), 0);
-    let (kind, title, body, click, key, expires, event_id): (String, String, String, String, String, String, i64) = sqlx::query_as(
+    let (kind, title, body, click, key, expires, event_id): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+    ) = sqlx::query_as(
         "SELECT kind, title, body, click, dedupe_key, expires_at, event_id FROM notifications",
     )
     .fetch_one(pool)
     .await
     .unwrap();
-    let local = start.with_timezone(&app.state.notifier.timezone()).format("%H:%M").to_string();
-    assert_eq!((kind.as_str(), title, event_id), ("event", format!("{local} · Dentiste"), id));
+    let local = start
+        .with_timezone(&app.state.notifier.timezone())
+        .format("%H:%M")
+        .to_string();
+    assert_eq!(
+        (kind.as_str(), title, event_id),
+        ("event", format!("{local} · Dentiste"), id)
+    );
     assert_eq!(body, "Rue 3");
     assert_eq!(click, format!("https://h.test/?event={id}"));
     assert_eq!(key, format!("event:{id}:{}:30", start.to_rfc3339()));
-    assert_eq!(chrono::DateTime::parse_from_rfc3339(&expires).unwrap().with_timezone(&Utc), start);
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(&expires)
+            .unwrap()
+            .with_timezone(&Utc),
+        start
+    );
 
     // Editing drops the pending push; the (still open) window queues a fresh one.
-    app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"location":"Rue 4"}))).await;
-    let (pending,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'").fetch_one(pool).await.unwrap();
+    app.ok(
+        "PATCH",
+        &format!("/api/events/{id}"),
+        Some(json!({"location":"Rue 4"})),
+    )
+    .await;
+    let (pending,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(pending, 0);
     assert_eq!(enqueue(at).await.unwrap(), 1);
     // Hiding cancels it and nothing new is queued.
-    app.ok("PATCH", &format!("/api/events/{id}"), Some(json!({"hidden":true}))).await;
-    let (pending,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'").fetch_one(pool).await.unwrap();
+    app.ok(
+        "PATCH",
+        &format!("/api/events/{id}"),
+        Some(json!({"hidden":true})),
+    )
+    .await;
+    let (pending,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(pending, 0);
     assert_eq!(enqueue(at).await.unwrap(), 0);
 }
@@ -410,13 +772,37 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
 async fn tasks_link_to_events() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
-    let ev = app.ok("POST", "/api/events", Some(json!({"title":"Présentation","start_at":"2026-12-20T14:00:00Z"}))).await["id"].as_i64().unwrap();
-    let task = app.ok("POST", "/api/tasks", Some(json!({"title":"Préparer les slides","event_id":ev}))).await["id"].as_i64().unwrap();
-    let linked = app.ok("GET", &format!("/api/events/{ev}/tasks"), None).await;
+    let ev = app
+        .ok(
+            "POST",
+            "/api/events",
+            Some(json!({"title":"Présentation","start_at":"2026-12-20T14:00:00Z"})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let task = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Préparer les slides","event_id":ev})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let linked = app
+        .ok("GET", &format!("/api/events/{ev}/tasks"), None)
+        .await;
     assert_eq!(ids(&linked), vec![task]);
-    assert_eq!(ids(&app.ok("GET", &format!("/api/tasks?event_id={ev}"), None).await), vec![task]);
+    assert_eq!(
+        ids(&app
+            .ok("GET", &format!("/api/tasks?event_id={ev}"), None)
+            .await),
+        vec![task]
+    );
     app.ok("DELETE", &format!("/api/events/{ev}"), None).await;
-    app.ok("DELETE", &format!("/api/trash/event/{ev}"), None).await;
+    app.ok("DELETE", &format!("/api/trash/event/{ev}"), None)
+        .await;
     let t = app.ok("GET", "/api/tasks", None).await;
     assert_eq!(t[0]["event_id"], Value::Null);
 }
@@ -427,22 +813,43 @@ async fn sync_schedule_settings_and_status() {
     let app = App::new(&temp).await;
     let s = app.ok("GET", "/api/sync/settings", None).await;
     let default_minutes = app.state.cfg.sync.interval_minutes;
-    assert_eq!(s["settings"], json!({"mode":"interval","interval_minutes":default_minutes,"daily_time":"06:00"}));
+    assert_eq!(
+        s["settings"],
+        json!({"mode":"interval","interval_minutes":default_minutes,"daily_time":"06:00"})
+    );
     assert_eq!(s["status"]["last_full_sync_at"], Value::Null);
     assert_eq!(s["status"]["running"], false);
 
-    app.bad("PUT", "/api/sync/settings", json!({"interval_minutes": 5})).await;
-    app.bad("PUT", "/api/sync/settings", json!({"daily_time": "6h"})).await;
-    app.bad("PUT", "/api/sync/settings", json!({"mode": "weekly"})).await;
+    app.bad("PUT", "/api/sync/settings", json!({"interval_minutes": 5}))
+        .await;
+    app.bad("PUT", "/api/sync/settings", json!({"daily_time": "6h"}))
+        .await;
+    app.bad("PUT", "/api/sync/settings", json!({"mode": "weekly"}))
+        .await;
 
-    helix_core::schedule::mark_full_sync(&app.state.pool, Utc::now() - Duration::minutes(10)).await.unwrap();
-    let s = app.ok("PUT", "/api/sync/settings", Some(json!({"interval_minutes": 120}))).await;
+    helix_core::schedule::mark_full_sync(&app.state.pool, Utc::now() - Duration::minutes(10))
+        .await
+        .unwrap();
+    let s = app
+        .ok(
+            "PUT",
+            "/api/sync/settings",
+            Some(json!({"interval_minutes": 120})),
+        )
+        .await;
     assert_eq!(s["settings"]["interval_minutes"], 120);
-    let next = chrono::DateTime::parse_from_rfc3339(s["status"]["next_sync_at"].as_str().unwrap()).unwrap();
+    let next = chrono::DateTime::parse_from_rfc3339(s["status"]["next_sync_at"].as_str().unwrap())
+        .unwrap();
     let in_min = (next.with_timezone(&Utc) - Utc::now()).num_minutes();
     assert!((108..=110).contains(&in_min), "{in_min}");
 
-    let d = app.ok("PUT", "/api/sync/settings", Some(json!({"mode":"daily","daily_time":"05:30"}))).await;
+    let d = app
+        .ok(
+            "PUT",
+            "/api/sync/settings",
+            Some(json!({"mode":"daily","daily_time":"05:30"})),
+        )
+        .await;
     assert_eq!(d["settings"]["mode"], "daily");
 
     let dash = app.ok("GET", "/api/dashboard", None).await;
@@ -462,7 +869,13 @@ async fn sync_schedule_settings_and_status() {
 async fn notes_create_and_delete() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
-    let n = app.ok("POST", "/api/notes", Some(json!({"title":"Idée","body_md":"**Test**"}))).await;
+    let n = app
+        .ok(
+            "POST",
+            "/api/notes",
+            Some(json!({"title":"Idée","body_md":"**Test**"})),
+        )
+        .await;
     let id = n["id"].as_i64().unwrap();
     app.ok("DELETE", &format!("/api/notes/{id}"), None).await;
     let list = app.ok("GET", "/api/notes", None).await;
@@ -473,22 +886,67 @@ async fn notes_create_and_delete() {
 async fn get_one_task_and_reopen() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Rapport","checklist":[{"text":"Plan"}]}))).await["id"].as_i64().unwrap();
+    let id = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Rapport","checklist":[{"text":"Plan"}]})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
     let one = app.ok("GET", &format!("/api/tasks/{id}"), None).await;
-    assert_eq!((one["title"].as_str(), one["checklist_total"].as_i64()), (Some("Rapport"), Some(1)));
-    assert_eq!(app.call("GET", "/api/tasks/9999", None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(app.raw("GET", &format!("/api/tasks/{id}"), None, false).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        (one["title"].as_str(), one["checklist_total"].as_i64()),
+        (Some("Rapport"), Some(1))
+    );
+    assert_eq!(
+        app.call("GET", "/api/tasks/9999", None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.raw("GET", &format!("/api/tasks/{id}"), None, false)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
 
     for action in ["complete", "dismiss"] {
-        let closed = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action": action}))).await;
+        let closed = app
+            .ok(
+                "POST",
+                &format!("/api/tasks/{id}/action"),
+                Some(json!({"action": action})),
+            )
+            .await;
         assert_ne!(closed["status"], "open");
-        let open = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"reopen"}))).await;
-        assert_eq!((open["status"].as_str(), open["done_at"].clone()), (Some("open"), Value::Null));
+        let open = app
+            .ok(
+                "POST",
+                &format!("/api/tasks/{id}/action"),
+                Some(json!({"action":"reopen"})),
+            )
+            .await;
+        assert_eq!(
+            (open["status"].as_str(), open["done_at"].clone()),
+            (Some("open"), Value::Null)
+        );
     }
     // Reopening an open task is a no-op, and the task is editable again.
-    let again = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"reopen"}))).await;
+    let again = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"reopen"})),
+        )
+        .await;
     assert_eq!(again["status"], "open");
-    app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"title":"Rapport final"}))).await;
+    app.ok(
+        "PATCH",
+        &format!("/api/tasks/{id}"),
+        Some(json!({"title":"Rapport final"})),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -502,11 +960,29 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
     let mut id = t["id"].as_i64().unwrap();
     let mut dues = Vec::new();
     for _ in 0..3 {
-        let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+        let done = app
+            .ok(
+                "POST",
+                &format!("/api/tasks/{id}/action"),
+                Some(json!({"action":"complete"})),
+            )
+            .await;
         id = done["next_task_id"].as_i64().unwrap();
-        dues.push(app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"].as_str().unwrap().to_string());
+        dues.push(
+            app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
     }
-    assert_eq!(dues, ["2027-02-28T08:00:00Z", "2027-03-31T07:00:00Z", "2027-04-30T07:00:00Z"]);
+    assert_eq!(
+        dues,
+        [
+            "2027-02-28T08:00:00Z",
+            "2027-03-31T07:00:00Z",
+            "2027-04-30T07:00:00Z"
+        ]
+    );
 
     sqlx::query(
         "INSERT INTO events (id, uid, title, start_at, rrule, reminder_minutes)
@@ -517,9 +993,25 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
     .await
     .unwrap();
     let list = app.ok("GET", "/api/events", None).await;
-    let ev = list.as_array().unwrap().iter().find(|e| e["id"] == 9).unwrap().clone();
-    assert_eq!((ev["rrule_supported"].as_bool(), ev["recurring"].as_bool()), (Some(false), Some(true)));
-    let n = helix_ingest::reminders::enqueue_event_reminders(&app.state.pool, &app.state.notifier, "https://h.test", Utc::now()).await.unwrap();
+    let ev = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == 9)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (ev["rrule_supported"].as_bool(), ev["recurring"].as_bool()),
+        (Some(false), Some(true))
+    );
+    let n = helix_ingest::reminders::enqueue_event_reminders(
+        &app.state.pool,
+        &app.state.notifier,
+        "https://h.test",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
     assert_eq!(n, 0, "no misleading reminder for an unsupported rule");
 }
 
@@ -544,10 +1036,20 @@ async fn reopen_restores_source_management_only_when_the_item_exists() {
     .await
     .unwrap();
     for id in [1, 2, 3] {
-        let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"reopen"}))).await;
+        let t = app
+            .ok(
+                "POST",
+                &format!("/api/tasks/{id}/action"),
+                Some(json!({"action":"reopen"})),
+            )
+            .await;
         assert_eq!(t["status"], "open");
     }
-    let managed: Vec<(i64, i64)> = sqlx::query_as("SELECT id, managed_by_source FROM tasks ORDER BY id").fetch_all(pool).await.unwrap();
+    let managed: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT id, managed_by_source FROM tasks ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap();
     assert_eq!(managed, vec![(1, 1), (2, 0), (3, 0)]);
 }
 
@@ -557,31 +1059,97 @@ async fn snooze_presets_via_api_and_ntfy_buttons() {
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
     let tz = app.state.notifier.timezone();
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Appeler","due_date":"2099-11-01"}))).await["id"].as_i64().unwrap();
+    let id = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Appeler","due_date":"2099-11-01"})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
     let original_due = app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"].clone();
-    let remind_of = |t: &Value| chrono::DateTime::parse_from_rfc3339(t["remind_at"].as_str().unwrap()).unwrap().with_timezone(&Utc);
+    let remind_of = |t: &Value| {
+        chrono::DateTime::parse_from_rfc3339(t["remind_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Utc)
+    };
 
     // A snooze sets remind_at and never touches the due date.
     let before = Utc::now();
-    let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"snooze","preset":"1h"}))).await;
-    assert!((remind_of(&t) - before - Duration::hours(1)).num_seconds().abs() <= 61, "{t}");
-    assert_eq!((t["status"].as_str(), &t["due_at"], t["due_all_day"].as_bool()), (Some("open"), &original_due, Some(true)));
+    let t = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"snooze","preset":"1h"})),
+        )
+        .await;
+    assert!(
+        (remind_of(&t) - before - Duration::hours(1))
+            .num_seconds()
+            .abs()
+            <= 61,
+        "{t}"
+    );
+    assert_eq!(
+        (
+            t["status"].as_str(),
+            &t["due_at"],
+            t["due_all_day"].as_bool()
+        ),
+        (Some("open"), &original_due, Some(true))
+    );
 
-    let t = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"snooze","preset":"monday"}))).await;
+    let t = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"snooze","preset":"monday"})),
+        )
+        .await;
     let remind = remind_of(&t).with_timezone(&tz);
-    assert_eq!((remind.format("%a %H:%M").to_string(), remind > Utc::now()), ("Mon 08:00".to_string(), true));
+    assert_eq!(
+        (remind.format("%a %H:%M").to_string(), remind > Utc::now()),
+        ("Mon 08:00".to_string(), true)
+    );
     assert_eq!(t["due_at"], original_due);
-    app.bad("POST", &format!("/api/tasks/{id}/action"), json!({"action":"snooze","preset":"later"})).await;
-    app.bad("POST", &format!("/api/tasks/{id}/action"), json!({"action":"snooze"})).await;
+    app.bad(
+        "POST",
+        &format!("/api/tasks/{id}/action"),
+        json!({"action":"snooze","preset":"later"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        &format!("/api/tasks/{id}/action"),
+        json!({"action":"snooze"}),
+    )
+    .await;
 
     // ntfy "Demain 8h" button: same semantics.
-    let token = helix_core::notifications::create_action_token(pool, id, helix_core::notifications::ACTION_SNOOZE_TOMORROW).await.unwrap();
-    let r = app.raw("POST", "/api/notifications/action", Some(json!({"token": token})), false).await;
+    let token = helix_core::notifications::create_action_token(
+        pool,
+        id,
+        helix_core::notifications::ACTION_SNOOZE_TOMORROW,
+    )
+    .await
+    .unwrap();
+    let r = app
+        .raw(
+            "POST",
+            "/api/notifications/action",
+            Some(json!({"token": token})),
+            false,
+        )
+        .await;
     assert_eq!(r.status(), StatusCode::OK);
     let t = app.ok("GET", &format!("/api/tasks/{id}"), None).await;
     let remind = remind_of(&t).with_timezone(&tz);
     let tomorrow = (Utc::now().with_timezone(&tz) + Duration::days(1)).date_naive();
-    assert_eq!((remind.date_naive(), remind.format("%H:%M").to_string()), (tomorrow, "08:00".to_string()));
+    assert_eq!(
+        (remind.date_naive(), remind.format("%H:%M").to_string()),
+        (tomorrow, "08:00".to_string())
+    );
     assert_eq!(t["due_at"], original_due);
 }
 
@@ -591,9 +1159,27 @@ async fn overdue_push_fires_again_after_a_same_day_snooze() {
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
     let notifier = &app.state.notifier;
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Rendre","due_at":(Utc::now() - Duration::minutes(5)).to_rfc3339()}))).await["id"].as_i64().unwrap();
-    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 1);
-    sqlx::query("UPDATE notifications SET status = 'sent'").execute(pool).await.unwrap();
+    let id = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(
+                json!({"title":"Rendre","due_at":(Utc::now() - Duration::minutes(5)).to_rfc3339()}),
+            ),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+            .await
+            .unwrap(),
+        1
+    );
+    sqlx::query("UPDATE notifications SET status = 'sent'")
+        .execute(pool)
+        .await
+        .unwrap();
     // Snoozed to a time that is already past again (simulates "+1 h" elapsed).
     sqlx::query("UPDATE tasks SET due_at = ? WHERE id = ?")
         .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
@@ -601,8 +1187,18 @@ async fn overdue_push_fires_again_after_a_same_day_snooze() {
         .execute(pool)
         .await
         .unwrap();
-    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 1);
-    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 0);
+    assert_eq!(
+        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -616,13 +1212,36 @@ async fn recurrence_from_completion_counts_from_the_completion_day() {
         .await["id"]
         .as_i64()
         .unwrap();
-    let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
-    let next = app.ok("GET", &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()), None).await;
-    let next_due = chrono::DateTime::parse_from_rfc3339(next["due_at"].as_str().unwrap()).unwrap().with_timezone(&tz);
+    let done = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
+    let next = app
+        .ok(
+            "GET",
+            &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()),
+            None,
+        )
+        .await;
+    let next_due = chrono::DateTime::parse_from_rfc3339(next["due_at"].as_str().unwrap())
+        .unwrap()
+        .with_timezone(&tz);
     let expected_day = (Utc::now().with_timezone(&tz) + Duration::days(3)).date_naive();
     assert_eq!(next_due.date_naive(), expected_day);
-    assert_eq!(next_due.format("%H:%M").to_string(), due.with_timezone(&tz).format("%H:%M").to_string());
-    assert_eq!((next["checklist_done"].as_i64(), next["recurrence"]["from"].as_str()), (Some(0), Some("completion")));
+    assert_eq!(
+        next_due.format("%H:%M").to_string(),
+        due.with_timezone(&tz).format("%H:%M").to_string()
+    );
+    assert_eq!(
+        (
+            next["checklist_done"].as_i64(),
+            next["recurrence"]["from"].as_str()
+        ),
+        (Some(0), Some("completion"))
+    );
 }
 
 #[tokio::test]
@@ -635,10 +1254,28 @@ async fn monthly_anchor_follows_due_changes_and_old_rows_are_backfilled() {
         .as_i64()
         .unwrap();
     // New due date without resending the rule: anchor moves to the 15th.
-    let t = app.ok("PATCH", &format!("/api/tasks/{id}"), Some(json!({"due_at":"2027-02-15T09:00:00+01:00"}))).await;
+    let t = app
+        .ok(
+            "PATCH",
+            &format!("/api/tasks/{id}"),
+            Some(json!({"due_at":"2027-02-15T09:00:00+01:00"})),
+        )
+        .await;
     assert_eq!(t["recurrence"]["month_day"], 15);
-    let done = app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
-    let next = app.ok("GET", &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()), None).await;
+    let done = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
+    let next = app
+        .ok(
+            "GET",
+            &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()),
+            None,
+        )
+        .await;
     assert_eq!(next["due_at"], "2027-03-15T08:00:00Z");
 
     // Row saved before month_day existed: backfilled from due_at on read.
@@ -649,12 +1286,36 @@ async fn monthly_anchor_follows_due_changes_and_old_rows_are_backfilled() {
     .execute(&app.state.pool)
     .await
     .unwrap();
-    assert_eq!(app.ok("GET", "/api/tasks/77", None).await["recurrence"]["month_day"], 31);
-    let done = app.ok("POST", "/api/tasks/77/action", Some(json!({"action":"complete"}))).await;
+    assert_eq!(
+        app.ok("GET", "/api/tasks/77", None).await["recurrence"]["month_day"],
+        31
+    );
+    let done = app
+        .ok(
+            "POST",
+            "/api/tasks/77/action",
+            Some(json!({"action":"complete"})),
+        )
+        .await;
     let feb_id = done["next_task_id"].as_i64().unwrap();
     let feb = app.ok("GET", &format!("/api/tasks/{feb_id}"), None).await;
     assert_eq!(feb["due_at"], "2027-02-28T08:00:00Z");
-    let done = app.ok("POST", &format!("/api/tasks/{feb_id}/action"), Some(json!({"action":"complete"}))).await;
-    let mar = app.ok("GET", &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()), None).await;
-    assert_eq!(mar["due_at"], "2027-03-31T07:00:00Z", "the 31st comes back after February");
+    let done = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{feb_id}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
+    let mar = app
+        .ok(
+            "GET",
+            &format!("/api/tasks/{}", done["next_task_id"].as_i64().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(
+        mar["due_at"], "2027-03-31T07:00:00Z",
+        "the 31st comes back after February"
+    );
 }

@@ -4,7 +4,7 @@
 //! `#[ignore]` describe what is still missing: `cargo test -- --ignored` lists them.
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use helix_core::ics::{parse, IcsEvent};
+use helix_core::ics::{IcsEvent, parse};
 use helix_core::recurrence::RRule;
 
 const FIXTURE: &str = include_str!("fixtures/outlook.ics");
@@ -15,7 +15,9 @@ fn events() -> Vec<IcsEvent> {
 }
 
 fn one<'a>(evs: &'a [IcsEvent], uid: &str) -> &'a IcsEvent {
-    evs.iter().find(|e| e.uid == uid).unwrap_or_else(|| panic!("no event {uid}"))
+    evs.iter()
+        .find(|e| e.uid == uid)
+        .unwrap_or_else(|| panic!("no event {uid}"))
 }
 
 fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
@@ -27,7 +29,13 @@ fn every_vevent_is_read_and_none_is_rejected() {
     let parsed = parse(FIXTURE, chrono_tz::Europe::Berlin);
     assert!(parsed.rejected_uids.is_empty());
     assert_eq!(parsed.rejected_without_uid, 0);
-    for uid in [SERIES, "annule@example.com", "duree@example.com", "journee@example.com", "utc@example.com"] {
+    for uid in [
+        SERIES,
+        "annule@example.com",
+        "duree@example.com",
+        "journee@example.com",
+        "utc@example.com",
+    ] {
         one(&parsed.events, uid);
     }
 }
@@ -36,7 +44,10 @@ fn every_vevent_is_read_and_none_is_rejected() {
 fn series_master_keeps_rrule_and_windows_zone_time() {
     // 10:00 Berlin in November (UTC+1) is 09:00Z; the VTIMEZONE block is not an event.
     let evs = events();
-    let master = evs.iter().find(|e| e.uid == SERIES && e.recurrence_id.is_none()).unwrap();
+    let master = evs
+        .iter()
+        .find(|e| e.uid == SERIES && e.recurrence_id.is_none())
+        .unwrap();
     assert_eq!(master.start, utc(2026, 11, 2, 9, 0));
     assert_eq!(master.end, Some(utc(2026, 11, 2, 10, 0)));
     assert_eq!(master.rrule.as_deref(), Some("FREQ=WEEKLY;COUNT=6"));

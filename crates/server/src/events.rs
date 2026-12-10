@@ -1,17 +1,17 @@
 //! Events: manual events CRUD, local fields on synced events, expansion of
 //! recurring series.
 
-use crate::tasks::{clean_category, nullable, TaskView};
+use crate::tasks::{TaskView, clean_category, nullable};
 use crate::{AppError, AppState};
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helix_core::models::Event;
-use helix_core::recurrence::{is_excluded, parse_exdates, to_utc, RRule};
+use helix_core::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,15 +57,25 @@ pub struct EventView {
 }
 
 fn utc(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw).ok().map(|d| d.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
 }
 
 fn fmt(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, recurring: bool) -> EventView {
-    let rrule_supported = e.rrule.as_deref().is_none_or(|r| RRule::parse(r, chrono_tz::UTC).is_ok());
+fn view(
+    e: &Event,
+    occ_start: DateTime<Utc>,
+    occ_end: Option<DateTime<Utc>>,
+    recurring: bool,
+) -> EventView {
+    let rrule_supported = e
+        .rrule
+        .as_deref()
+        .is_none_or(|r| RRule::parse(r, chrono_tz::UTC).is_ok());
     EventView {
         id: e.id,
         uid: e.uid.clone(),
@@ -106,14 +116,30 @@ fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, rec
 /// The series itself (no expansion).
 pub(crate) fn series_view(e: &Event) -> EventView {
     let start = utc(&e.start_at).unwrap_or_else(Utc::now);
-    view(e, start, e.end_at.as_deref().and_then(utc), e.rrule.is_some())
+    view(
+        e,
+        start,
+        e.end_at.as_deref().and_then(utc),
+        e.rrule.is_some(),
+    )
 }
 
 /// Occurrences of `e` overlapping `[from, to)`.
-pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: usize) -> Vec<EventView> {
-    let Some(start) = utc(&e.start_at) else { return Vec::new() };
+pub fn expand(
+    e: &Event,
+    tz: Tz,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    max: usize,
+) -> Vec<EventView> {
+    let Some(start) = utc(&e.start_at) else {
+        return Vec::new();
+    };
     let end = e.end_at.as_deref().and_then(utc);
-    let duration = end.map(|x| x - start).filter(|d| *d >= Duration::zero()).unwrap_or_else(Duration::zero);
+    let duration = end
+        .map(|x| x - start)
+        .filter(|d| *d >= Duration::zero())
+        .unwrap_or_else(Duration::zero);
     let in_range = |s: DateTime<Utc>| s < to && s + duration.max(Duration::seconds(1)) > from;
     let excluded = parse_exdates(e.exdates.as_deref());
     let deleted = |s: DateTime<Utc>| is_excluded(s, e.all_day != 0, &excluded, tz);
@@ -127,7 +153,11 @@ pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: us
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
             helix_core::recurrence::warn_unsupported_once(e.id, &err);
-            if in_range(start) && !deleted(start) { vec![view(e, start, end, true)] } else { Vec::new() }
+            if in_range(start) && !deleted(start) {
+                vec![view(e, start, end, true)]
+            } else {
+                Vec::new()
+            }
         }
         None => {
             if in_range(start) {
@@ -147,7 +177,11 @@ pub struct EventQuery {
     include_hidden: bool,
 }
 
-fn parse_bound(raw: Option<&str>, default: DateTime<Utc>, tz: Tz) -> Result<DateTime<Utc>, AppError> {
+fn parse_bound(
+    raw: Option<&str>,
+    default: DateTime<Utc>,
+    tz: Tz,
+) -> Result<DateTime<Utc>, AppError> {
     let Some(raw) = raw else { return Ok(default) };
     if let Some(d) = utc(raw) {
         return Ok(d);
@@ -180,7 +214,10 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
     FROM events";
 
-pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) -> Result<Json<Vec<EventView>>, AppError> {
+pub async fn list(
+    State(state): State<AppState>,
+    Query(q): Query<EventQuery>,
+) -> Result<Json<Vec<EventView>>, AppError> {
     let tz = state.notifier.timezone();
     let from = parse_bound(q.from.as_deref(), Utc::now() - Duration::days(30), tz)?;
     let to = parse_bound(q.to.as_deref(), Utc::now() + Duration::days(120), tz)?;
@@ -211,7 +248,11 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) ->
             break;
         }
     }
-    out.sort_by(|a, b| a.occurrence_start.cmp(&b.occurrence_start).then(a.id.cmp(&b.id)));
+    out.sort_by(|a, b| {
+        a.occurrence_start
+            .cmp(&b.occurrence_start)
+            .then(a.id.cmp(&b.id))
+    });
     out.truncate(3000);
     enrich(&state, &mut out);
     Ok(Json(out))
@@ -231,16 +272,23 @@ async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
         .ok_or_else(AppError::not_found)
 }
 
-pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<EventView>, AppError> {
+pub async fn get(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<EventView>, AppError> {
     Ok(Json(series_view(&fetch(&state.pool, id).await?)))
 }
 
-pub async fn linked_tasks(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Vec<TaskView>>, AppError> {
+pub async fn linked_tasks(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<TaskView>>, AppError> {
     fetch(&state.pool, id).await?;
-    let ids: Vec<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE event_id = ? ORDER BY status, position, id")
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
+    let ids: Vec<(i64,)> =
+        sqlx::query_as("SELECT id FROM tasks WHERE event_id = ? ORDER BY status, position, id")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
     let mut out = Vec::new();
     for (task_id,) in ids {
         out.push(crate::tasks::load(&state.pool, state.notifier.timezone(), task_id).await?);
@@ -255,9 +303,11 @@ fn parse_when(raw: &str, tz: Tz) -> Result<(DateTime<Utc>, bool), AppError> {
     if let Some(d) = utc(raw) {
         return Ok((d, false));
     }
-    let d = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::bad("date invalide : ISO avec fuseau, ou AAAA-MM-JJ pour une journée entière"))?;
-    let at = to_utc(tz, d.and_time(NaiveTime::MIN)).ok_or_else(|| AppError::bad("date invalide"))?;
+    let d = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::bad("date invalide : ISO avec fuseau, ou AAAA-MM-JJ pour une journée entière")
+    })?;
+    let at =
+        to_utc(tz, d.and_time(NaiveTime::MIN)).ok_or_else(|| AppError::bad("date invalide"))?;
     Ok((at, true))
 }
 
@@ -272,7 +322,11 @@ fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result
     let e = match end {
         Some(raw) => {
             let (e, e_is_date) = parse_when(raw, tz)?;
-            Some(if all_day && e_is_date { e + Duration::days(1) } else { e })
+            Some(if all_day && e_is_date {
+                e + Duration::days(1)
+            } else {
+                e
+            })
         }
         None if all_day => Some(s + Duration::days(1)),
         None => None,
@@ -289,21 +343,32 @@ fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result
 fn clean_title(raw: &str) -> Result<String, AppError> {
     let t = raw.trim();
     if t.is_empty() || t.chars().count() > 240 {
-        return Err(AppError::bad("le titre doit contenir de 1 à 240 caractères"));
+        return Err(AppError::bad(
+            "le titre doit contenir de 1 à 240 caractères",
+        ));
     }
     Ok(t.to_string())
 }
 
 fn clean_text(raw: Option<String>, max: usize, what: &str) -> Result<Option<String>, AppError> {
-    let Some(v) = raw.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else { return Ok(None) };
+    let Some(v) = raw.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
     if v.chars().count() > max {
-        return Err(AppError::bad(format!("{what} trop long ({max} caractères max)")));
+        return Err(AppError::bad(format!(
+            "{what} trop long ({max} caractères max)"
+        )));
     }
     Ok(Some(v))
 }
 
 fn clean_color(raw: Option<String>) -> Result<Option<String>, AppError> {
-    let Some(c) = raw.map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty()) else { return Ok(None) };
+    let Some(c) = raw
+        .map(|c| c.trim().to_ascii_lowercase())
+        .filter(|c| !c.is_empty())
+    else {
+        return Ok(None);
+    };
     let ok = c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
     if !ok {
         return Err(AppError::bad("couleur invalide (format #rrggbb)"));
@@ -319,7 +384,9 @@ fn clean_reminder(m: Option<i64>) -> Result<Option<i64>, AppError> {
 }
 
 fn clean_rrule(raw: Option<String>, tz: Tz) -> Result<Option<String>, AppError> {
-    let Some(r) = raw.filter(|r| !r.trim().is_empty()) else { return Ok(None) };
+    let Some(r) = raw.filter(|r| !r.trim().is_empty()) else {
+        return Ok(None);
+    };
     let rule = RRule::parse(&r, tz).map_err(AppError::bad)?;
     Ok(Some(rule.to_rrule_string()))
 }
@@ -353,10 +420,12 @@ pub async fn create(
     State(state): State<AppState>,
     body: Result<Json<EventCreate>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<EventView>), AppError> {
-    let Json(req) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) =
+        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
     let tz = state.notifier.timezone();
     let title = clean_title(&req.title)?;
-    let (start, end, all_day) = resolve_span(&req.start_at, req.end_at.as_deref(), req.all_day, tz)?;
+    let (start, end, all_day) =
+        resolve_span(&req.start_at, req.end_at.as_deref(), req.all_day, tz)?;
     let uid = format!("manual-{}@helix", helix_core::config::random_hex(12));
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO events
@@ -379,7 +448,10 @@ pub async fn create(
     .fetch_one(&state.pool)
     .await?;
     let _ = state.tx.send("refresh".into());
-    Ok((StatusCode::CREATED, Json(series_view(&fetch(&state.pool, id).await?))))
+    Ok((
+        StatusCode::CREATED,
+        Json(series_view(&fetch(&state.pool, id).await?)),
+    ))
 }
 
 // ---------- update ----------
@@ -432,7 +504,8 @@ pub async fn update(
     Path(id): Path<i64>,
     body: Result<Json<EventPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<EventView>, AppError> {
-    let Json(p) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(p) =
+        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
     let current = fetch(&state.pool, id).await?;
     if current.manual == 0 && p.touches_synced_fields() {
         return Err(AppError::bad(
@@ -461,8 +534,9 @@ pub async fn update(
         None
     };
 
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> =
-        sqlx::QueryBuilder::new("UPDATE events SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')");
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+        "UPDATE events SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')",
+    );
     if let Some(t) = p.title {
         qb.push(", title = ").push_bind(clean_title(&t)?);
     }
@@ -472,10 +546,12 @@ pub async fn update(
         qb.push(", all_day = ").push_bind(all_day);
     }
     if let Some(v) = p.location {
-        qb.push(", location = ").push_bind(clean_text(v, 200, "lieu")?);
+        qb.push(", location = ")
+            .push_bind(clean_text(v, 200, "lieu")?);
     }
     if let Some(v) = p.description {
-        qb.push(", description = ").push_bind(clean_text(v, 20_000, "description")?);
+        qb.push(", description = ")
+            .push_bind(clean_text(v, 20_000, "description")?);
     }
     if let Some(v) = p.category {
         qb.push(", category = ").push_bind(clean_category(v)?);
@@ -487,13 +563,15 @@ pub async fn update(
         qb.push(", color = ").push_bind(clean_color(v)?);
     }
     if let Some(v) = p.reminder_minutes {
-        qb.push(", reminder_minutes = ").push_bind(clean_reminder(v)?);
+        qb.push(", reminder_minutes = ")
+            .push_bind(clean_reminder(v)?);
     }
     if let Some(v) = p.hidden {
         qb.push(", hidden = ").push_bind(v);
     }
     if let Some(v) = p.note {
-        qb.push(", note = ").push_bind(clean_text(v, 5_000, "note")?);
+        qb.push(", note = ")
+            .push_bind(clean_text(v, 5_000, "note")?);
     }
     qb.push(" WHERE id = ").push_bind(id);
     qb.build().execute(&state.pool).await?;
@@ -519,7 +597,10 @@ pub(crate) async fn with_moved(pool: &SqlitePool, id: i64) -> Result<Vec<i64>, s
 }
 
 /// Move an event (manual or synced) to the trash.
-pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
     fetch(&state.pool, id).await?;
     for id in with_moved(&state.pool, id).await? {
         helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
@@ -542,8 +623,14 @@ pub struct PastQuery {
 }
 
 /// Events that ended recently and wait for a decision.
-pub async fn past(State(state): State<AppState>, Query(q): Query<PastQuery>) -> Result<Json<Vec<EventView>>, AppError> {
-    let days = q.days.unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS).clamp(1, helix_core::trash::INBOX_MAX_DAYS);
+pub async fn past(
+    State(state): State<AppState>,
+    Query(q): Query<PastQuery>,
+) -> Result<Json<Vec<EventView>>, AppError> {
+    let days = q
+        .days
+        .unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS)
+        .clamp(1, helix_core::trash::INBOX_MAX_DAYS);
     let rows = inbox_rows(&state.pool, days).await?;
     let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
     enrich(&state, &mut out);
@@ -579,7 +666,8 @@ pub async fn decide(
     Path(id): Path<i64>,
     body: Result<Json<Decide>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(req) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) =
+        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
     let event = fetch(&state.pool, id).await?;
     if event.trashed_at.is_some() {
         return Err(AppError::bad("cet événement est dans la corbeille"));
@@ -587,7 +675,12 @@ pub async fn decide(
     let pool = &state.pool;
     let out = match req.action.as_str() {
         "task" => {
-            let title = match req.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            let title = match req
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
                 Some(t) => crate::tasks::clean_title(t)?,
                 None => crate::tasks::clean_title(&event.title)?,
             };
@@ -607,21 +700,36 @@ pub async fn decide(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-            sqlx::query(&format!("UPDATE events SET decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(&mut *tx).await?;
+            sqlx::query(&format!(
+                "UPDATE events SET decided_at = {NOW_SQL} WHERE id = ?"
+            ))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
             tx.commit().await?;
             let task = crate::tasks::load(pool, state.notifier.timezone(), task_id).await?;
             json!({ "ok": true, "task": task })
         }
         "archive" => {
             for id in with_moved(pool, id).await? {
-                sqlx::query(&format!("UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+                sqlx::query(&format!(
+                    "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?"
+                ))
+                .bind(id)
+                .execute(pool)
+                .await?;
             }
             json!({ "ok": true })
         }
         "trash" => {
             for id in with_moved(pool, id).await? {
                 helix_ingest::reminders::cancel_event_reminders(pool, id).await?;
-                sqlx::query(&format!("UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+                sqlx::query(&format!(
+                    "UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?"
+                ))
+                .bind(id)
+                .execute(pool)
+                .await?;
             }
             json!({ "ok": true })
         }
@@ -645,14 +753,29 @@ pub async fn decide_all(
     State(state): State<AppState>,
     body: Result<Json<DecideAll>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(req) = body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) =
+        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
     if req.action != "archive" {
         return Err(AppError::bad("action groupée invalide (archive)"));
     }
-    let ids: Vec<i64> = inbox_rows(&state.pool, req.days.unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS).clamp(1, helix_core::trash::INBOX_MAX_DAYS)).await?.into_iter().map(|e| e.id).collect();
+    let ids: Vec<i64> = inbox_rows(
+        &state.pool,
+        req.days
+            .unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS)
+            .clamp(1, helix_core::trash::INBOX_MAX_DAYS),
+    )
+    .await?
+    .into_iter()
+    .map(|e| e.id)
+    .collect();
     let mut tx = state.pool.begin().await?;
     for id in &ids {
-        sqlx::query(&format!("UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(&mut *tx).await?;
+        sqlx::query(&format!(
+            "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?"
+        ))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());
@@ -673,12 +796,23 @@ mod tests {
         assert_eq!(e.map(fmt).unwrap(), "2026-12-26T23:00:00Z");
         let (_, e1, _) = resolve_span("2026-12-24", None, false, TZ).unwrap();
         assert_eq!(e1.map(fmt).unwrap(), "2026-12-24T23:00:00Z");
-        assert!(resolve_span("2026-12-24T10:00:00Z", Some("2026-12-24T09:00:00Z"), false, TZ).is_err());
+        assert!(
+            resolve_span(
+                "2026-12-24T10:00:00Z",
+                Some("2026-12-24T09:00:00Z"),
+                false,
+                TZ
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn colors_are_strict() {
-        assert_eq!(clean_color(Some("#FF5268".into())).unwrap().as_deref(), Some("#ff5268"));
+        assert_eq!(
+            clean_color(Some("#FF5268".into())).unwrap().as_deref(),
+            Some("#ff5268")
+        );
         assert!(clean_color(Some("red".into())).is_err());
         assert!(clean_color(Some("#12345".into())).is_err());
     }
@@ -697,19 +831,42 @@ mod tests {
 
     #[test]
     fn date_only_exdate_hides_the_day_of_a_timed_series() {
-        let e = series("FREQ=WEEKLY;COUNT=3", "2026-11-30T08:00:00Z", r#"["2026-12-07"]"#);
-        let starts: Vec<String> = expand(&e, chrono_tz::UTC, utc("2026-11-01T00:00:00Z").unwrap(), utc("2027-01-01T00:00:00Z").unwrap(), 100)
-            .iter()
-            .map(|v| v.occurrence_start.clone())
-            .collect();
+        let e = series(
+            "FREQ=WEEKLY;COUNT=3",
+            "2026-11-30T08:00:00Z",
+            r#"["2026-12-07"]"#,
+        );
+        let starts: Vec<String> = expand(
+            &e,
+            chrono_tz::UTC,
+            utc("2026-11-01T00:00:00Z").unwrap(),
+            utc("2027-01-01T00:00:00Z").unwrap(),
+            100,
+        )
+        .iter()
+        .map(|v| v.occurrence_start.clone())
+        .collect();
         assert_eq!(starts.len(), 2, "{starts:?}");
-        assert!(!starts.iter().any(|s| s.starts_with("2026-12-07")), "{starts:?}");
+        assert!(
+            !starts.iter().any(|s| s.starts_with("2026-12-07")),
+            "{starts:?}"
+        );
     }
 
     #[test]
     fn deleted_first_instance_of_an_unsupported_series_is_not_shown() {
-        let e = series("FREQ=FOO", "2026-11-30T08:00:00Z", r#"["2026-11-30T08:00:00Z"]"#);
-        let out = expand(&e, chrono_tz::UTC, utc("2026-11-01T00:00:00Z").unwrap(), utc("2027-01-01T00:00:00Z").unwrap(), 100);
+        let e = series(
+            "FREQ=FOO",
+            "2026-11-30T08:00:00Z",
+            r#"["2026-11-30T08:00:00Z"]"#,
+        );
+        let out = expand(
+            &e,
+            chrono_tz::UTC,
+            utc("2026-11-01T00:00:00Z").unwrap(),
+            utc("2027-01-01T00:00:00Z").unwrap(),
+            100,
+        );
         assert!(out.is_empty(), "a deleted first instance must stay hidden");
     }
 
@@ -732,7 +889,10 @@ mod tests {
             .map(|v| v.occurrence_start.clone())
             .collect();
         assert_eq!(starts.len(), 3, "{starts:?}");
-        assert!(!starts.iter().any(|s| s.starts_with("2026-12-07")), "{starts:?}");
+        assert!(
+            !starts.iter().any(|s| s.starts_with("2026-12-07")),
+            "{starts:?}"
+        );
         assert!(starts.iter().any(|s| s.starts_with("2026-11-30")));
         assert!(starts.iter().any(|s| s.starts_with("2026-12-14")));
         assert!(starts.iter().any(|s| s.starts_with("2026-12-21")));

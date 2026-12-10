@@ -1,7 +1,7 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
@@ -19,7 +19,9 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(hash) else {
         return false;
     };
-    Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok()
 }
 
 pub fn new_token() -> String {
@@ -47,21 +49,27 @@ pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> R
     .await?
     .last_insert_rowid();
 
-    get_user(pool, id).await?.ok_or_else(|| anyhow!("user vanished"))
+    get_user(pool, id)
+        .await?
+        .ok_or_else(|| anyhow!("user vanished"))
 }
 
 pub async fn get_user(pool: &SqlitePool, id: i64) -> Result<Option<User>> {
-    Ok(sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await?)
+    Ok(
+        sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 pub async fn find_user(pool: &SqlitePool, username: &str) -> Result<Option<User>> {
-    Ok(sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = ?")
-        .bind(username)
-        .fetch_optional(pool)
-        .await?)
+    Ok(
+        sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = ?")
+            .bind(username)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 pub async fn create_session(pool: &SqlitePool, user_id: i64, hours: i64) -> Result<String> {
@@ -102,13 +110,17 @@ pub async fn delete_session(pool: &SqlitePool, token: &str) -> Result<()> {
 }
 
 pub async fn purge_expired_sessions(pool: &SqlitePool) -> Result<u64> {
-    let r = sqlx::query("DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ','now')")
-        .execute(pool)
-        .await?;
+    let r = sqlx::query(
+        "DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ','now')",
+    )
+    .execute(pool)
+    .await?;
     Ok(r.rows_affected())
 }
 
 pub async fn user_count(pool: &SqlitePool) -> Result<i64> {
-    let row: (i64,) = sqlx::query_as("SELECT count(*) FROM users").fetch_one(pool).await?;
+    let row: (i64,) = sqlx::query_as("SELECT count(*) FROM users")
+        .fetch_one(pool)
+        .await?;
     Ok(row.0)
 }

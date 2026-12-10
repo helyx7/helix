@@ -1,21 +1,23 @@
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, Response, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
 use helix_core::{auth, config::Config};
 use helix_server::{build_state, router};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
-const SECRET_URL: &str = "https://moodle.example.ch/calendar/export_execute.php?userid=7&authtoken=TOPSECRET123";
+const SECRET_URL: &str =
+    "https://moodle.example.ch/calendar/export_execute.php?userid=7&authtoken=TOPSECRET123";
 
 struct TestDir(PathBuf);
 
 impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("helix-sources-api-{}-{n}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("helix-sources-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -27,13 +29,25 @@ impl Drop for TestDir {
     }
 }
 
-async fn send(app: &axum::Router, method: &str, uri: &str, cookie: Option<&str>, body: Option<Value>) -> Response<Body> {
-    let mut req = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> Response<Body> {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
     if let Some(c) = cookie {
         req = req.header(header::COOKIE, c);
     }
     let bytes = body.map(|v| v.to_string()).unwrap_or_default();
-    app.clone().oneshot(req.body(Body::from(bytes)).unwrap()).await.unwrap()
+    app.clone()
+        .oneshot(req.body(Body::from(bytes)).unwrap())
+        .await
+        .unwrap()
 }
 
 async fn text_of(r: Response<Body>) -> String {
@@ -58,10 +72,25 @@ async fn setup(temp: &TestDir) -> (axum::Router, String, PathBuf) {
     cfg.calendar.token = "test-calendar-token".into();
     cfg.sources.local_roots = vec![root.clone()];
     let state = build_state(cfg).await.unwrap();
-    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
     let app = router(state);
-    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
-    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let login = send(
+        &app,
+        "POST",
+        "/api/login",
+        None,
+        Some(json!({"username":"u","password":"test-password-123"})),
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
     (app, cookie, root)
 }
 
@@ -88,13 +117,32 @@ async fn ics_url_is_validated_and_never_returned() {
     let temp = TestDir::new();
     let (app, cookie, _root) = setup(&temp).await;
 
-    let http = send(&app, "POST", "/api/sources", Some(&cookie),
-        Some(json!({"kind":"ics","name":"Moodle","url":"http://moodle.example.ch/x.ics"}))).await;
+    let http = send(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(&cookie),
+        Some(json!({"kind":"ics","name":"Moodle","url":"http://moodle.example.ch/x.ics"})),
+    )
+    .await;
     assert_eq!(http.status(), StatusCode::BAD_REQUEST);
-    assert!(json_of(http).await["error"].as_str().unwrap().contains("https://"));
+    assert!(
+        json_of(http).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("https://")
+    );
 
-    let created = send(&app, "POST", "/api/sources", Some(&cookie),
-        Some(json!({"kind":"ics","name":"Moodle","url":SECRET_URL,"category":"École","sync":false}))).await;
+    let created = send(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(&cookie),
+        Some(
+            json!({"kind":"ics","name":"Moodle","url":SECRET_URL,"category":"École","sync":false}),
+        ),
+    )
+    .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let text = text_of(created).await;
     assert!(!text.contains("TOPSECRET123"), "{text}");
@@ -103,17 +151,34 @@ async fn ics_url_is_validated_and_never_returned() {
     assert_eq!(v["source"]["kind_label"], "Calendrier ICS");
     assert_eq!(v["source"]["category"], "École");
 
-    let dup = send(&app, "POST", "/api/sources", Some(&cookie),
-        Some(json!({"kind":"ics","name":"Encore","url":SECRET_URL,"sync":false}))).await;
+    let dup = send(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(&cookie),
+        Some(json!({"kind":"ics","name":"Encore","url":SECRET_URL,"sync":false})),
+    )
+    .await;
     assert_eq!(dup.status(), StatusCode::CONFLICT);
 
-    for uri in ["/api/sources", "/api/dashboard", "/api/readiness", "/api/items"] {
+    for uri in [
+        "/api/sources",
+        "/api/dashboard",
+        "/api/readiness",
+        "/api/items",
+    ] {
         let body = text_of(send(&app, "GET", uri, Some(&cookie), None).await).await;
         assert!(!body.contains("TOPSECRET123"), "{uri} leaked the feed URL");
     }
 
-    let unknown = send(&app, "POST", "/api/sources", Some(&cookie),
-        Some(json!({"kind":"graph","name":"X"}))).await;
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(&cookie),
+        Some(json!({"kind":"graph","name":"X"})),
+    )
+    .await;
     assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -122,19 +187,44 @@ async fn local_folder_must_be_inside_allowed_roots_and_syncs() {
     let temp = TestDir::new();
     let (app, cookie, root) = setup(&temp).await;
 
-    let folders = json_of(send(&app, "GET", "/api/sources/folders", Some(&cookie), None).await).await;
+    let folders =
+        json_of(send(&app, "GET", "/api/sources/folders", Some(&cookie), None).await).await;
     assert_eq!(folders["configured"], true);
-    assert!(folders["folders"].as_array().unwrap().iter().any(|f| f["path"].as_str().unwrap().ends_with("/vault/cours")));
+    assert!(
+        folders["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"].as_str().unwrap().ends_with("/vault/cours"))
+    );
 
     let outside = temp.0.join("ailleurs");
-    for path in [outside.display().to_string(), format!("{}/../ailleurs", root.display()), "/etc".into()] {
-        let r = send(&app, "POST", "/api/sources", Some(&cookie),
-            Some(json!({"kind":"local","name":"X","path":path}))).await;
+    for path in [
+        outside.display().to_string(),
+        format!("{}/../ailleurs", root.display()),
+        "/etc".into(),
+    ] {
+        let r = send(
+            &app,
+            "POST",
+            "/api/sources",
+            Some(&cookie),
+            Some(json!({"kind":"local","name":"X","path":path})),
+        )
+        .await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{path}");
     }
 
-    let r = send(&app, "POST", "/api/sources", Some(&cookie),
-        Some(json!({"kind":"local","name":"Cours","path":root.join("cours").display().to_string()}))).await;
+    let r = send(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(&cookie),
+        Some(
+            json!({"kind":"local","name":"Cours","path":root.join("cours").display().to_string()}),
+        ),
+    )
+    .await;
     assert_eq!(r.status(), StatusCode::CREATED);
     let v = json_of(r).await;
     assert_eq!(v["sync"]["status"], "ok", "{v}");
@@ -143,7 +233,17 @@ async fn local_folder_must_be_inside_allowed_roots_and_syncs() {
     let id = v["source"]["id"].as_i64().unwrap();
 
     // Second sync is idempotent (invariant 4).
-    let again = json_of(send(&app, "POST", &format!("/api/sources/{id}/sync"), Some(&cookie), None).await).await;
+    let again = json_of(
+        send(
+            &app,
+            "POST",
+            &format!("/api/sources/{id}/sync"),
+            Some(&cookie),
+            None,
+        )
+        .await,
+    )
+    .await;
     assert_eq!(again["sync"]["new"], 0);
     assert_eq!(again["sync"]["skipped"], 1);
 
@@ -153,11 +253,20 @@ async fn local_folder_must_be_inside_allowed_roots_and_syncs() {
     assert_eq!(all["status"], "done", "HTTP {st}: {all}");
     assert_eq!(all["totals"]["skipped"], 1, "HTTP {st}: {all}");
 
-    let off = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie),
-        Some(json!({"enabled":false,"category":"École"}))).await;
+    let off = send(
+        &app,
+        "PATCH",
+        &format!("/api/sources/{id}"),
+        Some(&cookie),
+        Some(json!({"enabled":false,"category":"École"})),
+    )
+    .await;
     assert_eq!(off.status(), StatusCode::OK);
     let off = json_of(off).await;
-    assert_eq!((off["enabled"].clone(), off["category"].clone()), (json!(false), json!("École")));
+    assert_eq!(
+        (off["enabled"].clone(), off["category"].clone()),
+        (json!(false), json!("École"))
+    );
     let r = send(&app, "POST", "/api/sync", Some(&cookie), None).await;
     let st = r.status();
     let all = json_of(r).await;
@@ -168,19 +277,45 @@ async fn local_folder_must_be_inside_allowed_roots_and_syncs() {
 async fn delete_removes_source_and_its_items() {
     let temp = TestDir::new();
     let (app, cookie, root) = setup(&temp).await;
-    let v = json_of(send(&app, "POST", "/api/sources", Some(&cookie),
-        Some(json!({"kind":"local","name":"Cours","path":root.display().to_string()}))).await).await;
+    let v = json_of(
+        send(
+            &app,
+            "POST",
+            "/api/sources",
+            Some(&cookie),
+            Some(json!({"kind":"local","name":"Cours","path":root.display().to_string()})),
+        )
+        .await,
+    )
+    .await;
     let id = v["source"]["id"].as_i64().unwrap();
 
-    let del = send(&app, "DELETE", &format!("/api/sources/{id}"), Some(&cookie), None).await;
+    let del = send(
+        &app,
+        "DELETE",
+        &format!("/api/sources/{id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
     assert_eq!(del.status(), StatusCode::OK);
     let del = json_of(del).await;
     assert_eq!(del["items_removed"], 1);
 
     let items = json_of(send(&app, "GET", "/api/items", Some(&cookie), None).await).await;
-    let count = items.as_array().map(|a| a.len()).or_else(|| items["items"].as_array().map(|a| a.len()));
+    let count = items
+        .as_array()
+        .map(|a| a.len())
+        .or_else(|| items["items"].as_array().map(|a| a.len()));
     assert_eq!(count, Some(0));
-    let again = send(&app, "DELETE", &format!("/api/sources/{id}"), Some(&cookie), None).await;
+    let again = send(
+        &app,
+        "DELETE",
+        &format!("/api/sources/{id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
     assert_eq!(again.status(), StatusCode::NOT_FOUND);
     let list = json_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
     assert_eq!(list, json!([]));
@@ -197,7 +332,9 @@ fn fake_feed(reply: String) -> String {
             // Only the request head is read (the body is not drained; all
             // callers send GETs). Answering after one read can reset the
             // connection while the client is still sending.
-            stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .ok();
             let mut head = Vec::new();
             let mut buf = [0u8; 1024];
             while !head.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -224,37 +361,83 @@ async fn failing_feeds_never_leak_the_token() {
     // so rows are inserted directly like an older build would have.
     cfg.sources.allow_private_ics = true;
     let state = build_state(cfg).await.unwrap();
-    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
     let app = router(state.clone());
-    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
-    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let login = send(
+        &app,
+        "POST",
+        "/api/login",
+        None,
+        Some(json!({"username":"u","password":"test-password-123"})),
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
 
-    let err500 = fake_feed("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
-    let target = fake_feed("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+    let err500 = fake_feed(
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .into(),
+    );
+    let target =
+        fake_feed("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
     let target_port = target.split(':').nth(1).unwrap().to_string();
     // Redirect to another host name (localhost ≠ 127.0.0.1), token in the Location.
     let redirect = fake_feed(format!(
         "HTTP/1.1 302 Found\r\nLocation: http://localhost:{target_port}/cal.ics?authtoken=TOPSECRET123\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     ));
     let feeds = [
-        ("Erreur 500", format!("http://{err500}/cal.ics?authtoken=TOPSECRET123"), "500"),
-        ("Injoignable", "http://127.0.0.1:1/cal.ics?authtoken=TOPSECRET123".to_string(), "injoignable"),
-        ("Redirigé", format!("http://{redirect}/cal.ics?authtoken=TOPSECRET123"), "autre site"),
+        (
+            "Erreur 500",
+            format!("http://{err500}/cal.ics?authtoken=TOPSECRET123"),
+            "500",
+        ),
+        (
+            "Injoignable",
+            "http://127.0.0.1:1/cal.ics?authtoken=TOPSECRET123".to_string(),
+            "injoignable",
+        ),
+        (
+            "Redirigé",
+            format!("http://{redirect}/cal.ics?authtoken=TOPSECRET123"),
+            "autre site",
+        ),
     ];
     for (name, url, expect) in feeds {
-        let (id,): (i64,) = sqlx::query_as("INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?) RETURNING id")
-            .bind(name)
-            .bind(json!({ "url": url }).to_string())
-            .fetch_one(&state.pool)
-            .await
-            .unwrap();
-        let r = send(&app, "POST", &format!("/api/sources/{id}/sync"), Some(&cookie), None).await;
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(json!({ "url": url }).to_string())
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        let r = send(
+            &app,
+            "POST",
+            &format!("/api/sources/{id}/sync"),
+            Some(&cookie),
+            None,
+        )
+        .await;
         assert_eq!(r.status(), StatusCode::OK);
         let text = text_of(r).await;
-        assert!(!text.contains("TOPSECRET123"), "sync response leaked: {text}");
+        assert!(
+            !text.contains("TOPSECRET123"),
+            "sync response leaked: {text}"
+        );
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["sync"]["status"], "error", "{name}: {text}");
-        assert!(v["sync"]["error"].as_str().unwrap().contains(expect), "{name}: {text}");
+        assert!(
+            v["sync"]["error"].as_str().unwrap().contains(expect),
+            "{name}: {text}"
+        );
         assert_eq!(v["source"]["last_status"], "error");
     }
 
@@ -265,12 +448,11 @@ async fn failing_feeds_never_leak_the_token() {
         assert!(!body.contains("TOPSECRET123"), "{uri} leaked: {body}");
     }
     // Also never stored in clear in the run history.
-    let (leaks,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM sync_runs WHERE error LIKE '%TOPSECRET123%'",
-    )
-    .fetch_one(&state.pool)
-    .await
-    .unwrap();
+    let (leaks,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM sync_runs WHERE error LIKE '%TOPSECRET123%'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
     assert_eq!(leaks, 0);
 }
 
@@ -278,11 +460,27 @@ async fn failing_feeds_never_leak_the_token() {
 async fn private_feed_addresses_are_refused_by_default() {
     let temp = TestDir::new();
     let (app, cookie, _root) = setup(&temp).await;
-    for url in ["https://127.0.0.1/cal.ics", "https://192.0.2.x/cal.ics", "https://nas.local/cal.ics", "webcal://localhost/cal.ics"] {
-        let r = send(&app, "POST", "/api/sources", Some(&cookie),
-            Some(json!({"kind":"ics","name":"X","url":url,"sync":false}))).await;
+    for url in [
+        "https://127.0.0.1/cal.ics",
+        "https://192.0.2.x/cal.ics",
+        "https://nas.local/cal.ics",
+        "webcal://localhost/cal.ics",
+    ] {
+        let r = send(
+            &app,
+            "POST",
+            "/api/sources",
+            Some(&cookie),
+            Some(json!({"kind":"ics","name":"X","url":url,"sync":false})),
+        )
+        .await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
-        assert!(json_of(r).await["error"].as_str().unwrap().contains("allow_private_ics"));
+        assert!(
+            json_of(r).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("allow_private_ics")
+        );
     }
 }
 
@@ -299,17 +497,38 @@ async fn calendar_colour_takes_only_a_palette_hue_or_null() {
     assert!(created["source"]["color"].is_null());
 
     for bad in [json!(100), json!(0), json!("red"), json!("205")] {
-        let r = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie), Some(json!({"color": bad}))).await;
+        let r = send(
+            &app,
+            "PATCH",
+            &format!("/api/sources/{id}"),
+            Some(&cookie),
+            Some(json!({"color": bad})),
+        )
+        .await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
     }
 
-    let set = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie), Some(json!({"color": 205}))).await;
+    let set = send(
+        &app,
+        "PATCH",
+        &format!("/api/sources/{id}"),
+        Some(&cookie),
+        Some(json!({"color": 205})),
+    )
+    .await;
     assert_eq!(set.status(), StatusCode::OK);
     assert_eq!(json_of(set).await["color"], 205);
     let list = json_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
     assert_eq!(list[0]["color"], 205);
 
-    let auto = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie), Some(json!({"color": null}))).await;
+    let auto = send(
+        &app,
+        "PATCH",
+        &format!("/api/sources/{id}"),
+        Some(&cookie),
+        Some(json!({"color": null})),
+    )
+    .await;
     assert_eq!(auto.status(), StatusCode::OK);
     assert!(json_of(auto).await["color"].is_null());
 }
@@ -323,18 +542,38 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
     let state = build_state(cfg).await.unwrap();
-    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
     let pool = state.pool.clone();
     let app = router(state);
-    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
-    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let login = send(
+        &app,
+        "POST",
+        "/api/login",
+        None,
+        Some(json!({"username":"u","password":"test-password-123"})),
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
     sqlx::query("INSERT INTO sources (id, kind, name, config, last_status, last_error) VALUES (1, 'ics', 'Moodle', '{}', 'ok', NULL)")
         .execute(&pool)
         .await
         .unwrap();
 
     let warning = |report: &Value| {
-        report["checks"].as_array().unwrap().iter().find(|c| c["id"] == "sources_unreadable").cloned()
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "sources_unreadable")
+            .cloned()
     };
     let before = json_of(send(&app, "GET", "/api/readiness", Some(&cookie), None).await).await;
     assert!(warning(&before).is_none());
@@ -347,5 +586,8 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
     let after = json_of(send(&app, "GET", "/api/readiness", Some(&cookie), None).await).await;
     let check = warning(&after).expect("unreadable check");
     assert_eq!(check["status"], "warn");
-    assert_eq!(check["detail"], "Moodle : 2 événement(s) illisible(s) dans le flux");
+    assert_eq!(
+        check["detail"],
+        "Moodle : 2 événement(s) illisible(s) dans le flux"
+    );
 }

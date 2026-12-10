@@ -22,22 +22,129 @@ const MAX_RELATED_EXCERPT: usize = 180;
 const KNOWN_CODES: &[&str] = &["122", "162", "231", "293", "431"];
 
 const STOPWORDS: &[&str] = &[
-    "les", "des", "une", "pour", "avec", "dans", "sur", "aux", "est", "que", "qui", "pas",
-    "plus", "par", "son", "ses", "cette", "sont", "comme", "mais", "tout", "leur", "nous",
-    "vous", "ils", "elle", "the", "and", "for", "with", "from", "this", "that", "pdf", "md",
-    "docx", "png", "jpg", "jpeg", "xlsx", "pptx", "txt", "html", "json", "xml", "csv", "zip",
-    "resume", "summary", "guide", "cheat", "sheet", "notes", "note", "cours", "course",
-    "module", "document", "fichier", "file", "projet", "project", "support", "cahier",
-    "charges", "instructions", "objectifs", "presentation", "introduction", "partie", "page",
-    "pages", "jour", "date", "related", "moc", "index", "readme", "doit", "etre", "une",
-    "dun", "dune", "ces", "cet", "leur", "leurs", "peut", "faire", "aussi", "entre", "chez",
-    "gestion", "temps", "travail", "rapport", "place", "structure", "methode", "atelier",
-    "emploi", "revision", "annee", "correction", "petite", "generale", "general",
+    "les",
+    "des",
+    "une",
+    "pour",
+    "avec",
+    "dans",
+    "sur",
+    "aux",
+    "est",
+    "que",
+    "qui",
+    "pas",
+    "plus",
+    "par",
+    "son",
+    "ses",
+    "cette",
+    "sont",
+    "comme",
+    "mais",
+    "tout",
+    "leur",
+    "nous",
+    "vous",
+    "ils",
+    "elle",
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "this",
+    "that",
+    "pdf",
+    "md",
+    "docx",
+    "png",
+    "jpg",
+    "jpeg",
+    "xlsx",
+    "pptx",
+    "txt",
+    "html",
+    "json",
+    "xml",
+    "csv",
+    "zip",
+    "resume",
+    "summary",
+    "guide",
+    "cheat",
+    "sheet",
+    "notes",
+    "note",
+    "cours",
+    "course",
+    "module",
+    "document",
+    "fichier",
+    "file",
+    "projet",
+    "project",
+    "support",
+    "cahier",
+    "charges",
+    "instructions",
+    "objectifs",
+    "presentation",
+    "introduction",
+    "partie",
+    "page",
+    "pages",
+    "jour",
+    "date",
+    "related",
+    "moc",
+    "index",
+    "readme",
+    "doit",
+    "etre",
+    "une",
+    "dun",
+    "dune",
+    "ces",
+    "cet",
+    "leur",
+    "leurs",
+    "peut",
+    "faire",
+    "aussi",
+    "entre",
+    "chez",
+    "gestion",
+    "temps",
+    "travail",
+    "rapport",
+    "place",
+    "structure",
+    "methode",
+    "atelier",
+    "emploi",
+    "revision",
+    "annee",
+    "correction",
+    "petite",
+    "generale",
+    "general",
 ];
 
 const DEADLINE_HINTS: &[&str] = &[
-    "rendu", "rendus", "pds", "remise", "echeance", "echeances", "deadline", "deadlines",
-    "depot", "depots", "delai", "delais", "final",
+    "rendu",
+    "rendus",
+    "pds",
+    "remise",
+    "echeance",
+    "echeances",
+    "deadline",
+    "deadlines",
+    "depot",
+    "depots",
+    "delai",
+    "delais",
+    "final",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -200,24 +307,36 @@ impl Library {
                 continue;
             };
             let (body, tags) = split_frontmatter(&raw);
-            let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let file_name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             let title = first_heading(body).unwrap_or_else(|| {
-                path.file_stem().unwrap_or_default().to_string_lossy().to_string()
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
             });
             let module = tags
                 .iter()
                 .find_map(|tag| tag.strip_prefix("module/").map(str::to_string))
-                .or_else(|| path.components().find_map(|c| module_code(&c.as_os_str().to_string_lossy())))
+                .or_else(|| {
+                    path.components()
+                        .find_map(|c| module_code(&c.as_os_str().to_string_lossy()))
+                })
                 .or_else(|| detect_module_in(&title, &self.modules));
             let excerpt = extract_excerpt(body);
             let links = extract_links(body);
             let sample: String = body.chars().take(4_000).collect();
             let tokens = tokenize(&format!("{title} {sample}"));
-            let is_deadline = tags.iter().any(|tag| tag == "deadlines" || tag == "deadline")
+            let is_deadline = tags
+                .iter()
+                .any(|tag| tag == "deadlines" || tag == "deadline")
                 || normalize_key(&format!("{title} {sample}")).contains("rendu final")
                 || normalize_key(&format!("{title} {sample}")).contains("echeance");
-            let low_quality = tags.iter().any(|tag| tag == "moc")
-                || normalize_key(&title).contains("related");
+            let low_quality =
+                tags.iter().any(|tag| tag == "moc") || normalize_key(&title).contains("related");
             let file_key = normalize_key(&file_name);
             self.notes.push(Note {
                 codes: codes_in(&format!("{title} {file_name}")),
@@ -264,7 +383,11 @@ impl Library {
             ) {
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             let rel_path = path
                 .strip_prefix(root)
                 .unwrap_or(path)
@@ -370,7 +493,9 @@ impl Library {
             let module_match = module.is_some() && note.module.as_deref() == module.as_deref();
             let code_match = !event_codes.is_empty() && !event_codes.is_disjoint(&note.codes);
             let deadline = note.is_deadline
-                && tokens.iter().any(|token| DEADLINE_HINTS.contains(&token.as_str()));
+                && tokens
+                    .iter()
+                    .any(|token| DEADLINE_HINTS.contains(&token.as_str()));
             let note_stem = strip_extension_key(&note.stem_key);
             let title_contains = !note_stem.is_empty()
                 && note_stem.chars().count() >= 4
@@ -479,8 +604,7 @@ impl Library {
                 best = Some((file, score));
             }
         }
-        best.filter(|(_, score)| *score >= 15)
-            .map(|(file, _)| file)
+        best.filter(|(_, score)| *score >= 15).map(|(file, _)| file)
     }
 
     fn module_label(&self, code: &str) -> Option<String> {
@@ -776,7 +900,9 @@ fn strip_extension_key(key: &str) -> String {
 fn codes_in(input: &str) -> BTreeSet<String> {
     normalize_key(input)
         .split_whitespace()
-        .filter(|token| token.len() == 3 && token.chars().all(|character| character.is_ascii_digit()))
+        .filter(|token| {
+            token.len() == 3 && token.chars().all(|character| character.is_ascii_digit())
+        })
         .map(str::to_string)
         .collect()
 }
@@ -802,10 +928,8 @@ mod tests {
     impl TempTree {
         fn new() -> Self {
             let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "helix-enrichment-{}-{n}",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("helix-enrichment-{}-{n}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp tree");
             Self(path)
         }
@@ -836,15 +960,27 @@ mod tests {
             "20 - École/122 - Scripting/122 - Présentation du module.md",
             "---\ntags:\n  - school\n  - module/122\n---\n# Module 122 — Introduction au scripting\n\n**Enseignants :** Enseignant A & Enseignant B\n**Type :** cours + labo + examens écrits\n",
         );
-        tree.write("162/project/doc/Projet - Instructions.pdf", "not a real pdf");
+        tree.write(
+            "162/project/doc/Projet - Instructions.pdf",
+            "not a real pdf",
+        );
         tree
     }
 
     #[test]
     fn normalizes_accents_and_keeps_module_codes() {
-        assert_eq!(normalize_key("Échéances — Projet Exemple.pdf"), "echeances projet exemple pdf");
-        assert_eq!(detect_module_in("122_ICT.pdf", &BTreeMap::new()).as_deref(), Some("122"));
-        assert_eq!(detect_module_in("ECG - Droit", &BTreeMap::new()).as_deref(), Some("ECG"));
+        assert_eq!(
+            normalize_key("Échéances — Projet Exemple.pdf"),
+            "echeances projet exemple pdf"
+        );
+        assert_eq!(
+            detect_module_in("122_ICT.pdf", &BTreeMap::new()).as_deref(),
+            Some("122")
+        );
+        assert_eq!(
+            detect_module_in("ECG - Droit", &BTreeMap::new()).as_deref(),
+            Some("ECG")
+        );
         assert_eq!(detect_module_in("2026 - rapport", &BTreeMap::new()), None);
     }
 
@@ -852,13 +988,24 @@ mod tests {
     fn links_a_pdf_to_the_note_that_mentions_it() {
         let tree = fixture();
         let library = Library::load(Some(&tree.0), Some(&tree.0));
-        let enrichment = library.document("162 - Projet Exemple - Cahier des charges.pdf", Some("application/pdf"));
+        let enrichment = library.document(
+            "162 - Projet Exemple - Cahier des charges.pdf",
+            Some("application/pdf"),
+        );
         assert_eq!(enrichment.module.as_deref(), Some("162"));
-        assert_eq!(enrichment.module_label.as_deref(), Some("Modélisation des données"));
+        assert_eq!(
+            enrichment.module_label.as_deref(),
+            Some("Modélisation des données")
+        );
         let description = enrichment.description.expect("description");
         assert!(description.contains("Échéances"), "{description}");
         assert!(description.contains("Rendu final"), "{description}");
-        assert!(enrichment.related.iter().any(|related| related.kind == "note"));
+        assert!(
+            enrichment
+                .related
+                .iter()
+                .any(|related| related.kind == "note")
+        );
     }
 
     #[test]
@@ -877,7 +1024,17 @@ mod tests {
         let tree = fixture();
         let library = Library::load(Some(&tree.0), Some(&tree.0));
         let enrichment = library.event("RENDU FINAL - 29.11.26 22h doit être rendu", None);
-        assert!(enrichment.note_title.as_deref().is_some_and(|title| title.contains("Échéances")));
-        assert!(enrichment.note_excerpt.as_deref().is_some_and(|excerpt| excerpt.contains("Rendu final")));
+        assert!(
+            enrichment
+                .note_title
+                .as_deref()
+                .is_some_and(|title| title.contains("Échéances"))
+        );
+        assert!(
+            enrichment
+                .note_excerpt
+                .as_deref()
+                .is_some_and(|excerpt| excerpt.contains("Rendu final"))
+        );
     }
 }

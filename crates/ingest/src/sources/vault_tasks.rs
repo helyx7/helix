@@ -32,7 +32,13 @@ pub struct Deadline {
 }
 
 /// Deadlines of one note, as engine items (`kind = "task"`).
-pub fn items(rel: &str, text: &str, tz: Tz, now: DateTime<Utc>, category: Option<&str>) -> Vec<IncomingItem> {
+pub fn items(
+    rel: &str,
+    text: &str,
+    tz: Tz,
+    now: DateTime<Utc>,
+    category: Option<&str>,
+) -> Vec<IncomingItem> {
     extract(text, tz, now)
         .into_iter()
         .map(|d| {
@@ -79,17 +85,34 @@ pub fn extract(text: &str, tz: Tz, now: DateTime<Utc>) -> Vec<Deadline> {
 
 fn table_row(line: &str, tz: Tz) -> Option<Deadline> {
     let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-    if cells.len() < 2 || cells[0].chars().all(|c| c == '-' || c == ':' || c.is_whitespace()) {
+    if cells.len() < 2
+        || cells[0]
+            .chars()
+            .all(|c| c == '-' || c == ':' || c.is_whitespace())
+    {
         return None;
     }
     let (due, all_day) = parse_when(&plain(cells[0]), tz)?;
     let title = clean_title(&plain(cells[1]))?;
-    let details = cells.get(2).map(|c| c.trim()).filter(|c| !c.is_empty()).map(|c| format!("Où : {c}"));
-    Some(Deadline { key: key("table", &title), title, details, due, all_day })
+    let details = cells
+        .get(2)
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+        .map(|c| format!("Où : {c}"));
+    Some(Deadline {
+        key: key("table", &title),
+        title,
+        details,
+        due,
+        all_day,
+    })
 }
 
 fn checkbox(line: &str, tz: Tz) -> Option<Deadline> {
-    let rest = line.strip_prefix("- [ ]").or_else(|| line.strip_prefix("* [ ]"))?.trim();
+    let rest = line
+        .strip_prefix("- [ ]")
+        .or_else(|| line.strip_prefix("* [ ]"))?
+        .trim();
     let (date_at, marker_len) = if let Some(i) = rest.find("📅") {
         (i, "📅".len())
     } else if let Some(i) = rest.find("@due(") {
@@ -97,10 +120,20 @@ fn checkbox(line: &str, tz: Tz) -> Option<Deadline> {
     } else {
         return None;
     };
-    let date_text: String = rest[date_at + marker_len..].trim_start().chars().take(10).collect();
+    let date_text: String = rest[date_at + marker_len..]
+        .trim_start()
+        .chars()
+        .take(10)
+        .collect();
     let date = NaiveDate::parse_from_str(&date_text, "%Y-%m-%d").ok()?;
     let title = clean_title(&plain(&rest[..date_at]))?;
-    Some(Deadline { key: key("todo", &title), title, details: None, due: end_of_day(date, tz)?, all_day: true })
+    Some(Deadline {
+        key: key("todo", &title),
+        title,
+        details: None,
+        due: end_of_day(date, tz)?,
+        all_day: true,
+    })
 }
 
 /// `22.11.2026 22:00`, `6.12.2026`, `30.11 → 11.12.2026` (due at the end of
@@ -119,8 +152,16 @@ fn parse_when(raw: &str, tz: Tz) -> Option<(DateTime<Utc>, bool)> {
     let month: u32 = parts.get(1)?.parse().ok()?;
     let year: i32 = parts.get(2)?.parse().ok()?;
     let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    match words.next().and_then(|t| NaiveTime::parse_from_str(t, "%H:%M").ok()) {
-        Some(time) => Some((tz.from_local_datetime(&date.and_time(time)).earliest()?.with_timezone(&Utc), false)),
+    match words
+        .next()
+        .and_then(|t| NaiveTime::parse_from_str(t, "%H:%M").ok())
+    {
+        Some(time) => Some((
+            tz.from_local_datetime(&date.and_time(time))
+                .earliest()?
+                .with_timezone(&Utc),
+            false,
+        )),
         None => Some((end_of_day(date, tz)?, true)),
     }
 }
@@ -128,7 +169,11 @@ fn parse_when(raw: &str, tz: Tz) -> Option<(DateTime<Utc>, bool)> {
 /// All-day deadlines are due at 23:59 local, like tasks created with a date only.
 fn end_of_day(date: NaiveDate, tz: Tz) -> Option<DateTime<Utc>> {
     let t = NaiveTime::from_hms_opt(23, 59, 0)?;
-    Some(tz.from_local_datetime(&date.and_time(t)).earliest()?.with_timezone(&Utc))
+    Some(
+        tz.from_local_datetime(&date.and_time(t))
+            .earliest()?
+            .with_timezone(&Utc),
+    )
 }
 
 /// Markdown to plain text: wikilinks, links, emphasis, code.
@@ -136,15 +181,21 @@ fn plain(raw: &str) -> String {
     let mut s = raw.replace("\\|", "|");
     // [[target|label]] -> label, [[target]] -> target
     while let Some(start) = s.find("[[") {
-        let Some(len) = s[start..].find("]]") else { break };
+        let Some(len) = s[start..].find("]]") else {
+            break;
+        };
         let inner = &s[start + 2..start + len];
         let label = inner.rsplit('|').next().unwrap_or(inner).to_string();
         s.replace_range(start..start + len + 2, &label);
     }
     // [text](url) -> text
     while let Some(mid) = s.find("](") {
-        let Some(open) = s[..mid].rfind('[') else { break };
-        let Some(close) = s[mid..].find(')') else { break };
+        let Some(open) = s[..mid].rfind('[') else {
+            break;
+        };
+        let Some(close) = s[mid..].find(')') else {
+            break;
+        };
         let label = s[open + 1..mid].to_string();
         s.replace_range(open..mid + close + 1, &label);
     }
@@ -153,7 +204,9 @@ fn plain(raw: &str) -> String {
 
 /// Leading symbols (⚠️ 🔴 📄) and spaces dropped; empty titles rejected.
 fn clean_title(raw: &str) -> Option<String> {
-    let t = raw.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '«' && c != '(').trim();
+    let t = raw
+        .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '«' && c != '(')
+        .trim();
     let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
     if t.is_empty() {
         return None;
@@ -176,7 +229,9 @@ mod tests {
     const TZ: Tz = chrono_tz::Europe::Zurich;
 
     fn now() -> DateTime<Utc> {
-        TZ.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap().with_timezone(&Utc)
+        TZ.with_ymd_and_hms(2026, 12, 2, 12, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     const HOME: &str = r"# Home
@@ -219,12 +274,31 @@ mod tests {
         // 22.11 is more than 7 days old: skipped. Module table: not a deadline table.
         let mpd = &found[0];
         assert!(!mpd.all_day);
-        assert_eq!(mpd.due.with_timezone(&TZ).format("%d.%m %H:%M").to_string(), "29.11 22:00");
-        assert_eq!(mpd.details.as_deref(), Some("Où : [Moodle](https://moodle.example/x)"));
+        assert_eq!(
+            mpd.due.with_timezone(&TZ).format("%d.%m %H:%M").to_string(),
+            "29.11 22:00"
+        );
+        assert_eq!(
+            mpd.details.as_deref(),
+            Some("Où : [Moodle](https://moodle.example/x)")
+        );
         let oral = &found[1];
         assert!(oral.all_day);
-        assert_eq!(oral.due.with_timezone(&TZ).format("%Y-%m-%d %H:%M").to_string(), "2026-12-11 23:59");
-        assert_eq!(found[3].due.with_timezone(&TZ).format("%Y-%m-%d").to_string(), "2026-12-16");
+        assert_eq!(
+            oral.due
+                .with_timezone(&TZ)
+                .format("%Y-%m-%d %H:%M")
+                .to_string(),
+            "2026-12-11 23:59"
+        );
+        assert_eq!(
+            found[3]
+                .due
+                .with_timezone(&TZ)
+                .format("%Y-%m-%d")
+                .to_string(),
+            "2026-12-16"
+        );
     }
 
     #[test]

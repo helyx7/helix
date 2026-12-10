@@ -1,7 +1,7 @@
 use crate::config::Config;
 use anyhow::{Context, Result};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use std::time::Duration;
 
 pub async fn connect(cfg: &Config) -> Result<SqlitePool> {
@@ -20,7 +20,10 @@ pub async fn connect(cfg: &Config) -> Result<SqlitePool> {
         .await
         .with_context(|| format!("opening {}", cfg.db_path().display()))?;
 
-    sqlx::migrate!("./migrations").run(&pool).await.context("running migrations")?;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .context("running migrations")?;
     seed(&pool).await?;
     Ok(pool)
 }
