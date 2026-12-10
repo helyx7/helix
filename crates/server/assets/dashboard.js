@@ -3014,15 +3014,9 @@
 
     page.innerHTML = `${pageHeader(
       "Documents",
-      "Tes fichiers, notes et cours — avec une description tirée de ton vault Obsidian et du dossier école.",
+      [plural(docs.length, "document"), plural(withDescription, "description liée", "descriptions liées"), plural(modules, "module"), formatBytes(totalSize)].join(" · "),
       '<span class="docs-count" id="documentCount"></span>',
     )}
-      <section class="docs-stats" aria-label="Résumé des documents">
-        <div class="docs-stat"><strong>${docs.length}</strong><span>documents</span></div>
-        <div class="docs-stat"><strong>${withDescription}</strong><span>descriptions liées</span></div>
-        <div class="docs-stat"><strong>${modules}</strong><span>modules</span></div>
-        <div class="docs-stat"><strong>${formatBytes(totalSize)}</strong><span>taille totale</span></div>
-      </section>
       <div class="docs-toolbar">
         <label class="search-bar docs-search">${icons.search}<span class="visually-hidden">Rechercher des documents</span><input id="documentSearch" type="search" placeholder="Nom, description, module…"></label>
         <div class="docs-filters" role="group" aria-label="Filtrer par type">${filters.map(([key, label]) => `<button class="filter-tab" type="button" data-doc-filter="${key}" aria-pressed="${key === state.documentKind}">${label} <span>${counts[key]}</span></button>`).join("")}</div>

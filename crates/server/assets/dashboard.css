@@ -49,8 +49,8 @@
 
   /* Radius */
   --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius: 14px;
+  --radius-sm: 6px;
+  --radius: 8px;
   --radius-lg: 20px;
   --radius-pill: 999px;
 
@@ -175,7 +175,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .brand-name { display: block; font-size: var(--fs-lg); font-weight: 760; letter-spacing: -.035em; line-height: 1.2; }
 .brand-caption { display: block; color: var(--muted); font-size: var(--fs-2xs); }
 .nav-section { display: grid; gap: 2px; }
-.nav-label { padding: 0 var(--space-3) var(--space-1); color: var(--faint); font-size: var(--fs-label); font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.nav-label { padding: 0 var(--space-3) var(--space-1); color: var(--faint); font-size: var(--fs-2xs); font-weight: 600; }
 .nav-link {
   position: relative;
   display: flex;
@@ -671,10 +671,6 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .calendar-list { padding: var(--space-1) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius); background: rgba(24, 16, 20, .92); }
 
 .docs-count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.docs-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
-.docs-stat { min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.docs-stat strong { display: block; overflow: hidden; color: var(--text); font-size: 21px; font-weight: 720; letter-spacing: -.03em; text-overflow: ellipsis; white-space: nowrap; }
-.docs-stat span { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .docs-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 15px; }
 .docs-search { flex: 1 1 260px; margin: 0; }
 .docs-filters { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -688,7 +684,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-card:hover { border-color: #713340; transform: translateY(-1px); box-shadow: 0 10px 24px rgba(0, 0, 0, .18); }
 .doc-card:focus-within { border-color: var(--accent); }
 .doc-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.doc-kind { display: inline-flex; align-items: center; min-height: 22px; padding: 2px 8px; border: 1px solid #354653; border-radius: 999px; background: #16232d; color: #c5d1d8; font-size: 10px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; }
+.doc-kind { display: inline-flex; align-items: center; min-height: 22px; padding: 2px 8px; border: 1px solid #354653; border-radius: 999px; background: #16232d; color: #c5d1d8; font-size: var(--fs-2xs); font-weight: 650; }
 .doc-kind.is-pdf { border-color: #8d3748; background: #401c25; color: #ffc2c9; }
 .doc-kind.is-markdown { border-color: #345b4a; background: #172d25; color: #b4edca; }
 .doc-kind.is-image { border-color: #715c38; background: #302819; color: #ffe0a1; }
@@ -1008,8 +1004,6 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
     --tap: 52px;
     --gap: 26px;
     --rail: 340px;
-    --radius: 18px;
-    --radius-sm: 12px;
   }
   .nav-link svg, .btn svg { width: 22px; height: 22px; flex-basis: 22px; }
   .brand-mark { width: 46px; height: 46px; }
@@ -1104,7 +1098,6 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
   .dialog-body { padding-inline: var(--space-4); }
   .dialog-footer { padding: var(--space-3) var(--space-4) max(var(--space-4), var(--safe-bottom)); }
   .toast { left: calc(var(--space-4) + var(--safe-left)); right: calc(var(--space-4) + var(--safe-right)); bottom: calc(84px + var(--safe-bottom)); max-width: none; }
-  .docs-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .docs-search { flex-basis: 100%; }
   .docs-sort { margin-inline-start: auto; }
   .docs-filters .filter-tab { flex: 1 1 auto; justify-content: center; }
@@ -1118,9 +1111,6 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
   .event-row { grid-template-columns: 52px minmax(0, 1fr); gap: 10px; }
   .docs-grid { grid-template-columns: minmax(0, 1fr); }
   .doc-dialog .dialog-panel { width: calc(100vw - 20px); }
-  .docs-stats { gap: 8px; }
-  .docs-stat { padding: 10px 11px; }
-  .docs-stat strong { font-size: 18px; }
   .event-row .btn { grid-column: 2; justify-self: start; min-height: 40px; }
   .week-date { flex-basis: 62px; }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1451,7 +1441,7 @@ span.task-mark.is-decide svg { width: 15px; height: 15px; }
 @media (min-width: 1200px) {
   .task-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); overflow: visible; }
 }
-.board-column[data-column="today"] { border-color: var(--line-active); }
+.board-column[data-column="today"] .board-column-head { border-bottom-color: var(--accent); }
 .board-column[data-column="overdue"] .board-column-head h2 { color: var(--danger-text); }
 .task-card { padding-inline-end: 44px; }
 .task-card > .move-menu { position: absolute; top: 6px; right: 6px; padding: 0; }
@@ -1693,7 +1683,7 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 
 /* Board on desktop: compact columns and cards, tags in 11px on one line where they fit, titles on one or two lines. */
 @media (min-width: 801px) {
-  .board-column { gap: var(--space-2); padding: var(--space-3); }
+  .board-column { gap: var(--space-2); padding: 0; }
   .board-column-hint { font-size: var(--fs-2xs); line-height: 1.4; }
   .board-empty { padding: 0; font-size: var(--fs-2xs); }
   .task-board { gap: var(--space-2); }
@@ -1713,3 +1703,12 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .account-line .logout-button svg { width: 16px; height: 16px; }
   .account-name { font-size: var(--fs-xs); }
 }
+
+/* Flat containers: columns and Today sections are separated by a header line, not by a box.
+   The border stays transparent so the drag-and-drop outline still shows; the hero panel keeps its box. */
+.today-grid .panel:not(.is-hero) { padding: 0 0 var(--space-3); border: 0; border-radius: 0; background: none; box-shadow: none; }
+.today-grid .panel:not(.is-hero) > .panel-header { margin-bottom: var(--space-2); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.board-column:not(.is-drop-target) { background: none; }
+.board-column { border-color: transparent; }
+.task-board.is-dragging .board-column:not([data-column="overdue"]) { border-color: var(--line-strong); }
+.board-column-head { padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
