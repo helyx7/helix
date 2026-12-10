@@ -566,10 +566,15 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
         }
         // A moved occurrence is linked to its series: same UID, plus the slot it moved from.
         if let Some(original) = e.recurrence_id.or(moved_from) {
-            if e.all_day {
-                s.push_str(&fold(&format!("RECURRENCE-ID;VALUE=DATE:{}", original.with_timezone(&tz).format("%Y%m%d"))));
-            } else {
-                s.push_str(&fold(&format!("RECURRENCE-ID:{}", original.format("%Y%m%dT%H%M%SZ"))));
+            // A date-valued slot of a timed series is the series' start time on that day, or no instance matches it.
+            let timed_slot = e.recurrence_is_date.then(|| {
+                let day = original.with_timezone(&tz).date_naive();
+                events.iter().find(|m| m.uid == master && !m.all_day).and_then(|m| local_start_on(m.start, day, tz))
+            });
+            match timed_slot.flatten() {
+                Some(at) => s.push_str(&fold(&format!("RECURRENCE-ID:{}", at.format("%Y%m%dT%H%M%SZ")))),
+                None if e.all_day => s.push_str(&fold(&format!("RECURRENCE-ID;VALUE=DATE:{}", original.with_timezone(&tz).format("%Y%m%d")))),
+                None => s.push_str(&fold(&format!("RECURRENCE-ID:{}", original.format("%Y%m%dT%H%M%SZ")))),
             }
         }
         s.push_str(&fold(&format!("SUMMARY:{}", escape(&e.title))));
@@ -1038,6 +1043,17 @@ mod tests {
         assert!(out.contains("RECURRENCE-ID:20261207T080000Z\r\n"), "{out}");
         assert_eq!(split_moved_uid("abc#x@dom"), ("abc#x@dom", None));
         assert_eq!(split_moved_uid("abc#x@dom#20261207T080000Z").0, "abc#x@dom");
+    }
+
+    #[test]
+    fn date_override_of_a_timed_series_is_exported_at_the_series_time() {
+        let tz = chrono_tz::Europe::Zurich;
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261130T070000Z\r\nDTEND:20261130T080000Z\r\nSUMMARY:Cours\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID;VALUE=DATE:20261207\r\nDTSTART:20261207T100000Z\r\nDTEND:20261207T110000Z\r\nSUMMARY:Déplacé\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let events = parse(input, tz).events;
+        let out = calendar("Test", &events, tz);
+        // 08:00 CET on 7 Dec is 07:00 UTC: the moved row's slot must match an instance of the series.
+        assert!(out.contains("RECURRENCE-ID:20261207T070000Z\r\n"), "{out}");
+        assert!(!out.contains("RECURRENCE-ID;VALUE=DATE"), "{out}");
     }
 
     #[test]
