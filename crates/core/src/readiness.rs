@@ -138,6 +138,23 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
+    // A feed with unreadable events still syncs (status ok): a warning, not an error.
+    let unreadable: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, last_error FROM sources WHERE enabled = 1 AND last_status = 'ok' AND last_error IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    if !unreadable.is_empty() {
+        checks.push(Check::new(
+            "sources_unreadable",
+            "Événements illisibles",
+            Status::Warn,
+            unreadable.iter().map(|(name, error)| format!("{name} : {error}")).collect::<Vec<_>>().join(" ; "),
+            Some("Réglages → Sources : vérifie le calendrier concerné"),
+        ));
+    }
+
     let last: Option<(String, String)> = sqlx::query_as(
         "SELECT finished_at, status FROM sync_runs
          WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",

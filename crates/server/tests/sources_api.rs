@@ -299,3 +299,39 @@ async fn calendar_colour_takes_only_a_palette_hue_or_null() {
     assert_eq!(auto.status(), StatusCode::OK);
     assert!(json_of(auto).await["color"].is_null());
 }
+
+#[tokio::test]
+async fn unreadable_events_are_a_readiness_warning_not_an_error() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "test-calendar-token".into();
+    let state = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+    let pool = state.pool.clone();
+    let app = router(state);
+    let login = send(&app, "POST", "/api/login", None, Some(json!({"username":"u","password":"test-password-123"}))).await;
+    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    sqlx::query("INSERT INTO sources (id, kind, name, config, last_status, last_error) VALUES (1, 'ics', 'Moodle', '{}', 'ok', NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let warning = |report: &Value| {
+        report["checks"].as_array().unwrap().iter().find(|c| c["id"] == "sources_unreadable").cloned()
+    };
+    let before = json_of(send(&app, "GET", "/api/readiness", Some(&cookie), None).await).await;
+    assert!(warning(&before).is_none());
+
+    // What the sync writes for a feed with unreadable events: status ok, the count in last_error.
+    sqlx::query("UPDATE sources SET last_error = '2 événement(s) illisible(s) dans le flux' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after = json_of(send(&app, "GET", "/api/readiness", Some(&cookie), None).await).await;
+    let check = warning(&after).expect("unreadable check");
+    assert_eq!(check["status"], "warn");
+    assert_eq!(check["detail"], "Moodle : 2 événement(s) illisible(s) dans le flux");
+}
