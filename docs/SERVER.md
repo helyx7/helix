@@ -53,7 +53,8 @@ desktop = false             # pas de bureau sur un serveur
 Plus de chemin par défaut : sans ces clés (ou `HELIX_VAULT_PATH` /
 `HELIX_SCHOOL_PATH`), les descriptions enrichies sont simplement absentes.
 L'ancienne clé du dossier école s'appelle maintenant `school_path` : la renommer
-dans `config.toml` avant la mise à jour.
+dans `config.toml` avant la mise à jour. La variable d'environnement du dossier
+école est maintenant `HELIX_SCHOOL_PATH` : l'ancienne n'est plus lue.
 La synchro tourne toutes les 15 à 30 min. L'ancienne clé `interval_hours` est
 ignorée (elle ne casse pas le chargement). Le réglage se change à chaud depuis
 Réglages, ou par `PUT /api/settings {"sync_interval_minutes": 20}`. Changement à
