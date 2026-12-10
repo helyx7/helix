@@ -11,19 +11,43 @@ db=/srv/helix/data/helix.db
 state=/var/lib/helix-update
 unit=/etc/systemd/system/helix.service
 signers=/etc/helix/allowed_signers
+# Lu par le hub (« Mise à jour automatique » dans helix doctor et /api/health).
+status=/srv/helix/data/update-status.json
 export PATH="$HOME/.cargo/bin:$PATH"
 
+# Résultat de cette exécution : ok, uptodate, no_tag, refused ou failed.
+outcome=failed
+message="arrêt inattendu"
+version=""
+write_status() {
+  local tmp="$status.tmp" text
+  text=$(printf '%s' "$message" | tr -d '"\\\n')
+  printf '{"at":"%s","result":"%s","version":"%s","message":"%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$outcome" "$version" "$text" > "$tmp"
+  chown helix:helix "$tmp" 2>/dev/null || true
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$status"
+}
+trap 'write_status || true' EXIT
+
 cd "$repo"
-[ -s "$signers" ] || { echo "!! $signers absent : aucune mise à jour sans clé de confiance" >&2; exit 1; }
+[ -s "$signers" ] || {
+  outcome=refused; message="aucune clé de confiance (allowed_signers absent)"
+  echo "!! $signers absent : aucune mise à jour sans clé de confiance" >&2; exit 1
+}
 git fetch -q --force --tags origin
 tag=$(git tag -l 'v*' --sort=-v:refname | head -1)
-[ -n "$tag" ] || { echo "aucun tag v* : rien à installer" >&2; exit 0; }
+[ -n "$tag" ] || { outcome=no_tag; message="aucun tag v* publié"; echo "aucun tag v* : rien à installer" >&2; exit 0; }
+version=$tag
 git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$tag" >/dev/null 2>&1 \
-  || { echo "!! $tag : signature absente ou inconnue, mise à jour refusée" >&2; exit 1; }
+  || {
+    outcome=refused; message="signature absente ou inconnue pour $tag"
+    echo "!! $tag : signature absente ou inconnue, mise à jour refusée" >&2; exit 1
+  }
 head=$(git rev-parse "$tag^{commit}")
-[ "$(cat "$state/deployed" 2>/dev/null || true)" = "$head" ] && exit 0
+[ "$(cat "$state/deployed" 2>/dev/null || true)" = "$head" ] && { outcome=uptodate; message="déjà à jour"; exit 0; }
 # Une version qui a déjà échoué n'est pas retentée ; supprimer $state/failed pour forcer.
-[ "$(cat "$state/failed" 2>/dev/null || true)" = "$head" ] && exit 0
+[ "$(cat "$state/failed" 2>/dev/null || true)" = "$head" ] && { message="$tag a déjà échoué : non retentée"; exit 0; }
 
 git checkout -q --detach "$head"
 # Compiler avant de toucher au service : un échec ici ne change rien.
@@ -46,10 +70,12 @@ healthy() {
 
 if ./scripts/install.sh system && healthy; then
   echo "$head" > "$state/deployed"
+  outcome=ok; message="mise à jour installée"
   echo "helix mis à jour : $tag ($head)"
   exit 0
 fi
 
+outcome=failed; message="$tag en échec, retour à la version précédente"
 echo "!! mise à jour $head en échec, retour à la version précédente" >&2
 echo "$head" > "$state/failed"
 systemctl stop helix
