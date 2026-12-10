@@ -191,19 +191,24 @@ impl Engine {
                 }
             }
 
+            let mut removal_ok = true;
             if !fetched.complete {
                 tracing::warn!("{}: flux partiellement illisible, aucun événement retiré", source.name);
             } else if !seen.is_empty() {
                 match self.remove_vanished_events(source, &seen).await {
                     Ok(0) => {}
                     Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
-                    Err(e) => tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name),
+                    Err(e) => {
+                        removal_ok = false;
+                        tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name);
+                    }
                 }
             }
 
             // Validators only once the items are stored: after a partial failure
             // the next fetch must not be a 304 that skips the missed items.
-            if outcome.failed == 0 {
+            // Same for a failed removal: left unretried, the next 304 would skip it.
+            if outcome.failed == 0 && removal_ok && fetched.complete {
                 let _ = sqlx::query("UPDATE sources SET http_etag = ?, http_last_modified = ? WHERE id = ?")
                     .bind(&fetched.etag)
                     .bind(&fetched.last_modified)
@@ -795,7 +800,7 @@ mod http_cache_tests {
         (port, seen)
     }
 
-    /// Serves whatever `body` holds at each connection (200, no validators).
+    /// Serves whatever `body` holds at each connection (200 with an ETag, never 304).
     fn body_server(body: Arc<Mutex<String>>) -> u16 {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -806,7 +811,7 @@ mod http_cache_tests {
                 let mut buf = [0u8; 4096];
                 let _ = stream.read(&mut buf);
                 let text = body.lock().unwrap().clone();
-                let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+                let reply = format!("HTTP/1.1 200 OK\r\nETag: \"v\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
                 let _ = stream.write_all(reply.as_bytes());
             }
         });
@@ -842,6 +847,75 @@ mod http_cache_tests {
         assert!(second.error.is_none(), "{second:?}");
         let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM events").fetch_one(&pool).await.unwrap();
         assert_eq!(events, 2, "an incomplete feed must not remove a future event");
+    }
+
+    /// Engine and pool on a feed served by `body_server`, one source (id 1).
+    async fn feed_engine(port: u16) -> (Engine, SqlitePool) {
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = std::env::temp_dir().join(format!("helix-validators-{}-{port}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+            .bind(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        (Engine::new(Arc::new(cfg), pool.clone(), notifier, tx), pool)
+    }
+
+    async fn etag_of(pool: &SqlitePool) -> Option<String> {
+        sqlx::query_as::<_, (Option<String>,)>("SELECT http_etag FROM sources WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            .0
+    }
+
+    #[tokio::test]
+    async fn validators_are_not_stored_after_a_failed_item() {
+        let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
+        let (engine, pool) = feed_engine(port).await;
+        sqlx::query("CREATE TRIGGER refuse_cours1 BEFORE INSERT ON events WHEN NEW.uid = 'cours-1' BEGIN SELECT RAISE(ABORT, 'refus'); END")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let outcome = engine.sync_source(&sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap()).await;
+        assert_eq!(outcome.failed, 1, "{outcome:?}");
+        assert_eq!(etag_of(&pool).await, None, "a 304 would skip the item that failed");
+    }
+
+    #[tokio::test]
+    async fn validators_are_not_stored_after_a_failed_removal() {
+        let body = Arc::new(Mutex::new(FEED_TWO.to_string()));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        engine.sync_source(&reload().await.unwrap()).await;
+        // Known state: no validators. Cours-2 leaves the feed and its removal fails.
+        sqlx::query("UPDATE sources SET http_etag = NULL WHERE id = 1").execute(&pool).await.unwrap();
+        sqlx::query("CREATE TRIGGER refuse_delete BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refus'); END")
+            .execute(&pool)
+            .await
+            .unwrap();
+        *body.lock().unwrap() = FEED_TWO.split("BEGIN:VEVENT\r\nUID:cours-2").next().unwrap().to_string() + "END:VCALENDAR\r\n";
+        let outcome = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        assert_eq!(etag_of(&pool).await, None, "the removal must be retried, not skipped by a 304");
+    }
+
+    #[tokio::test]
+    async fn category_change_forgets_the_validators() {
+        let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
+        let (_engine, pool) = feed_engine(port).await;
+        sqlx::query("UPDATE sources SET http_etag = 'v', http_last_modified = 'lm' WHERE id = 1").execute(&pool).await.unwrap();
+        crate::manage::update(&pool, 1, None, Some(Some("Cours")), None).await.unwrap();
+        let (etag, last_modified): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        assert_eq!((etag, last_modified), (None, None));
     }
 
     #[tokio::test]
