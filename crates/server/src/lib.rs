@@ -1462,7 +1462,9 @@ struct ActionRequest {
 }
 
 /// Next due date for "Reporter d'un jour": one day later, keeping the time
-/// of day, and always in the future.
+/// of day, and at least an hour ahead. The hour matters: the reminder key of
+/// the new due time is written now, and a due time a moment away would turn
+/// overdue (and push) before the next reminder cycle (#39).
 ///
 /// "One day" is a calendar day in the notifier timezone, not 24 h: across a
 /// DST change the local wall time (e.g. 09:00) stays the same.
@@ -1472,7 +1474,7 @@ fn postponed_due(due: Option<&str>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Da
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or(now);
     let mut next = add_local_day(base, tz);
-    while next <= now {
+    while next <= now + Duration::hours(1) {
         next = add_local_day(next, tz);
     }
     next
@@ -1704,6 +1706,14 @@ mod tests {
 
     fn utc(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn postpone_never_lands_within_the_hour() {
+        // 11:00 today is only 30 min away: the postpone goes to tomorrow 11:00.
+        let now = utc("2026-11-29T10:30:00Z");
+        let next = postponed_due(Some("2026-11-28T11:00:00Z"), now, chrono_tz::UTC);
+        assert_eq!(next.to_rfc3339(), "2026-11-30T11:00:00+00:00");
     }
 
     #[test]
