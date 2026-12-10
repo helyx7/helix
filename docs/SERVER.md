@@ -85,9 +85,11 @@ rm /root/helix_deploy.pub
 cd /root/helix && ./scripts/install.sh system
 ```
 
-Ordre à respecter : `allowed_signers` en place, puis le premier tag `v*` signé
-poussé (commande « Publier une version » ci-dessous), et seulement ensuite la
-fusion sur `main`.
+Ordre : `allowed_signers` doit être en place. Le premier tag `v*` signé peut être
+poussé avant ou après la fusion sur `main` (commande « Publier une version »
+ci-dessous). Tant qu'il n'existe pas, la mise à jour de nuit n'installe rien et
+écrit un avis dans le journal. Si l'historique est réécrit, poser le tag seulement
+après la réécriture : elle fait perdre les signatures des tags.
 
 Publier une version (PC) : `git tag -s v0.4.0 -m v0.4.0 origin/main && git push origin v0.4.0`.
 
