@@ -167,6 +167,7 @@ impl Engine {
         // upserted and nothing is removed, so an unchanged feed never deletes events.
         let mut outcome = SyncOutcome::default();
         let unreadable = fetched.unreadable;
+        let refreshed = fetched.items.is_some();
         if let Some(items) = fetched.items {
             // An ICS feed is a full snapshot: remember what it still contains,
             // and what it could not read (those events are not vanished).
@@ -231,10 +232,13 @@ impl Engine {
             .execute(&self.pool)
             .await;
 
+            // A 304 read nothing new: it keeps the notice of the last full read, unless that was an error.
             let _ = sqlx::query(
-                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                 last_status = 'ok', last_error = ? WHERE id = ?",
+                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_status = 'ok',
+                 last_error = CASE WHEN ? THEN ? WHEN last_status = 'ok' THEN last_error ELSE NULL END
+                 WHERE id = ?",
             )
+            .bind(refreshed)
             .bind((unreadable > 0).then(|| format!("{unreadable} événement(s) illisible(s) dans le flux")))
             .bind(source.id)
             .execute(&self.pool)
@@ -819,6 +823,28 @@ mod http_cache_tests {
         (port, seen)
     }
 
+    /// First request: 200 with an ETag and `body`; then 304 for `If-None-Match: "v1"`.
+    fn cached_feed_server(body: String) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let reply = if request.contains("if-none-match: \"v1\"") {
+                    "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n".to_string()
+                } else {
+                    format!("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        port
+    }
+
     /// Serves whatever `body` holds at each connection (200 with an ETag, never 304).
     fn body_server(body: Arc<Mutex<String>>) -> u16 {
         use std::io::{Read, Write};
@@ -1029,5 +1055,27 @@ mod http_cache_tests {
             sqlx::query_as("SELECT last_status, last_sync_at FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
         assert_eq!(status, "ok");
         assert!(last_sync.is_some());
+    }
+
+    #[tokio::test]
+    async fn unreadable_notice_survives_a_304() {
+        let broken = FEED_TWO.replace("END:VCALENDAR", "BEGIN:VEVENT\r\nDTSTART:n-importe-quoi\r\nEND:VEVENT\r\nEND:VCALENDAR");
+        let port = cached_feed_server(broken);
+        let (engine, pool) = feed_engine(port).await;
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        let notice = |pool: sqlx::SqlitePool| async move {
+            let (status, error): (String, Option<String>) =
+                sqlx::query_as("SELECT last_status, last_error FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+            (status, error)
+        };
+
+        let first = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(first.error.is_none(), "{first:?}");
+        assert_eq!(notice(pool.clone()).await, ("ok".into(), Some("1 événement(s) illisible(s) dans le flux".into())));
+
+        // The feed is unchanged: 304. The broken event is still there, so the notice stays.
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        assert_eq!(notice(pool.clone()).await, ("ok".into(), Some("1 événement(s) illisible(s) dans le flux".into())));
     }
 }
