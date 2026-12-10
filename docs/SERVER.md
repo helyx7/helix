@@ -53,9 +53,29 @@ faire **sur le serveur**.
 
 ## Mise à jour (depuis le serveur, pas le PC)
 
-Automatique : chaque nuit à 04:00, `helix-update.timer` installe ce qui est
-fusionné dans `main` (`scripts/self-update.sh`), avec retour en arrière si le
-service ne répond plus. Journal : `journalctl -u helix-update`. Sauvegarde
+Automatique : chaque nuit à 04:00, `helix-update.timer` installe le dernier
+tag `v*` **signé** (`/usr/local/lib/helix/self-update.sh`, copie de
+`scripts/self-update.sh`), avec retour en arrière si le service ne répond plus.
+Un commit sur `main` ne suffit plus : sans tag signé par une clé de
+`/etc/helix/allowed_signers`, rien n'est compilé ni exécuté.
+Journal : `journalctl -u helix-update`.
+
+Mise en place, une fois :
+
+```bash
+# PC : clé SSH de signature (sans la clé privée sur le serveur)
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+# CT 101 (root) : la clé publique autorisée, hors du dépôt
+install -d -m755 /etc/helix
+echo "helix-deploy $(cat id_ed25519.pub)" > /etc/helix/allowed_signers
+# puis réinstaller une fois pour copier le script et la nouvelle unité
+cd /root/helix && ./scripts/install.sh system
+```
+
+Publier une version (PC) : `git tag -s v0.4.0 -m v0.4.0 origin/main && git push origin v0.4.0`.
+
+Sauvegarde
 quotidienne : `helix-backup.timer` (même disque : ne protège pas d'une panne).
 Les paquets Debian restent à mettre à jour à la main. Mise à jour manuelle :
 

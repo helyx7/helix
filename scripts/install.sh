@@ -29,6 +29,7 @@ if [ "$MODE" = "system" ]; then
   sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
   sudo install -Dm755 scripts/backup.sh /usr/local/lib/helix/backup.sh
+  sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helix/self-update.sh
   sudo install -m644 deploy/helix-backup.service deploy/helix-backup.timer \
     deploy/helix-update.service deploy/helix-update.timer /etc/systemd/system/
   sudo systemctl daemon-reload
