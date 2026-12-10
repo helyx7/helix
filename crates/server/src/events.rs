@@ -49,6 +49,9 @@ pub struct EventView {
     pub note_excerpt: Option<String>,
     pub module: Option<String>,
     pub module_label: Option<String>,
+    /// Source of a synced event (`null` for manual ones).
+    pub source_id: Option<i64>,
+    pub source_name: Option<String>,
 }
 
 fn utc(raw: &str) -> Option<DateTime<Utc>> {
@@ -92,6 +95,8 @@ fn view(e: &Event, occ_start: DateTime<Utc>, occ_end: Option<DateTime<Utc>>, rec
         note_excerpt: None,
         module: None,
         module_label: None,
+        source_id: e.source_id,
+        source_name: e.source_name.clone(),
     }
 }
 
@@ -163,7 +168,9 @@ pub(crate) fn enrich(state: &AppState, out: &mut [EventView]) {
 pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
         category, labels, created_at, color, reminder_minutes, hidden, note, manual, updated_at,
         trashed_at, archived,
-        coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description
+        coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
+        (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
+        (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name
     FROM events";
 
 pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) -> Result<Json<Vec<EventView>>, AppError> {
@@ -204,7 +211,12 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<EventQuery>) ->
 }
 
 async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
-    sqlx::query_as("SELECT * FROM events WHERE id = ?")
+    sqlx::query_as(
+        "SELECT *,
+         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
+         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name
+         FROM events WHERE id = ?",
+    )
         .bind(id)
         .fetch_optional(pool)
         .await?
