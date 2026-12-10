@@ -223,10 +223,10 @@ impl Enrichment {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some((loaded_at, library)) = guard.as_ref() {
-            if loaded_at.elapsed() < CACHE_TTL {
-                return library.clone();
-            }
+        if let Some((loaded_at, library)) = guard.as_ref()
+            && loaded_at.elapsed() < CACHE_TTL
+        {
+            return library.clone();
         }
         let library = Arc::new(Library::load(self.vault.as_deref(), self.school.as_deref()));
         *guard = Some((Instant::now(), library.clone()));
@@ -430,10 +430,10 @@ impl Library {
         let mut parts = Vec::new();
         let mut related = Vec::new();
 
-        if let Some(code) = module.as_deref() {
-            if let Some(label) = self.module_label(code) {
-                parts.push(format!("Module {code} · {label}."));
-            }
+        if let Some(code) = module.as_deref()
+            && let Some(label) = self.module_label(code)
+        {
+            parts.push(format!("Module {code} · {label}."));
         }
 
         if let Some(note) = note.as_ref() {
@@ -886,13 +886,13 @@ pub(crate) fn normalize_key(input: &str) -> String {
 
 fn strip_extension_key(key: &str) -> String {
     let mut parts: Vec<&str> = key.split_whitespace().collect();
-    if let Some(last) = parts.last() {
-        if matches!(
+    if let Some(last) = parts.last()
+        && matches!(
             *last,
             "pdf" | "md" | "docx" | "png" | "jpg" | "jpeg" | "xlsx" | "pptx" | "txt" | "html"
-        ) {
-            parts.pop();
-        }
+        )
+    {
+        parts.pop();
     }
     parts.join(" ")
 }

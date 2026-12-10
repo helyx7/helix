@@ -370,7 +370,7 @@ async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
 
     let inbox = app.ok("GET", "/api/events/past", None).await;
     assert_eq!(ids(&inbox), vec![11, 1]);
-    assert_eq!(inbox[0]["occurrence_start"].as_str().is_some(), true);
+    assert!(inbox[0]["occurrence_start"].as_str().is_some());
     assert_eq!(
         ids(&app.ok("GET", "/api/events/past?days=30", None).await),
         vec![11, 1, 7]

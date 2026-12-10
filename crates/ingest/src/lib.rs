@@ -419,45 +419,45 @@ impl Engine {
             self.store_document(id, doc).await?;
         }
 
-        if let Some(uid) = &item.event_uid {
-            if let Some(start_at) = &start {
-                // The ICS source carries RRULE and EXDATE in `raw` (sources never touch SQL).
-                let raw: Option<serde_json::Value> = item
-                    .raw
-                    .as_deref()
-                    .and_then(|r| serde_json::from_str(r).ok());
-                let rrule = raw
-                    .as_ref()
-                    .and_then(|v| v["rrule"].as_str().map(String::from));
-                let exdates = raw
-                    .as_ref()
-                    .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
-                    .map(|a| serde_json::Value::Array(a.clone()).to_string());
-                sqlx::query(
-                    "INSERT INTO events
-                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                     ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
-                     description = excluded.description, start_at = excluded.start_at,
-                     end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
-                     category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
-                     exdates = excluded.exdates",
-                )
-                .bind(id)
-                .bind(uid)
-                .bind(&item.title)
-                .bind(&item.body_md)
-                .bind(start_at)
-                .bind(&end)
-                .bind(item.all_day as i64)
-                .bind(&item.location)
-                .bind(&category)
-                .bind(&labels)
-                .bind(&rrule)
-                .bind(&exdates)
-                .execute(&self.pool)
-                .await?;
-            }
+        if let Some(uid) = &item.event_uid
+            && let Some(start_at) = &start
+        {
+            // The ICS source carries RRULE and EXDATE in `raw` (sources never touch SQL).
+            let raw: Option<serde_json::Value> = item
+                .raw
+                .as_deref()
+                .and_then(|r| serde_json::from_str(r).ok());
+            let rrule = raw
+                .as_ref()
+                .and_then(|v| v["rrule"].as_str().map(String::from));
+            let exdates = raw
+                .as_ref()
+                .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
+                .map(|a| serde_json::Value::Array(a.clone()).to_string());
+            sqlx::query(
+                "INSERT INTO events
+                 (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
+                 description = excluded.description, start_at = excluded.start_at,
+                 end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
+                 category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
+                 exdates = excluded.exdates",
+            )
+            .bind(id)
+            .bind(uid)
+            .bind(&item.title)
+            .bind(&item.body_md)
+            .bind(start_at)
+            .bind(&end)
+            .bind(item.all_day as i64)
+            .bind(&item.location)
+            .bind(&category)
+            .bind(&labels)
+            .bind(&rrule)
+            .bind(&exdates)
+            .execute(&self.pool)
+            .await?;
         }
 
         if item.kind != "event" {
@@ -488,16 +488,16 @@ impl Engine {
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
-                if let Some((task_id, old_due)) = managed_task {
-                    if old_due.as_deref() != Some(due_at.as_str()) {
-                        sqlx::query(
-                            "DELETE FROM notifications
-                             WHERE status = 'pending' AND dedupe_key LIKE ?",
-                        )
-                        .bind(format!("task:{task_id}:%"))
-                        .execute(&self.pool)
-                        .await?;
-                    }
+                if let Some((task_id, old_due)) = managed_task
+                    && old_due.as_deref() != Some(due_at.as_str())
+                {
+                    sqlx::query(
+                        "DELETE FROM notifications
+                         WHERE status = 'pending' AND dedupe_key LIKE ?",
+                    )
+                    .bind(format!("task:{task_id}:%"))
+                    .execute(&self.pool)
+                    .await?;
                 }
                 sqlx::query(
                     "UPDATE tasks SET title = ?, due_at = ?, due_all_day = ?, category = ?, labels = ?
@@ -1398,7 +1398,7 @@ mod http_cache_tests {
         let second = engine.sync_source(&reload().await.unwrap()).await;
         assert!(second.error.is_none(), "{second:?}");
         assert_eq!(second.new + second.updated + second.skipped, 0);
-        let sent = requests.lock().unwrap();
+        let sent = requests.lock().unwrap().clone();
         assert!(
             !sent[0].contains("if-none-match"),
             "first request is unconditional"

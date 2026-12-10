@@ -115,10 +115,8 @@ fn checkbox(line: &str, tz: Tz) -> Option<Deadline> {
         .trim();
     let (date_at, marker_len) = if let Some(i) = rest.find("📅") {
         (i, "📅".len())
-    } else if let Some(i) = rest.find("@due(") {
-        (i, "@due(".len())
     } else {
-        return None;
+        (rest.find("@due(")?, "@due(".len())
     };
     let date_text: String = rest[date_at + marker_len..]
         .trim_start()
