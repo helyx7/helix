@@ -19,7 +19,7 @@ printf '#!/bin/sh\necho new > %s/bin\necho newunit > %s/sys/helix.service\necho 
 chmod +x "$t/origin/scripts/install.sh"; g "$t/origin" add -A; g "$t/origin" commit -qm a
 git clone -q "$t/origin" "$t/repo"
 echo old > "$t/bin"; echo oldunit > "$t/sys/helix.service"; echo olddb > "$t/data/helix.db"
-sed -e "s|^repo=.*|repo=$t/repo|; s|^bin=.*|bin=$t/bin|; s|^db=.*|db=$t/data/helix.db|; s|^state=.*|state=$t/state|; s|^unit=.*|unit=$t/sys/helix.service|; s|^signers=.*|signers=$t/allowed_signers|; s|^status=.*|status=$t/data/update-status.json|" \
+sed -e "s|^repo=.*|repo=$t/repo|; s|^bin=.*|bin=$t/bin|; s|^db=.*|db=$t/data/helix.db|; s|^state=.*|state=$t/state|; s|^unit=.*|unit=$t/sys/helix.service|; s|^signers=.*|signers=$t/allowed_signers|" \
     -e 's|^export PATH=.*|:|; s|install -o helix -g helix |install |' "$src" > "$t/run.sh"
 run() { PATH="$t/stub:$PATH" bash "$t/run.sh" >"$t/log" 2>&1; }
 check() { [ "$(cat "$2")" = "$3" ] || { echo "FAIL $1: $(cat "$2")"; cat "$t/log"; exit 1; }; echo "ok  $1"; }
@@ -50,6 +50,12 @@ if run; then echo "FAIL: should exit non-zero"; exit 1; fi
 check "rollback binary" "$t/bin" old; check "rollback unit" "$t/sys/helix.service" oldunit
 check "rollback db" "$t/data/helix.db" olddb; check "failed db kept" "$t/state/helix.failed.db" migrated
 echo marker > "$t/bin"; run; check "bad tag not retried" "$t/bin" marker
-# Status file for the hub: the last run's outcome, JSON on one line.
-grep -q '"result":"failed"' "$t/data/update-status.json" && grep -q '"version":"v0.3.0"' "$t/data/update-status.json"
+# Status file for the hub: the last run's outcome, JSON on one line, in the root state dir.
+grep -q '"result":"failed"' "$t/state/status.json" && grep -q '"version":"v0.3.0"' "$t/state/status.json"
 echo "ok  status file records the last outcome"
+[ "$(stat -c %a "$t/state/status.json")" = 644 ] && [ "$(stat -c %a "$t/state")" = 711 ]
+echo "ok  state dir 711, status file 644"
+# The data dir is never written: a symlink planted there under the old name is not followed.
+ln -s "$t/victim" "$t/data/update-status.json.tmp"; echo marker > "$t/bin"; run
+[ ! -e "$t/victim" ] && [ "$(cat "$t/bin")" = marker ] && [ -L "$t/data/update-status.json.tmp" ]
+echo "ok  data dir never written (planted symlink not followed)"

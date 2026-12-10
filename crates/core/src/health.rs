@@ -19,8 +19,6 @@ pub const DISK_MIN_GB: u64 = 2;
 pub const BACKUP_MAX_DAYS: f64 = 7.0;
 /// The automatic update must have checked for a new tag within this many days.
 pub const UPDATE_MAX_DAYS: f64 = 3.0;
-/// File written by `scripts/self-update.sh` after every run.
-pub const UPDATE_STATUS_FILE: &str = "update-status.json";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SourceFact {
@@ -295,7 +293,7 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         disk_free_gb: crate::readiness::free_gb(data_dir),
         backup_age_days: crate::readiness::newest_backup_age_days(&data_dir.join("backups")),
         db_bytes: std::fs::metadata(cfg.db_path()).ok().map(|m| m.len()),
-        update: read_update_status(&data_dir.join(UPDATE_STATUS_FILE)),
+        update: read_update_status(&cfg.update.status_file),
     }
 }
 
@@ -382,8 +380,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("helix-health-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let line = r#"{"at":"2026-12-10T11:00:00Z","result":"ok","version":"v0.4.0","message":"mise à jour installée"}"#;
-        std::fs::write(dir.join(UPDATE_STATUS_FILE), line).unwrap();
-        let got = read_update_status(&dir.join(UPDATE_STATUS_FILE)).unwrap();
+        std::fs::write(dir.join("status.json"), line).unwrap();
+        let got = read_update_status(&dir.join("status.json")).unwrap();
         assert_eq!((got.result.as_str(), got.version.as_str()), ("ok", "v0.4.0"));
         assert!(read_update_status(&dir.join("absent.json")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
