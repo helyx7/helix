@@ -177,7 +177,11 @@ async fn purge_older_than(pool: &SqlitePool, cond: &str) -> Result<usize> {
 /// Auto-archive (#23): past events that ended more than `days` ago and were
 /// never decided go to the Corbeille › Archivés, restorable. Recurring events,
 /// events already linked to a task and hidden ones are left alone.
-pub async fn archive_past_events(pool: &SqlitePool, now: DateTime<Utc>, days: i64) -> Result<usize> {
+pub async fn archive_past_events(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+    days: i64,
+) -> Result<usize> {
     let cutoff = now - chrono::Duration::days(days);
     let ids: Vec<(i64,)> = sqlx::query_as(&format!(
         "SELECT e.id FROM events e WHERE {PAST_EVENT_FILTER}"
@@ -221,33 +225,36 @@ mod tests {
             ("recent", ago(1), None),
             ("series", ago(3), Some("FREQ=WEEKLY")),
         ] {
-            sqlx::query("INSERT INTO events (uid, title, start_at, end_at, rrule) VALUES (?, ?, ?, ?, ?)")
-                .bind(uid)
-                .bind(uid)
-                .bind(ago(3))
-                .bind(end)
-                .bind(rrule)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        sqlx::query("INSERT INTO events (uid, title, start_at, end_at) VALUES ('linked', 'L', ?, ?)")
+            sqlx::query(
+                "INSERT INTO events (uid, title, start_at, end_at, rrule) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(uid)
+            .bind(uid)
             .bind(ago(3))
-            .bind(ago(3))
+            .bind(end)
+            .bind(rrule)
             .execute(&pool)
             .await
             .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO events (uid, title, start_at, end_at) VALUES ('linked', 'L', ?, ?)",
+        )
+        .bind(ago(3))
+        .bind(ago(3))
+        .execute(&pool)
+        .await
+        .unwrap();
         sqlx::query("INSERT INTO tasks (title, event_id) VALUES ('Préparer', (SELECT id FROM events WHERE uid = 'linked'))")
             .execute(&pool)
             .await
             .unwrap();
 
         assert_eq!(archive_past_events(&pool, now, 2).await.unwrap(), 1);
-        let archived: Vec<(String,)> =
-            sqlx::query_as("SELECT uid FROM events WHERE archived = 1")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let archived: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events WHERE archived = 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
         assert_eq!(archived, vec![("old".to_string(),)]);
         // Second run: nothing new.
         assert_eq!(archive_past_events(&pool, now, 2).await.unwrap(), 0);

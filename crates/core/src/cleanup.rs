@@ -47,7 +47,9 @@ impl CleanupSettings {
         match key {
             "trash_days" if (1..=365).contains(&value) => Ok(()),
             "trash_days" => Err("corbeille : entre 1 et 365 jours".into()),
-            "retired_task_days" | "done_task_days" | "past_event_days" if (1..=30).contains(&value) => {
+            "retired_task_days" | "done_task_days" | "past_event_days"
+                if (1..=30).contains(&value) =>
+            {
                 Ok(())
             }
             "retired_task_days" | "done_task_days" | "past_event_days" => {
@@ -77,7 +79,11 @@ impl CleanupSettings {
 
     /// The effective value of every key, as a JSON object.
     pub fn to_json(&self) -> Value {
-        Value::Object(KEYS.iter().map(|k| (k.to_string(), Value::from(self.get(k)))).collect())
+        Value::Object(
+            KEYS.iter()
+                .map(|k| (k.to_string(), Value::from(self.get(k))))
+                .collect(),
+        )
     }
 }
 
@@ -150,7 +156,10 @@ mod tests {
         save_overrides(&pool, &map).await.unwrap();
         let effective = load(&pool, &defaults).await.unwrap();
         assert_eq!(effective.done_task_days, 7);
-        assert_eq!(effective.past_event_days, 2, "invalid saved value falls back");
+        assert_eq!(
+            effective.past_event_days, 2,
+            "invalid saved value falls back"
+        );
         assert_eq!(effective.trash_days, 14, "config default still applies");
     }
 }
