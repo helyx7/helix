@@ -112,10 +112,29 @@ pub fn expand(e: &Event, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>, max: us
     let end = e.end_at.as_deref().and_then(utc);
     let duration = end.map(|x| x - start).filter(|d| *d >= Duration::zero()).unwrap_or_else(Duration::zero);
     let in_range = |s: DateTime<Utc>| s < to && s + duration.max(Duration::seconds(1)) > from;
+    // Deleted occurrences (EXDATE). All-day ones are days: compare dates.
+    let exdates: Vec<DateTime<Utc>> = e
+        .exdates
+        .as_deref()
+        .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| utc(s))
+        .collect();
+    let deleted = |s: DateTime<Utc>| {
+        exdates.iter().any(|x| {
+            if e.all_day != 0 {
+                x.with_timezone(&tz).date_naive() == s.with_timezone(&tz).date_naive()
+            } else {
+                *x == s
+            }
+        })
+    };
     match e.rrule.as_deref().map(|r| RRule::parse(r, tz)) {
         Some(Ok(rule)) => rule
             .occurrences(start, duration, tz, from, to, max)
             .into_iter()
+            .filter(|s| !deleted(*s))
             .map(|s| view(e, s, end.map(|_| s + duration), true))
             .collect(),
         // Unsupported synced rule: show the first instance only, flagged.
@@ -653,5 +672,30 @@ mod tests {
         assert_eq!(clean_color(Some("#FF5268".into())).unwrap().as_deref(), Some("#ff5268"));
         assert!(clean_color(Some("red".into())).is_err());
         assert!(clean_color(Some("#12345".into())).is_err());
+    }
+
+    #[test]
+    fn exdate_removes_only_its_occurrence() {
+        // Weekly Monday 08:00 UTC, the 2026-12-07 occurrence deleted.
+        let e: Event = serde_json::from_value(serde_json::json!({
+            "id": 1, "item_id": null, "uid": "s", "title": "Cours",
+            "start_at": "2026-11-30T08:00:00Z", "end_at": "2026-11-30T09:00:00Z", "all_day": 0,
+            "location": null, "rrule": "FREQ=WEEKLY;COUNT=4", "category": null, "labels": null,
+            "created_at": "2026-11-01T00:00:00Z", "description": null, "color": null,
+            "reminder_minutes": null, "hidden": 0, "note": null, "manual": 0, "updated_at": null,
+            "trashed_at": null, "archived": 0, "exdates": "[\"2026-12-07T08:00:00Z\"]"
+        }))
+        .unwrap();
+        let from = utc("2026-11-01T00:00:00Z").unwrap();
+        let to = utc("2027-01-01T00:00:00Z").unwrap();
+        let starts: Vec<String> = expand(&e, chrono_tz::UTC, from, to, 100)
+            .iter()
+            .map(|v| v.occurrence_start.clone())
+            .collect();
+        assert_eq!(starts.len(), 3, "{starts:?}");
+        assert!(!starts.iter().any(|s| s.starts_with("2026-12-07")), "{starts:?}");
+        assert!(starts.iter().any(|s| s.starts_with("2026-11-30")));
+        assert!(starts.iter().any(|s| s.starts_with("2026-12-14")));
+        assert!(starts.iter().any(|s| s.starts_with("2026-12-21")));
     }
 }
