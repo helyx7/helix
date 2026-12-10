@@ -878,6 +878,8 @@
       .filter((event) => !event.hidden && new Date(occEnd(event) || occStart(event)).getTime() >= now.getTime())
       .sort((a, b) => String(occStart(a)).localeCompare(String(occStart(b))))[0];
     const sourceErrors = sources.filter((source) => source.enabled && source.last_status === "error");
+    // Sync succeeded but some events could not be read: a quiet warning, never an error.
+    const sourceWarnings = sources.filter((source) => source.enabled && source.last_status !== "error" && source.last_error);
     const sourceSummary = sourceErrors.length
       ? `${sourceErrors.length} source${sourceErrors.length === 1 ? "" : "s"} à vérifier`
       : `${sources.filter((source) => source.enabled).length} source${sources.filter((source) => source.enabled).length === 1 ? "" : "s"} connectée${sources.filter((source) => source.enabled).length === 1 ? "" : "s"}`;
@@ -946,10 +948,11 @@
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
-              <span class="status-pill ${sourceErrors.length ? "is-error" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : "À jour"}</span>
+              <span class="status-pill ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : sourceWarnings.length ? "Avertissement" : "À jour"}</span>
             </header>
             ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
             ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
+            ${sourceWarnings.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-warn">${esc(source.last_error)}</span></span></div>`).join("")}
           </section>
 
           ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}
@@ -3666,14 +3669,14 @@
       ? `${Number(source.events || 0)} événement${source.events === 1 ? "" : "s"}`
       : `${Number(source.items || 0)} fichier${source.items === 1 ? "" : "s"}`;
     const synced = `${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"}${source.enabled && source.next_sync_at ? ` · prochaine ${formatDate(source.next_sync_at)}` : ""}`;
-    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : "";
+    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : source.last_error ? "is-warn" : "";
     return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
       <span class="source-dot ${dot}" aria-hidden="true"></span>
       <span class="settings-source-copy">
-        <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
+        <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-warn" ? "Avertissement" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
         <span class="settings-source-detail" title="${esc(source.location || "")}">${esc(source.kind_label || source.kind)} · ${esc(String(source.location || "").split("/").filter(Boolean).pop() || source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
-        ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
+        ${source.last_error ? `<span class="settings-error${source.last_status === "error" ? "" : " is-warn"}">${esc(source.last_error)}</span>` : ""}
         ${calendarColorPicker(source)}
       </span>
       <span class="source-admin-actions">
