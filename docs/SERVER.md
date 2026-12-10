@@ -189,7 +189,11 @@ R=/var/tmp/helix-restore/srv/helix
 ls -1t $R/data/backups/helix-*.db | head -1                # le plus récent
 
 # 3. remettre la base, les blobs et la config à leur place (garder l'existant)
-mv /srv/helix/data/helix.db /srv/helix/data/helix.db.avant-restauration 2>/dev/null || true
+# La base tourne en WAL : les fichiers -wal et -shm de l'ancienne base ne doivent
+# pas être rejoués sur la base restaurée. Les mettre de côté avec la base.
+for f in helix.db helix.db-wal helix.db-shm; do
+  mv /srv/helix/data/$f /srv/helix/data/$f.avant-restauration 2>/dev/null || true
+done
 cp "$(ls -1t $R/data/backups/helix-*.db | head -1)" /srv/helix/data/helix.db
 tar -C /srv/helix/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
 cp $R/config.toml /srv/helix/config.toml
