@@ -200,6 +200,21 @@ grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install
 grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
 ok "units: local unit runs as helix, starts offsite on success; credentials read by offsite.sh only"
 
+# systemd-analyze verify on the units, when systemd is here. The helix binary is
+# installed by install.sh, not in this sandbox: that one message is expected, anything else fails.
+if command -v systemd-analyze >/dev/null 2>&1; then
+  ud="$t/units"; mkdir "$ud"
+  cp "$d"/helix-backup.service "$d"/helix-backup.timer "$d"/helix-offsite.service \
+    "$d"/helix-update.service "$d"/helix-update.timer "$d/helix-alert@.service" "$ud/"
+  out=$(cd "$ud" && systemd-analyze verify helix-backup.service helix-backup.timer helix-offsite.service \
+    helix-update.service helix-update.timer 'helix-alert@.service' 2>&1 || true)
+  bad=$(printf '%s\n' "$out" | grep -v '^$' | grep -v '/usr/local/bin/helix is not executable: No such file or directory' || true)
+  [ -z "$bad" ] || fail "systemd-analyze verify: $bad"
+  ok "systemd-analyze verify: units parse (helix binary not in sandbox)"
+else
+  ok "systemd-analyze not installed: unit verify skipped"
+fi
+
 bash -n "$src/backup.sh" "$src/offsite.sh" "$src/backup-status.sh" "$src/test-backup.sh"
 ok "bash -n: syntax ok"
 echo "all backup checks passed"
