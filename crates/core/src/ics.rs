@@ -115,8 +115,9 @@ impl Raw {
 }
 
 /// A moved occurrence is kept as `<master>#<original start>` (see `parse`): split it back.
-fn split_moved_uid(uid: &str) -> (&str, Option<DateTime<Utc>>) {
-    match uid.split_once('#') {
+pub fn split_moved_uid(uid: &str) -> (&str, Option<DateTime<Utc>>) {
+    // The last '#' separates the stamp: a master UID may itself contain '#'.
+    match uid.rsplit_once('#') {
         Some((master, stamp)) if !master.is_empty() => match NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ") {
             Ok(naive) => (master, Some(Utc.from_utc_datetime(&naive))),
             Err(_) => (uid, None),
@@ -1009,6 +1010,34 @@ mod tests {
         let out = calendar("Test", &[ev], tz);
         // 02:30 CET moved to 03:30 CEST, which is 01:30 UTC.
         assert!(out.contains("EXDATE:20260329T013000Z\r\n"), "{out}");
+    }
+
+    #[test]
+    fn moved_occurrence_of_a_uid_with_a_hash_keeps_its_series() {
+        let tz = chrono_tz::Europe::Zurich;
+        let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let master = IcsEvent {
+            uid: "abc#x@dom".into(),
+            title: "Cours".into(),
+            description: None,
+            location: None,
+            start: at(1, 8),
+            end: None,
+            all_day: false,
+            rrule: Some("FREQ=WEEKLY".into()),
+            cancelled: false,
+            recurrence_id: None,
+            exdate_days: vec![],
+            exdates: vec![],
+            recurrence_is_date: false,
+            sequence: 0,
+        };
+        let moved = IcsEvent { uid: "abc#x@dom#20261207T080000Z".into(), start: at(7, 10), ..master.clone() };
+        let out = calendar("Test", &[master, moved], tz);
+        assert_eq!(out.matches("UID:abc#x@dom\r\n").count(), 2, "{out}");
+        assert!(out.contains("RECURRENCE-ID:20261207T080000Z\r\n"), "{out}");
+        assert_eq!(split_moved_uid("abc#x@dom"), ("abc#x@dom", None));
+        assert_eq!(split_moved_uid("abc#x@dom#20261207T080000Z").0, "abc#x@dom");
     }
 
     #[test]
