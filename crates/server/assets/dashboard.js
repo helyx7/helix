@@ -3048,7 +3048,7 @@
       if (sort === "name") found = [...found].sort((a, b) => a.title.localeCompare(b.title, "fr"));
       else if (sort === "size") found = [...found].sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0));
       else found = [...found].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-      document.getElementById("documentCount").textContent = `${found.length} document${found.length > 1 ? "s" : ""}`;
+      document.getElementById("documentCount").textContent = found.length === docs.length ? "" : `${plural(found.length, "résultat")} sur ${docs.length}`; // the total is in the subtitle
       document.querySelectorAll("[data-doc-filter]").forEach((button) => {
         button.setAttribute("aria-pressed", String(button.dataset.docFilter === state.documentKind));
       });
