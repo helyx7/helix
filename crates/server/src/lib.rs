@@ -1634,6 +1634,7 @@ async fn calendar_feed(
             all_day: e.all_day != 0,
             rrule: e.rrule,
             cancelled: false,
+            recurrence_id: None,
         });
     }
     let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
