@@ -325,9 +325,7 @@ pub fn xlsx_tables(bytes: &[u8]) -> Result<Vec<SheetView>, String> {
 /// Reads only the zip directory (sizes are declared there), so no entry is inflated.
 /// Files that are not zips pass through; their own parser reports the error.
 pub fn check_zip_budget(bytes: &[u8]) -> Result<(), String> {
-    if !bytes.starts_with(b"PK\x03\x04") {
-        return Ok(());
-    }
+    // No magic-number shortcut: a zip with prepended bytes still opens, and must still be budgeted.
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         return Ok(());
     };
@@ -896,6 +894,19 @@ mod tests {
         assert_eq!(check_zip_budget(&bomb).unwrap_err(), TOO_LARGE_NOTE);
         assert_eq!(docx_html(&bomb).unwrap_err(), TOO_LARGE_NOTE);
         assert_eq!(xlsx_tables(&bomb).unwrap_err(), TOO_LARGE_NOTE);
+    }
+
+    #[test]
+    fn prefixed_zip_bomb_is_still_refused() {
+        // A leading byte breaks the `PK` magic check, but the zip directory still opens.
+        let mut prefixed = vec![b'x'];
+        prefixed.extend(zip_bomb());
+        assert!(
+            zip::ZipArchive::new(Cursor::new(&prefixed)).is_ok(),
+            "test premise: archive opens"
+        );
+        assert_eq!(check_zip_budget(&prefixed).unwrap_err(), TOO_LARGE_NOTE);
+        assert_eq!(xlsx_tables(&prefixed).unwrap_err(), TOO_LARGE_NOTE);
     }
 
     #[test]
