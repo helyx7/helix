@@ -16,6 +16,8 @@ pub struct IcsEvent {
     /// `RECURRENCE-ID`: this VEVENT moves or cancels the occurrence of the series
     /// that starts at this instant (`uid` of a moved one is `<UID>#<instant>`).
     pub recurrence_id: Option<DateTime<Utc>>,
+    /// The RECURRENCE-ID was a date (`VALUE=DATE`): it names a whole day.
+    pub recurrence_is_date: bool,
     /// `EXDATE`: occurrences of the series that were deleted.
     pub exdates: Vec<DateTime<Utc>>,
     /// `EXDATE;VALUE=DATE`: deleted days (any occurrence on that day).
@@ -62,6 +64,7 @@ impl Raw {
     fn into_event(self, default_tz: Tz) -> Option<IcsEvent> {
         let (raw_start, start_params) = self.dtstart?;
         let (start, all_day) = parse_dt(&raw_start, &start_params, default_tz)?;
+        let recurrence_is_date = self.recurrence_id.as_ref().is_some_and(|(v, p)| is_date_value(v, p));
         let recurrence_id = match self.recurrence_id {
             Some((v, p)) => Some(parse_dt(&v, &p, default_tz)?.0),
             None => None,
@@ -89,6 +92,7 @@ impl Raw {
             rrule: self.rrule,
             cancelled: self.status.as_deref() == Some("CANCELLED"),
             recurrence_id,
+            recurrence_is_date,
             exdates: self
                 .exdates
                 .iter()
@@ -243,7 +247,11 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
             continue;
         }
         if let Some(master) = events.iter_mut().find(|m| m.uid == ov.uid) {
-            master.exdates.push(original);
+            if ov.recurrence_is_date {
+                master.exdate_days.push(original.with_timezone(&default_tz).date_naive());
+            } else {
+                master.exdates.push(original);
+            }
         }
         if !ov.cancelled {
             let mut moved = ov;
@@ -597,6 +605,7 @@ mod tests {
             rrule: Some("FREQ=DAILY\r\nATTENDEE:x".into()),
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
             exdates: vec![],
             exdate_days: vec![],
         };
@@ -639,6 +648,16 @@ mod tests {
         let moved = evs.iter().find(|e| e.uid == "s#20261202T080000Z").unwrap();
         assert_eq!(moved.start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
         assert_eq!(moved.rrule, None);
+    }
+
+    #[test]
+    fn date_valued_override_frees_the_whole_day_of_a_timed_master() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;VALUE=DATE:20261202\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::Europe::Zurich).events;
+        let master = evs.iter().find(|e| e.uid == "s").unwrap();
+        assert!(master.exdates.is_empty());
+        assert_eq!(master.exdate_days, [NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()]);
+        assert!(evs.iter().any(|e| e.start == Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap()));
     }
 
     #[test]
@@ -700,6 +719,7 @@ mod tests {
             rrule: Some("FREQ=WEEKLY".into()),
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
             exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()],
             exdates: vec![
                 Utc.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).unwrap(),
@@ -733,6 +753,7 @@ mod tests {
             rrule: Some("FREQ=WEEKLY".into()),
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
             exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()],
             exdates: vec![],
         };
@@ -756,6 +777,7 @@ mod tests {
             rrule: None,
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
             exdates: vec![],
             exdate_days: vec![],
         };
