@@ -744,13 +744,11 @@ pub async fn send_digest_now(
     Ok(Some(send_now(pool, notifier, "digest", &notice).await?))
 }
 
-/// All-day events are announced this morning (local time) of their day.
-const ALL_DAY_REMINDER_HOUR: u32 = 7;
-
 /// One push per event occurrence, inside the window `[remind time, start)`:
 /// timed events `reminder_minutes` before (default
 /// `EVENT_REMINDER_LEAD_MINUTES`), all-day events at 07:00 on the day (or
-/// `reminder_minutes` before midnight when set). Recurring events are expanded
+/// `reminder_minutes` before midnight when set; the hour is `morning_hour`, 07:00
+/// by default). Recurring events are expanded
 /// (RRULE), hidden ones skipped. A deploy never floods (only occurrences whose
 /// window is open now) and a started event gets nothing: the row expires at
 /// the start (all-day: end of the day). Key `event:<id>:<start>:<lead>`.
@@ -761,6 +759,8 @@ pub async fn enqueue_event_reminders_at(
     now: DateTime<Utc>,
 ) -> Result<usize> {
     let tz = notifier.timezone();
+    // The all-day reminder hour is a setting (default 07:00).
+    let morning = notifier.settings().morning_hour.clamp(0, 23) as u32;
     let rows: Vec<EventReminderRow> = sqlx::query_as(
         "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day, e.reminder_minutes,
                 coalesce(NULLIF(e.description, ''), i.body_md) AS description, e.exdates
@@ -812,7 +812,7 @@ pub async fn enqueue_event_reminders_at(
                 let end = at(day.succ_opt().unwrap_or(day), 0);
                 let remind = match row.reminder_minutes {
                     Some(m) => at(day, 0) - Duration::minutes(m),
-                    None => at(day, ALL_DAY_REMINDER_HOUR),
+                    None => at(day, morning),
                 };
                 (remind, end)
             } else {
@@ -1202,6 +1202,36 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .starts_with("En retard")
+        );
+    }
+
+    #[tokio::test]
+    async fn morning_reminder_hour_is_a_setting() {
+        use chrono::TimeZone;
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        let mut settings = notifier.settings();
+        settings.morning_hour = 8;
+        notifier.apply_settings(&settings);
+        let midnight = tz
+            .with_ymd_and_hms(2026, 12, 10, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', ?, 1)")
+            .bind(midnight.to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let at = |h: u32, m: u32| tz.with_ymd_and_hms(2026, 12, 10, h, m, 0).unwrap().with_timezone(&Utc);
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at(7, 30)).await.unwrap(),
+            0,
+            "07:30 is before the 08:00 setting"
+        );
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at(8, 5)).await.unwrap(),
+            1
         );
     }
 
