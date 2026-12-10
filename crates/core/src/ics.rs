@@ -119,7 +119,8 @@ fn split_moved_uid(uid: &str) -> (&str, Option<DateTime<Utc>>) {
 /// The series' local start time on `day`, in UTC (`None` if that local time does not exist).
 fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTime<Utc>> {
     let time = start.with_timezone(&tz).time();
-    tz.from_local_datetime(&day.and_time(time)).earliest().map(|d| d.with_timezone(&Utc))
+    // A time inside a DST gap moves one hour later, as occurrences do (recurrence::to_utc).
+    crate::recurrence::to_utc(tz, day.and_time(time))
 }
 
 /// End of an all-day event lasting `days` local days: local midnight of the day after, in UTC.
@@ -889,6 +890,29 @@ mod tests {
         assert_eq!(master.exdates, vec![at(7, 8)]);
         let moved = back.iter().find(|e| e.uid == "series#20261207T080000Z").expect("moved event");
         assert_eq!((moved.title.as_str(), moved.start, moved.end), ("Cours déplacé", at(7, 10), Some(at(7, 11))));
+    }
+
+    #[test]
+    fn exdate_inside_a_dst_gap_is_still_written() {
+        // A 02:30 series on Sundays; 2026-03-29 02:30 does not exist in Zurich (the clocks jump 02:00 → 03:00).
+        let tz = chrono_tz::Europe::Zurich;
+        let ev = IcsEvent {
+            uid: "gap".into(),
+            title: "Tôt".into(),
+            description: None,
+            location: None,
+            start: tz.with_ymd_and_hms(2026, 3, 22, 2, 30, 0).unwrap().with_timezone(&Utc),
+            end: None,
+            all_day: false,
+            rrule: Some("FREQ=WEEKLY".into()),
+            cancelled: false,
+            recurrence_id: None,
+            exdate_days: vec![NaiveDate::from_ymd_opt(2026, 3, 29).unwrap()],
+            exdates: vec![],
+        };
+        let out = calendar("Test", &[ev], tz);
+        // 02:30 CET moved to 03:30 CEST, which is 01:30 UTC.
+        assert!(out.contains("EXDATE:20260329T013000Z\r\n"), "{out}");
     }
 
     #[test]
