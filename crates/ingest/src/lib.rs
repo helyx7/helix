@@ -434,10 +434,11 @@ impl Engine {
                 .as_ref()
                 .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
                 .map(|a| serde_json::Value::Array(a.clone()).to_string());
-            let existed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE uid = ?)")
-                .bind(uid)
-                .fetch_one(&self.pool)
-                .await?;
+            let existed: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE uid = ?)")
+                    .bind(uid)
+                    .fetch_one(&self.pool)
+                    .await?;
             sqlx::query(
                 "INSERT INTO events
                  (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
@@ -464,7 +465,11 @@ impl Engine {
             .await?;
 
             // First import of today's all-day event: its 07:00 push may have passed (#17).
-            if !existed && item.all_day && rrule.is_none() && let Some(start_utc) = item.start_at {
+            if !existed
+                && item.all_day
+                && rrule.is_none()
+                && let Some(start_utc) = item.start_at
+            {
                 let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events WHERE uid = ?")
                     .bind(uid)
                     .fetch_one(&self.pool)
@@ -798,7 +803,10 @@ mod trash_sync_tests {
     async fn first_import_of_a_past_deadline_is_not_pushed_as_overdue() {
         let (engine, source) = engine().await;
         // assignment() is due 2 May 2026: already past for any run date after it.
-        engine.upsert(&source, assignment("Rendu passé")).await.unwrap();
+        engine
+            .upsert(&source, assignment("Rendu passé"))
+            .await
+            .unwrap();
         let (status, kind): (String, String) = sqlx::query_as(
             "SELECT n.status, n.kind FROM notifications n JOIN tasks t ON t.id = n.task_id",
         )
@@ -807,7 +815,10 @@ mod trash_sync_tests {
         .unwrap();
         assert_eq!((status.as_str(), kind.as_str()), ("skipped", "overdue"));
         // A later sync of the same item does not create a second row.
-        engine.upsert(&source, assignment("Rendu passé")).await.unwrap();
+        engine
+            .upsert(&source, assignment("Rendu passé"))
+            .await
+            .unwrap();
         let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications")
             .fetch_one(&engine.pool)
             .await

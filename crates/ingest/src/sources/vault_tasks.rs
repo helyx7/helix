@@ -113,17 +113,15 @@ fn table_row(line: &str, tz: Tz) -> Option<Deadline> {
 }
 
 fn checkbox(line: &str, tz: Tz) -> Option<Deadline> {
-    let (rest, done) = if let Some(rest) = ["- [ ]", "* [ ]"]
-        .iter()
-        .find_map(|p| line.strip_prefix(p))
-    {
-        (rest, false)
-    } else {
-        let rest = ["- [x]", "- [X]", "* [x]", "* [X]"]
-            .iter()
-            .find_map(|p| line.strip_prefix(p))?;
-        (rest, true)
-    };
+    let (rest, done) =
+        if let Some(rest) = ["- [ ]", "* [ ]"].iter().find_map(|p| line.strip_prefix(p)) {
+            (rest, false)
+        } else {
+            let rest = ["- [x]", "- [X]", "* [x]", "* [X]"]
+                .iter()
+                .find_map(|p| line.strip_prefix(p))?;
+            (rest, true)
+        };
     let rest = rest.trim();
     let (date_at, marker_len) = if let Some(i) = rest.find("📅") {
         (i, "📅".len())
@@ -288,7 +286,10 @@ mod tests {
             found.iter().map(|d| d.done).collect::<Vec<_>>(),
             [false, false, false, false, true]
         );
-        assert_eq!(found[3].key, extract("- [x] Rendre le dossier 293 📅 2026-12-16", TZ, now())[0].key);
+        assert_eq!(
+            found[3].key,
+            extract("- [x] Rendre le dossier 293 📅 2026-12-16", TZ, now())[0].key
+        );
         // 22.11 is more than 7 days old: skipped. Module table: not a deadline table.
         let mpd = &found[0];
         assert!(!mpd.all_day);
