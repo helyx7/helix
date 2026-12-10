@@ -67,8 +67,8 @@ typography:
     fontSize: "clamp(11.5px, 0.14vw + 11px, 13px)"
 rounded:
   xs: "6px"
-  sm: "10px"
-  md: "14px"
+  sm: "6px"
+  md: "8px"
   lg: "20px"
   pill: "999px"
 spacing:
@@ -154,7 +154,7 @@ A monochrome wine-black ground with a single signal red. Amber, salmon and mint 
 - **Accent Ink** (#2a080f): text on red fills. It is dark, not white, so contrast clears AA on the bright red.
 
 ### Secondary
-- **Rose** (#f2aab4): soft emphasis on dates and times (the today date, event times, week dates, calendar day headings) and on the account avatar letter.
+- **Rose** (#f2aab4): soft emphasis on the Today date, week dates on desktop, event times, calendar day headings and the account avatar letter. Task card dates are Muted.
 - **Ember** (#ff875e): the second upright of the brand mark only.
 
 ### Neutral
@@ -171,7 +171,7 @@ A monochrome wine-black ground with a single signal red. Amber, salmon and mint 
 - **Good** (#82dfad): done tasks, healthy sources, sent reminders.
 
 ### Data palette (events)
-- Six muted hues (350, 22, 42, 285, 205, 150) tint event cards by category, or the event's own colour when it has one. Cards use the hue at low saturation for the fill (12% lightness) and border (34%), and a light tint (82%) for the time. They are data, never decoration, and never replace a status colour.
+- Six muted hues (185, 22, 42, 285, 205, 150) tint calendar cards by source, one hue per calendar; a calendar's chosen swatch wins, and an old saved colour maps to the nearest swatch. Manual events keep category hues (350, 12, 28, 42, 318, 285). A manual event's own colour wins over both. Cards use the hue at low saturation for the fill (12% lightness) and border (34%), and a light tint (82%) for the time. They are data, never decoration, and never replace a status colour.
 
 ### Named Rules
 **The One Red Rule.** Signal Red marks the single most important action or place on a screen. If two reds compete, one becomes a quiet button.
@@ -191,7 +191,8 @@ A monochrome wine-black ground with a single signal red. Amber, salmon and mint 
 - **Title** (690, clamp 15.5–18.5px, 1.3): panel titles, sometimes with an 18px red icon.
 - **Body** (400–640, clamp 14–16px, 1.5): task titles at 640, descriptions at 400 in Muted. Keep to 68ch.
 - **Stat** (760, clamp 20–32px, tabular): the overview counters.
-- **Label** (750, 11–12px, 0.12em, uppercase): nav section labels and phone tab captions only.
+- **Label** (750, 11–12px, 0.12em, uppercase): phone tab captions only. Rail section labels are sentence case, 600, in Faint.
+- **Page title** (650, clamp 20–24px): the heading of every view except Today, which uses Display.
 - **Small** (12–13px): the floor for every other text (tags, times, hints, meta). Nothing readable goes below 12px.
 
 At 2560px and wider, every step is fixed one size up, for example body 19px and display 50px, so native 4K at 100% scale stays readable.
@@ -201,8 +202,9 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 
 ## Layout
 
-- **Desktop:** a fixed side rail with a fluid width (clamp 232–292px, 340–360px on 4K), and a scrolling main column. Content max width is 1560px, then 2240px from 1600px wide, 2880px from 2200px wide, and 3400px from 3200px wide. The side gutter is clamp(16px, 3.2vw, 56px).
-- **Today grid:** a primary column and a secondary column (1.42fr / 0.88fr). From 1600px the secondary column splits into 2 sub-columns, and from 2200px into 3. Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
+- **Desktop:** a fixed 220px side rail and a scrolling main column. Content fills the main column; there is no max-width cap in the code. The side gutter is clamp(16px, 3.2vw, 56px).
+- **Today grid:** a primary column and a secondary column (1.42fr / 0.88fr). Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
+- **Board (Tâches, Tableau):** five columns from 1200px, with cards and labels that wrap. From 801px to 1199px it scrolls sideways at 260px per column, with a right-edge fade that disappears at the end of the scroll.
 - **Phone (800px and narrower):** a sticky top bar and a fixed 5-tab bottom bar. Both are blurred and inset for safe areas. A single column with 16px gutters (12px at 480px and narrower).
 - **Rhythm:** a 4px spacing scale. Panel and grid gaps are clamp(12px, 1.1vw, 22px).
 
@@ -218,19 +220,19 @@ The system is mostly flat with tonal layering. Panels are separated from the gro
 
 ## Shapes
 
-Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs and the login panel, and fully round pills for tags, counters and filters. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
+Soft rectangles: 6px on buttons, inputs and task cards, 8px on panels, 20px on dialogs and the login panel, and fully round pills for tags, counters and filters. Radii do not grow at 4K; only type and spacing do. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
 
 ## Components
 
 ### Buttons
-- **Shape:** gently rounded (10px). The minimum height is 44px, or 36px for small buttons (44px on touch screens).
+- **Shape:** gently rounded (6px). The minimum height is 44px, or 36px for small buttons (44px on touch screens).
 - **Primary:** a Signal Red fill, Accent Ink text, and a soft red glow.
 - **Secondary:** a Surface Raised fill with a Line Strong border. Hover moves to Surface Hover.
 - **Quiet:** no fill and no border. Hover shows the fill.
 - **States:** pressing nudges the button down 1px; a disabled button drops to 58% opacity with a wait cursor. Focus shows a 2px Focus outline offset by 2px.
 
 ### Panels
-- **Corner style:** 14px. **Background:** a vertical gradient from #22161b to #170f13. **Border:** 1px Line.
+- **Corner style:** 8px. **Background:** a vertical gradient from #22161b to #170f13. **Border:** 1px Line.
 - **Header:** a title and a Muted description on the left, a round counter pill on the right. The counter turns salmon or amber when it carries status.
 
 ### Rows (tasks, events, reminders)
@@ -240,10 +242,10 @@ Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs 
 - Overdue = a 3px `--danger` bar on the left edge, drawn as an inset shadow so it follows the card's radius, full height, on task rows, board cards, agenda chips, event cards and past-event rows. This is the one exception to the no-one-sided-bar rule. It is never the only cue: the row also shows the « À décider » tag or the red date (`--danger-text`).
 
 ### Tags and Counters
-- Pill shape, 11–12px text, a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
+- Pill shape, 12px text (the floor), a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
 
 ### Inputs
-- A Surface Sunken well, a Line Strong border and a 10px radius. Text is at least 16px so iOS does not zoom.
+- A Surface Sunken well, a Control Line border and a 6px radius. Text is at least 16px so iOS does not zoom.
 - Focus: the border turns Signal Red with a 3px red glow at 22% opacity.
 - Selects use an inline SVG chevron. Time and date inputs follow the dark color scheme.
 
@@ -257,12 +259,12 @@ Soft rectangles: 10px on controls, 14px on panels (18px on 4K), 20px on dialogs 
 - Secondary detail (passed checks, older reminders, technical diagnostics) sits behind a full-width disclosure row with a chevron, under a hairline.
 
 ### Navigation
-- **Rail:** 44px items with a 20px stroke icon and the label. The active item has a Surface Active fill, a Line Active border and a 3px Signal Red bar on its left edge. Section labels are uppercase in Faint.
+- **Rail:** 44px items with an 18px stroke icon and the label. The active item has an Accent Soft fill (12% Signal Red), Text colour #fff2f4, no border, and a 2px Signal Red bar inset 8px from the top and bottom on its left edge. Section labels are sentence case in Faint, 600.
 - **Bottom tabs (phone):** 54px tall, a 22px icon above a small label. The active tab has a Surface Active fill and a red icon.
 
 ### Task cards and board
-- Five columns: À décider, Aujourd’hui, Cette semaine, Plus tard, Fait. The "À décider" heading is salmon, and the Aujourd’hui column carries the Line Active border.
-- A card shows its title, then one meta line: priority marks (!!! / !! / ↓), the date in Rose, tags in Rose pills, and checklist progress as "2/5". A compact "⋯" button opens the move menu, which also works by touch and keyboard. Drag and drop works on desktop.
+- Five columns: À décider, Aujourd’hui, Cette semaine, Plus tard, Fait. The "À décider" heading is salmon, and the Aujourd’hui heading has a Signal Red underline.
+- A card shows its title, then one meta line: priority marks (!!! / !! / ↓), the date in Muted, and tags as neutral pills, and checklist progress as "2/5". Titles break at spaces and at existing hyphens only, never mid-word. A compact "⋯" button opens the move menu, which also works by touch and keyboard. Drag and drop works on desktop.
 
 ### Detail sheet
 - A right-hand drawer on desktop and a bottom sheet on phone. The title is editable in place. Every field saves on change, and an inline status reads "Enregistré.". Overdue tasks keep their decision buttons in the sheet footer.
