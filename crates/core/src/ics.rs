@@ -11,6 +11,8 @@ pub struct IcsEvent {
     pub end: Option<DateTime<Utc>>,
     pub all_day: bool,
     pub rrule: Option<String>,
+    /// `STATUS:CANCELLED`: the organiser cancelled it.
+    pub cancelled: bool,
 }
 
 #[derive(Default)]
@@ -22,6 +24,7 @@ struct Raw {
     dtstart: Option<(String, Vec<String>)>,
     dtend: Option<(String, Vec<String>)>,
     rrule: Option<String>,
+    status: Option<String>,
 }
 
 impl Raw {
@@ -37,6 +40,7 @@ impl Raw {
             "DTSTART" => self.dtstart = Some((value.to_string(), params)),
             "DTEND" => self.dtend = Some((value.to_string(), params)),
             "RRULE" => self.rrule = Some(value.to_string()),
+            "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
             _ => {}
         }
     }
@@ -56,6 +60,7 @@ impl Raw {
             end,
             all_day,
             rrule: self.rrule,
+            cancelled: self.status.as_deref() == Some("CANCELLED"),
         })
     }
 }
@@ -243,6 +248,7 @@ mod tests {
             end: None,
             all_day: true,
             rrule: Some("FREQ=DAILY\r\nATTENDEE:x".into()),
+            cancelled: false,
         };
         let out = calendar("Test", &[ev], tz);
         assert!(!out.lines().any(|l| l.starts_with("ATTENDEE")), "{out}");
@@ -265,6 +271,13 @@ mod tests {
     }
 
     #[test]
+    fn reads_cancelled_status() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSTATUS:CANCELLED\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nSTATUS:CONFIRMED\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC);
+        assert_eq!(evs.iter().map(|e| e.cancelled).collect::<Vec<_>>(), [true, false]);
+    }
+
+    #[test]
     fn roundtrip() {
         let ev = IcsEvent {
             uid: "x".into(),
@@ -275,6 +288,7 @@ mod tests {
             end: None,
             all_day: false,
             rrule: None,
+            cancelled: false,
         };
         let out = calendar("Test", &[ev], chrono_tz::Europe::Zurich);
         assert!(out.contains("SUMMARY:Cours\\; test"));

@@ -238,7 +238,9 @@ impl SourceFetcher for IcsFeed {
         let body = String::from_utf8_lossy(&bytes);
         let events = helix_core::ics::parse(&body, self.tz);
         let mut out = Vec::with_capacity(events.len());
-        for ev in events {
+        // Cancelled events are left out: the engine then removes them like
+        // any future event that vanished from the feed.
+        for ev in events.into_iter().filter(|e| !e.cancelled) {
             let mut item = IncomingItem::new(ev.uid.clone(), "event", ev.title);
             item.body_md = ev.description;
             item.start_at = Some(ev.start);
