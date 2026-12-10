@@ -1434,9 +1434,13 @@ span.task-mark.is-decide svg { width: 15px; height: 15px; }
 .all-clear-mark svg { width: 13px; height: 13px; }
 @keyframes clear-in { from { transform: scale(.7); opacity: 0; } }
 
-/* Board: all five columns fit from 1500px (the sidebar eats 230px); below, the board scrolls sideways with readable columns. */
-@media (min-width: 1500px) {
-  .task-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); overflow: visible; }
+/* Board: all five columns fit from 1200px (the sidebar takes 220px); cards are compact there and labels may wrap.
+   Between 801px and 1199px the board scrolls sideways at 260px per column, with a fade that says more columns follow. */
+@media (min-width: 1200px) {
+  .task-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); overflow: visible; }
+}
+@media (min-width: 801px) and (max-width: 1199.98px) {
+  .task-board { padding-inline-end: 56px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
 }
 .board-column[data-column="today"] .board-column-head { border-bottom-color: var(--accent); }
 .board-column[data-column="overdue"] .board-column-head h2 { color: var(--danger-text); }
@@ -1513,7 +1517,7 @@ dialog.palette { width: min(640px, calc(100vw - 24px)); margin: 12vh auto auto; 
 /* Cards: the move button sits beside the title, not in a reserved gutter. */
 .task-card { padding-inline-end: var(--space-3); }
 .task-card-head { grid-template-columns: 24px minmax(0, 1fr) 28px; }
-.task-card-title { overflow-wrap: break-word; hyphens: auto; }
+.task-card-title { overflow-wrap: break-word; hyphens: manual; }
 .task-card-due, .task-card-meta .tag { white-space: nowrap; }
 .task-card-meta { padding-inline-start: 32px; }
 .task-card > .move-menu { top: 8px; right: 6px; }
@@ -1686,9 +1690,9 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .board-column-hint { font-size: var(--fs-2xs); line-height: 1.4; }
   .board-empty { padding: 0; font-size: var(--fs-2xs); }
   .task-board { gap: var(--space-2); }
-  .task-card { padding: 10px 30px 10px 10px; gap: 6px; }
+  .task-card { padding: 8px 26px 8px 8px; gap: 6px; }
   .task-card-head { grid-template-columns: 22px minmax(0, 1fr); gap: 6px; }
-  .task-card-title { overflow-wrap: anywhere; }
+  .task-card-title { overflow-wrap: break-word; hyphens: manual; }
   .task-card-meta { gap: 4px; padding-inline-start: 28px; }
   .task-card-meta .tag, .task-card-due { font-size: 11px; min-height: 18px; padding-block: 0; padding-inline: 6px; }
   .task-card-due { padding: 0; }
@@ -1712,9 +1716,9 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .task-board.is-dragging .board-column:not([data-column="overdue"]) { border-color: var(--line-strong); }
 .board-column-head { padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
 
-/* Board cards: labels never wrap; long ones are cut with an ellipsis. */
-.task-card-labels { display: flex; gap: var(--space-1); min-width: 0; padding-inline-start: 32px; overflow: hidden; }
-.task-card-labels .tag { display: block; min-width: 0; min-height: 18px; padding: 0 6px; overflow: hidden; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+/* Board cards: labels wrap onto a second line instead of being cut; only a single label longer than the card gets an ellipsis. */
+.task-card-labels { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; padding-inline-start: 32px; }
+.task-card-labels .tag { display: block; max-width: 100%; min-width: 0; min-height: 18px; padding: 0 6px; overflow: hidden; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-labels .tag.is-more { flex: 0 0 auto; }
 /* Desktop: only the title row leaves room for the move button; the rows below use the full card width. */
 @media (min-width: 801px) {
