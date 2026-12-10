@@ -60,7 +60,7 @@ async fn events_say_which_source_they_come_from() {
     let cookie = r.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
 
     // A synced event (item of source "Moodle") and a manual one.
-    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', '{}')").execute(&state.pool).await.unwrap();
+    sqlx::query("INSERT INTO sources (id, kind, name, config, color) VALUES (1, 'ics', 'Moodle', '{}', '205')").execute(&state.pool).await.unwrap();
     sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title) VALUES (1, 1, 'cours-1', 'event', 'Cours')")
         .execute(&state.pool)
         .await
@@ -77,8 +77,10 @@ async fn events_say_which_source_they_come_from() {
     let synced = list.as_array().unwrap().iter().find(|e| e["id"] == 1).unwrap();
     assert_eq!(synced["source_id"], 1);
     assert_eq!(synced["source_name"], "Moodle");
+    assert_eq!(synced["source_color"], 205);
     let manual = list.as_array().unwrap().iter().find(|e| e["id"] == manual_id).unwrap();
     assert!(manual["source_id"].is_null() && manual["source_name"].is_null(), "{manual}");
+    assert!(manual["source_color"].is_null(), "{manual}");
 
     let (_, one) = call(&app, &cookie, "GET", "/api/events/1", None).await;
     assert_eq!(one["source_name"], "Moodle");
