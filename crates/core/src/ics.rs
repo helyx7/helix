@@ -115,8 +115,11 @@ fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTi
 fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
     let first = start.with_timezone(&tz).date_naive();
     let last = first.checked_add_signed(Duration::try_days(days)?)?;
-    let local = tz.from_local_datetime(&last.and_hms_opt(0, 0, 0)?).earliest()?;
-    Some(local.with_timezone(&Utc))
+    match tz.from_local_datetime(&last.and_hms_opt(0, 0, 0)?).earliest() {
+        Some(local) => Some(local.with_timezone(&Utc)),
+        // Midnight does not exist that day (a zone that switches at 00:00): keep the duration instead.
+        None => start.checked_add_signed(Duration::try_days(days)?),
+    }
 }
 
 /// RFC 5545 §3.3.6 duration for an event: `PnW`, or `PnDTnHnMnS` with any part
@@ -817,6 +820,17 @@ mod tests {
     fn dtend_wins_over_duration() {
         let e = one_event("DTSTART:20261125T080000Z\r\nDTEND:20261125T090000Z\r\nDURATION:PT5H");
         assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 25, 9, 0, 0).unwrap()));
+    }
+
+    #[test]
+    fn all_day_end_falls_back_to_the_duration_when_midnight_does_not_exist() {
+        // Santiago switches at 24:00 on 2026-09-05: local midnight of 2026-09-06 does not exist.
+        let santiago = chrono_tz::America::Santiago;
+        let start = santiago.with_ymd_and_hms(2026, 9, 5, 0, 0, 0).earliest().unwrap().with_timezone(&Utc);
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20260905\r\nDURATION:P1D\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let e = parse(input, santiago).events.remove(0);
+        assert_eq!(e.start, start);
+        assert_eq!(e.end, start.checked_add_signed(Duration::days(1)));
     }
 
     #[test]
