@@ -137,8 +137,8 @@ async fn local_folder_must_be_inside_allowed_roots_and_syncs() {
         Some(json!({"kind":"local","name":"Cours","path":root.join("cours").display().to_string()}))).await;
     assert_eq!(r.status(), StatusCode::CREATED);
     let v = json_of(r).await;
-    assert_eq!(v["sync"]["status"], "ok");
-    assert_eq!(v["sync"]["new"], 1);
+    assert_eq!(v["sync"]["status"], "ok", "{v}");
+    assert_eq!(v["sync"]["new"], 1, "{v}");
     assert_eq!(v["source"]["items"], 1);
     let id = v["source"]["id"].as_i64().unwrap();
 
@@ -147,17 +147,21 @@ async fn local_folder_must_be_inside_allowed_roots_and_syncs() {
     assert_eq!(again["sync"]["new"], 0);
     assert_eq!(again["sync"]["skipped"], 1);
 
-    let all = json_of(send(&app, "POST", "/api/sync", Some(&cookie), None).await).await;
-    assert_eq!(all["status"], "done");
-    assert_eq!(all["totals"]["skipped"], 1);
+    let r = send(&app, "POST", "/api/sync", Some(&cookie), None).await;
+    let st = r.status();
+    let all = json_of(r).await;
+    assert_eq!(all["status"], "done", "HTTP {st}: {all}");
+    assert_eq!(all["totals"]["skipped"], 1, "HTTP {st}: {all}");
 
     let off = send(&app, "PATCH", &format!("/api/sources/{id}"), Some(&cookie),
         Some(json!({"enabled":false,"category":"École"}))).await;
     assert_eq!(off.status(), StatusCode::OK);
     let off = json_of(off).await;
     assert_eq!((off["enabled"].clone(), off["category"].clone()), (json!(false), json!("École")));
-    let all = json_of(send(&app, "POST", "/api/sync", Some(&cookie), None).await).await;
-    assert_eq!(all["sources"], 0);
+    let r = send(&app, "POST", "/api/sync", Some(&cookie), None).await;
+    let st = r.status();
+    let all = json_of(r).await;
+    assert_eq!(all["sources"], 0, "HTTP {st}: {all}");
 }
 
 #[tokio::test]
