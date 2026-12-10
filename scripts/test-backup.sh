@@ -22,7 +22,7 @@ STUB
 # FAKESTAT says otherwise (the real check runs in restic-env.sh).
 cat > "$t/stub/stat" <<'STUB'
 #!/bin/sh
-if [ "$1" = -c ] && [ "$2" = '%u %a' ]; then echo "${FAKESTAT:-0 600}"; exit 0; fi
+if [ "$1" = -c ] && [ "$2" = '%u %g %a' ]; then echo "${FAKESTAT:-0 0 600}"; exit 0; fi
 exec /usr/bin/stat "$@"
 STUB
 cat > "$t/stub/restic" <<'STUB'
@@ -115,11 +115,18 @@ ok "offsite.sh: HELIX_OFFSITE_PRUNE=no keeps the append-only writer from deletin
 
 # 6b. Credentials file refused: wrong owner, group/other-writable, symlink. restic never runs.
 clean
-if offsite "$t/restic.env" FAKESTAT="1000 600"; then fail "offsite owner: non-root owner must be refused"; fi
+if offsite "$t/restic.env" FAKESTAT="1000 0 600"; then fail "offsite owner: non-root owner must be refused"; fi
 grep -q "appartenir à root" "$t/out" || fail "offsite owner: reason missing"
 [ ! -e "$t/restic.log" ] && [ ! -e "$t/env-sourced" ] || fail "offsite owner: must not load or run"
-if offsite "$t/restic.env" FAKESTAT="0 620"; then fail "offsite mode: group-writable must be refused"; fi
+if offsite "$t/restic.env" FAKESTAT="0 0 620"; then fail "offsite mode: group-writable must be refused"; fi
 [ ! -e "$t/restic.log" ] || fail "offsite mode: restic must not run"
+for bad in "0 0 644" "0 0 640" "0 1 600"; do
+  if offsite "$t/restic.env" FAKESTAT="$bad"; then fail "offsite mode: '$bad' must be refused"; fi
+done
+[ ! -e "$t/restic.log" ] || fail "offsite mode: restic must not run for 644/640/group"
+offsite "$t/restic.env" FAKESTAT="0 0 400" || fail "offsite mode: 400 owned by root must be accepted"
+[ -e "$t/env-sourced" ] || fail "offsite mode: 400 file must load"
+clean
 ln -sfn "$t/restic.env" "$t/link.env"
 if offsite "$t/link.env"; then fail "offsite symlink: must be refused"; fi
 grep -q "lien symbolique" "$t/out" || fail "offsite symlink: reason missing"

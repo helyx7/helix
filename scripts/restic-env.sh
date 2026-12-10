@@ -18,10 +18,10 @@ restic_env_load() {
   if [ ! -e "$f" ]; then
     return 2
   fi
-  st=$(stat -c '%u %a' -- "$f") || return 1
-  read -r uid mode <<<"$st"
-  if [ "$uid" != 0 ] || [ $(( 8#$mode & 022 )) -ne 0 ]; then
-    echo "!! $f : doit appartenir à root et ne pas être modifiable par le groupe ni les autres" >&2
+  st=$(stat -c '%u %g %a' -- "$f") || return 1
+  read -r uid gid mode <<<"$st"
+  if [ "$uid" != 0 ] || [ "$gid" != 0 ] || [ $(( 8#$mode & 077 )) -ne 0 ]; then
+    echo "!! $f : doit appartenir à root:root et ne pas être lisible hors root (600)" >&2
     return 1
   fi
   set -a
