@@ -218,6 +218,9 @@ pub struct Parsed {
     pub protected_uids: Vec<String>,
 }
 
+/// Overrides of one occurrence: (series UID, original instant) and its revisions.
+type OverrideSlot = ((String, DateTime<Utc>), Vec<IcsEvent>);
+
 /// Events of a feed. An occurrence override (`RECURRENCE-ID`) is left out when
 /// its series master (same UID, no `RECURRENCE-ID`) is in the same feed: the
 /// master's RRULE already shows the series, and the override would duplicate
@@ -226,7 +229,6 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     let unfolded = input
         .replace("\r\n ", "")
         .replace("\r\n\t", "")
-        .replace('\n', "\n")
         .replace("\n ", "")
         .replace("\n\t", "");
 
@@ -249,10 +251,10 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
                     },
                 }
             }
-        } else if let Some(raw) = cur.as_mut() {
-            if let Some((k, v)) = line.split_once(':') {
-                raw.set(k, v);
-            }
+        } else if let Some(raw) = cur.as_mut()
+            && let Some((k, v)) = line.split_once(':')
+        {
+            raw.set(k, v);
         }
     }
     // Occurrence overrides. The original slot is deleted from its series; a
@@ -262,7 +264,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
         out.into_iter().partition(|e| e.recurrence_id.is_none());
     // Overrides of one occurrence (same series, same original instant) share a
     // slot: the highest SEQUENCE is the current revision, the last one in the feed on a tie.
-    let mut slots: Vec<((String, DateTime<Utc>), Vec<IcsEvent>)> = Vec::new();
+    let mut slots: Vec<OverrideSlot> = Vec::new();
     for ov in overrides {
         let Some(original) = ov.recurrence_id else {
             continue;
@@ -935,7 +937,7 @@ mod tests {
                 Utc.with_ymd_and_hms(2026, 12, 21, 8, 0, 0).unwrap(),
             ],
         };
-        let out = calendar("Test", &[ev.clone()], tz);
+        let out = calendar("Test", std::slice::from_ref(&ev), tz);
         assert!(out.contains("EXDATE:20261207T080000Z\r\n"), "{out}");
         assert!(out.contains("EXDATE:20261221T080000Z\r\n"), "{out}");
         assert!(out.contains("EXDATE:20261214T080000Z\r\n"), "{out}");
@@ -971,7 +973,7 @@ mod tests {
             exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()],
             exdates: vec![],
         };
-        let out = calendar("Test", &[ev.clone()], tz);
+        let out = calendar("Test", std::slice::from_ref(&ev), tz);
         assert!(out.contains("EXDATE;VALUE=DATE:20261207\r\n"), "{out}");
         let back = &parse(&out, tz).events[0];
         assert_eq!(back.exdate_days, ev.exdate_days);

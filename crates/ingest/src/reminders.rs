@@ -26,6 +26,18 @@ const OVERDUE_LOOKBACK_DAYS: i64 = 7;
 const EVENT_REMINDER_LEAD_MINUTES: i64 = 30;
 /// Longest description carried in a push body (public topic: keep it short).
 const DESCRIPTION_MAX: usize = 500;
+
+/// A snoozed task: id, item id, title, due, remind at, description.
+type SnoozedRow = (
+    i64,
+    Option<i64>,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+);
+/// A task due soon: id, item id, title, due, description, all-day flag.
+type DueRow = (i64, Option<i64>, String, String, Option<String>, i64);
 /// The task's own description, else its item body; '' (cleared) gives NULL.
 /// Same rule as the API (`TASK_SELECT` in helix-server).
 const TASK_DESCRIPTION_SQL: &str = "CASE WHEN tasks.description IS NULL
@@ -141,7 +153,7 @@ pub async fn enqueue_due_reminders_at(
     // configured lead days. The row is cleared once the push is queued so a
     // later cycle cannot repeat it.
     let mut created = 0usize;
-    let snoozed: Vec<(i64, Option<i64>, String, Option<String>, String, Option<String>)> = sqlx::query_as(
+    let snoozed: Vec<SnoozedRow> = sqlx::query_as(
         &format!(
             "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL} FROM tasks
              WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
@@ -183,18 +195,17 @@ pub async fn enqueue_due_reminders_at(
             .await?;
     }
 
-    let rows: Vec<(i64, Option<i64>, String, String, Option<String>, i64)> =
-        sqlx::query_as(&format!(
-            "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day FROM tasks
+    let rows: Vec<DueRow> = sqlx::query_as(&format!(
+        "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day FROM tasks
              WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
                AND julianday(due_at) >= julianday(?)
                AND julianday(due_at) <= julianday(?)
              ORDER BY julianday(due_at)"
-        ))
-        .bind((now - Duration::days(OVERDUE_LOOKBACK_DAYS)).to_rfc3339())
-        .bind((now + Duration::days(horizon + 2)).to_rfc3339())
-        .fetch_all(pool)
-        .await?;
+    ))
+    .bind((now - Duration::days(OVERDUE_LOOKBACK_DAYS)).to_rfc3339())
+    .bind((now + Duration::days(horizon + 2)).to_rfc3339())
+    .fetch_all(pool)
+    .await?;
 
     let today = now.with_timezone(&tz).date_naive();
     for (task_id, item_id, title, due_at, description, due_all_day) in rows {

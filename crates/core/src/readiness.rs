@@ -787,14 +787,14 @@ fn newest_backup_age_days(dir: &Path) -> Option<f64> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut newest: Option<std::time::SystemTime> = None;
     for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                let modified = meta.modified().ok()?;
-                newest = Some(match newest {
-                    Some(current) if current > modified => current,
-                    _ => modified,
-                });
-            }
+        if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            let modified = meta.modified().ok()?;
+            newest = Some(match newest {
+                Some(current) if current > modified => current,
+                _ => modified,
+            });
         }
     }
     let modified = newest?;
