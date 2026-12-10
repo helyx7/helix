@@ -1303,8 +1303,14 @@ mod tests {
             0
         );
 
+        // Local noon tomorrow: exactly one day ahead (lead day 1), whatever
+        // the time of day. `now + 1d + 1h` crossed midnight after 23:00 and
+        // landed two days out, which no lead day covers.
+        let tz = notifier.timezone();
+        let tomorrow = Utc::now().with_timezone(&tz).date_naive() + Duration::days(1);
+        let noon = local_to_utc(tz, tomorrow.and_hms_opt(12, 0, 0).unwrap()).unwrap();
         sqlx::query("UPDATE tasks SET due_at = ? WHERE id = ?")
-            .bind((Utc::now() + Duration::days(1) + Duration::hours(1)).to_rfc3339())
+            .bind(noon.to_rfc3339())
             .bind(id)
             .execute(&pool)
             .await
