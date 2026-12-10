@@ -158,41 +158,56 @@ impl Engine {
             Err(e) => return self.fail(run_id, source, e.to_string()).await,
         };
 
-        let items = match fetcher.fetch().await {
-            Ok(i) => i,
+        let fetched = match fetcher.fetch().await {
+            Ok(f) => f,
             Err(e) => return self.fail(run_id, source, e.to_string()).await,
         };
 
-        // An ICS feed is a full snapshot: remember what it still contains.
-        let seen: Vec<String> = if source.kind == "ics" {
-            items.iter().map(|i| i.external_id.clone()).collect()
-        } else {
-            Vec::new()
-        };
+        // 304 Not Modified: the stored items are still the feed. Nothing is
+        // upserted and nothing is removed, so an unchanged feed never deletes events.
         let mut outcome = SyncOutcome::default();
-        for item in items {
-            match self.upsert(source, item).await {
-                Ok((created, changed, _title, _due)) => {
-                    if created {
-                        outcome.new += 1;
-                    } else if changed {
-                        outcome.updated += 1;
-                    } else {
-                        outcome.skipped += 1;
+        if let Some(items) = fetched.items {
+            // An ICS feed is a full snapshot: remember what it still contains.
+            let seen: Vec<String> = if source.kind == "ics" {
+                items.iter().map(|i| i.external_id.clone()).collect()
+            } else {
+                Vec::new()
+            };
+            for item in items {
+                match self.upsert(source, item).await {
+                    Ok((created, changed, _title, _due)) => {
+                        if created {
+                            outcome.new += 1;
+                        } else if changed {
+                            outcome.updated += 1;
+                        } else {
+                            outcome.skipped += 1;
+                        }
+                    }
+                    Err(e) => {
+                        outcome.failed += 1;
+                        tracing::warn!("item failed: {e}");
                     }
                 }
-                Err(e) => {
-                    outcome.failed += 1;
-                    tracing::warn!("item failed: {e}");
+            }
+
+            if !seen.is_empty() {
+                match self.remove_vanished_events(source, &seen).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
+                    Err(e) => tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name),
                 }
             }
-        }
 
-        if !seen.is_empty() {
-            match self.remove_vanished_events(source, &seen).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
-                Err(e) => tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name),
+            // Validators only once the items are stored: after a partial failure
+            // the next fetch must not be a 304 that skips the missed items.
+            if outcome.failed == 0 {
+                let _ = sqlx::query("UPDATE sources SET http_etag = ?, http_last_modified = ? WHERE id = ?")
+                    .bind(&fetched.etag)
+                    .bind(&fetched.last_modified)
+                    .bind(source.id)
+                    .execute(&self.pool)
+                    .await;
             }
         }
 
@@ -717,5 +732,99 @@ mod trash_sync_tests {
         let (tasks, purged_tasks, status): (i64, i64, String) =
             sqlx::query_as("SELECT count(*), sum(purged), max(status) FROM tasks").fetch_one(pool).await.unwrap();
         assert_eq!((events, purged_events, tasks, purged_tasks, status.as_str()), (1, 1, 1, 1, "dismissed"));
+    }
+}
+
+#[cfg(test)]
+mod http_cache_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    const FEED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /// Local feed: 200 with validators, then 304 when `If-None-Match` comes back.
+    /// Returns the port and the raw requests seen (lower-cased).
+    fn feed_server() -> (u16, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let reply = if request.contains("if-none-match: \"v1\"") {
+                    "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n".to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nLast-Modified: Mon, 01 Jun 2026 08:00:00 GMT\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{FEED}",
+                        FEED.len()
+                    )
+                };
+                log.lock().unwrap().push(request);
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        (port, seen)
+    }
+
+    #[tokio::test]
+    async fn not_modified_keeps_events_and_validators_are_sent_back() {
+        let (port, requests) = feed_server();
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = std::env::temp_dir().join(format!("helix-http-cache-{}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+        let url = format!("http://127.0.0.1:{port}/cal.ics");
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+            .bind(serde_json::json!({ "url": url }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let engine = Engine::new(Arc::new(cfg), pool.clone(), notifier, tx);
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+
+        // First sync: full download, validators stored.
+        let first = engine.sync_source(&reload().await.unwrap()).await;
+        assert_eq!(first.new, 1, "{first:?}");
+        let (etag, last_modified): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        assert_eq!(etag.as_deref(), Some("\"v1\""));
+        assert_eq!(last_modified.as_deref(), Some("Mon, 01 Jun 2026 08:00:00 GMT"));
+
+        // An event the feed does not list (and that would be removed on a full sync).
+        engine.upsert(&reload().await.unwrap(), {
+            let mut item = IncomingItem::new("gone", "event", "Retiré");
+            item.event_uid = Some("gone".into());
+            item.start_at = Some(Utc::now() + chrono::Duration::days(3));
+            item
+        }).await.unwrap();
+
+        // Second sync: the server answers 304, the feed is not parsed.
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        assert_eq!(second.new + second.updated + second.skipped, 0);
+        let sent = requests.lock().unwrap();
+        assert!(!sent[0].contains("if-none-match"), "first request is unconditional");
+        assert!(sent[1].contains("if-none-match: \"v1\""), "{}", sent[1]);
+        assert!(sent[1].contains("if-modified-since: mon, 01 jun 2026 08:00:00 gmt"), "{}", sent[1]);
+
+        let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM items WHERE source_id = 1").fetch_one(&pool).await.unwrap();
+        assert_eq!(events, 2, "a 304 must not remove anything");
+        let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM events").fetch_one(&pool).await.unwrap();
+        assert_eq!(rows, 2, "the events row must survive too");
+        let (status, last_sync): (String, Option<String>) =
+            sqlx::query_as("SELECT last_status, last_sync_at FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        assert_eq!(status, "ok");
+        assert!(last_sync.is_some());
     }
 }

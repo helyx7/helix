@@ -225,7 +225,9 @@ pub async fn update(
         let mut value: serde_json::Value =
             serde_json::from_str(&config).map_err(|e| SourceError::Internal(e.into()))?;
         value["category"] = serde_json::json!(category);
-        sqlx::query("UPDATE sources SET config = ? WHERE id = ?")
+        // The category is written into items only on a real fetch: forget the
+        // validators so the next sync is not a 304 that keeps the old category.
+        sqlx::query("UPDATE sources SET config = ?, http_etag = NULL, http_last_modified = NULL WHERE id = ?")
             .bind(value.to_string())
             .bind(id)
             .execute(pool)
