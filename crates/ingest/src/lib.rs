@@ -227,8 +227,8 @@ impl Engine {
     }
 
     /// Delete events of `source` the feed no longer lists (deleted or cancelled
-    /// upstream). Only future or recurring ones: feeds such as Moodle drop past
-    /// events on their own, and those must stay in the agenda. Events the user
+    /// upstream). Future events only: feeds such as Moodle drop past events on
+    /// their own, and those must stay in the agenda, recurring ones included. Events the user
     /// trashed, archived, hid or wrote a note on are left alone, and so are
     /// events a task or a note points to. Never called with an empty feed.
     async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
@@ -236,7 +236,7 @@ impl Engine {
             "DELETE FROM items WHERE source_id = ? AND kind = 'event'
              AND external_id NOT IN (SELECT value FROM json_each(?))
              AND id IN (SELECT item_id FROM events
-                        WHERE (julianday(start_at) > julianday('now') OR rrule IS NOT NULL)
+                        WHERE julianday(start_at) > julianday('now')
                         AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
                         AND coalesce(note, '') = '')
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
@@ -638,6 +638,19 @@ mod trash_sync_tests {
         assert_eq!(uids(&engine.pool).await, ["kept", "noted", "past"]);
         let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items").fetch_one(&engine.pool).await.unwrap();
         assert_eq!(items, 3, "the item row goes with its event");
+    }
+
+    #[tokio::test]
+    async fn vanished_past_recurring_event_stays() {
+        let (engine, source) = engine().await;
+        let mut series = at("series", -3);
+        series.raw = Some(r#"{"rrule":"FREQ=WEEKLY"}"#.into());
+        engine.upsert(&source, series).await.unwrap();
+        engine.upsert(&source, at("kept", 5)).await.unwrap();
+
+        let n = engine.remove_vanished_events(&source, &["kept".into()]).await.unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(uids(&engine.pool).await, ["kept", "series"]);
     }
 
     #[tokio::test]
