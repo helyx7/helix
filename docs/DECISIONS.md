@@ -181,3 +181,66 @@ le disque.
 **Conséquence** : un changement de catégorie manuel n'est pas écrasé par un
 sync (la catégorie n'entre pas dans le hash) ; un champ non hashé qui change ne
 provoque pas de mise à jour — à garder en tête quand on ajoute un champ.
+
+## ADR-013 — Bibliothèque iCalendar : icalendar avec `recurrence`
+
+**Contexte** : le parseur maison `crates/core/src/ics.rs` saute `RECURRENCE-ID`
+(occurrences déplacées), ignore `EXDATE` (occurrences supprimées), ne convertit
+pas les fuseaux Windows (`W. Europe Standard Time`) et ignore `DURATION`.
+Suite de #34, issue #36.
+
+**Comparatif** (vérifié le 2026-12-10) :
+
+| | icalendar 0.17.17 | ical 0.11.0 | rrule 0.14.0 |
+|---|---|---|---|
+| Rôle | parse et écrit ; option `recurrence` | parseur générique iCal/vCard | RRULE et `RRuleSet` (RDATE, EXDATE) |
+| Licence | MIT/Apache-2.0 | Apache-2.0 (champ `license` absent : à vérifier) | MIT OR Apache-2.0 |
+| Dernière version | 2026-10-26 | 2024-03-13 | 2025-04-20 |
+| Dépôt | push 2026-12-02, 13 issues | **archivé**, dernier push 2024-08-17 | push 2025-04-20, 36 issues |
+| MSRV | 1.88 | non déclarée (à vérifier) | 1.74 |
+| Dépendances (hors crate) | 13 ; 35 avec `recurrence` | 9 | 24 |
+| RECURRENCE-ID | propriété lue ; overrides non fusionnés | brut, non interprété | non (pas un parseur) |
+| EXDATE / RDATE | oui avec `recurrence` | non interprétés | oui (`RRuleSet`) |
+| TZID | noms IANA seulement | nom conservé | noms IANA seulement |
+| Noms Windows | non | non | non |
+| VTIMEZONE | non | parsé, règles non converties (à vérifier) | non |
+| DURATION | type reconnu ; accès à l'événement à vérifier | à vérifier | sans objet |
+
+**Décision** : icalendar 0.17.17 avec la feature `recurrence` (rrule inclus)
+pour le parsing, `RDATE`/`EXDATE` et l'expansion des séries.
+
+**Pourquoi** : ical est archivé et n'interprète aucune récurrence. rrule seul
+n'est pas un parseur iCal : on garderait notre parseur, qui est le problème de
+départ.
+
+**Rejeté** : ical (archivé), rrule seul (pas de parseur).
+
+**Conséquence** : 35 dépendances au lieu de 24 (rrule seul). À écrire nous-mêmes
+quel que soit le choix : fusion des overrides, table Windows → IANA (CLDR
+`windowsZones.xml` : `W. Europe Standard Time` → `Europe/Berlin`), masquage de
+l'occurrence remplacée. `recurrence.rs` des tâches n'est pas touché.
+
+**Plan de migration** :
+
+1. Tests d'abord : export Outlook anonymisé (`crates/core/tests/fixtures/outlook-serie.ics`,
+   sans adresse ni jeton). Les tests attendus échouent sur le code actuel.
+2. Table Windows → IANA depuis CLDR, un test par nom utilisé.
+3. `ics::parse` sur icalendar, même signature, sortie `IcsEvent` ; ajouter
+   `exdates`. Garder les tests actuels.
+4. Migration SQL append-only : EXDATE stockés. Une occurrence remplacée devient
+   un événement avec `original_start`, qui masque l'occurrence d'origine.
+5. `events::expand` applique EXDATE et masquages. Retirer `recurrence_id.is_none()`
+   et le `shortcut:` de `crates/ingest/src/sources/ics.rs`.
+6. Supprimer le parseur maison ; vérifier `cargo tree` et la MSRV (icalendar 1.88,
+   Helix 1.89).
+
+**À vérifier** : licence du crate ical, MSRV d'ical, numéros RFC 5545 pour
+EXDATE, RDATE et VTIMEZONE, accès à DURATION dans icalendar.
+
+**Sources** : crates.io API
+(https://crates.io/api/v1/crates/icalendar, …/ical, …/rrule) ; dépôts
+https://github.com/hoodie/icalendar, https://github.com/Peltoche/ical-rs,
+https://github.com/fmeringdal/rust-rrule ; RFC 5545
+https://datatracker.ietf.org/doc/html/rfc5545 ; CLDR windowsZones.xml
+https://raw.githubusercontent.com/unicode-org/cldr/main/common/supplemental/windowsZones.xml.
+Dépendances mesurées avec `cargo tree` dans un projet jetable, sans build.
