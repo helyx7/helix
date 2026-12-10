@@ -29,3 +29,9 @@ restic_env_load() {
   . "$f"
   set +a
 }
+
+# restic_env_complete: 0 when the loaded environment can run restic (repository and
+# password, or password file). Call after restic_env_load returned 0.
+restic_env_complete() {
+  [ -n "${RESTIC_REPOSITORY:-}" ] && { [ -n "${RESTIC_PASSWORD:-}" ] || [ -n "${RESTIC_PASSWORD_FILE:-}" ]; }
+}
