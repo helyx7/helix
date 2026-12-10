@@ -249,6 +249,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     let mut slots: Vec<((String, DateTime<Utc>), Vec<IcsEvent>)> = Vec::new();
     for ov in overrides {
         let Some(original) = ov.recurrence_id else { continue };
+        // shortcut: a date-valued and a timed override of the same occurrence are separate slots (both can show); merge by local day if a real feed ever mixes them.
         let key = (ov.uid.clone(), original);
         match slots.iter_mut().find(|(k, _)| *k == key) {
             Some((_, group)) => group.push(ov),
