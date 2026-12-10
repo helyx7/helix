@@ -6,7 +6,7 @@
 
 use crate::config::Config;
 use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 /// A source with no successful sync for this long is "muette".
@@ -17,6 +17,10 @@ pub const FAILED_WINDOW_HOURS: i64 = 24;
 pub const DISK_MIN_GB: u64 = 2;
 /// A local backup older than this is a warning.
 pub const BACKUP_MAX_DAYS: f64 = 7.0;
+/// The automatic update must have checked for a new tag within this many days.
+pub const UPDATE_MAX_DAYS: f64 = 3.0;
+/// File written by `scripts/self-update.sh` after every run.
+pub const UPDATE_STATUS_FILE: &str = "update-status.json";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SourceFact {
@@ -26,6 +30,16 @@ pub struct SourceFact {
     pub last_sync_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
+}
+
+/// Last run of the automatic update (`scripts/self-update.sh`).
+/// `result`: ok, uptodate, no_tag, refused or failed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UpdateStatus {
+    pub at: String,
+    pub result: String,
+    pub version: String,
+    pub message: String,
 }
 
 /// Raw facts, read from the database and the disk.
@@ -39,6 +53,7 @@ pub struct Facts {
     pub disk_free_gb: Option<u64>,
     pub backup_age_days: Option<f64>,
     pub db_bytes: Option<u64>,
+    pub update: Option<UpdateStatus>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -171,8 +186,41 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         }),
         Some(_) => {}
     }
+    out.extend(update_problem(facts.update.as_ref(), now));
     out.sort_by_key(|p| p.level);
     out
+}
+
+/// Automatic update: a failed or refused run, or no check for several days.
+fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<Problem> {
+    let problem = |title: String, detail: String| Problem {
+        id: "update".into(),
+        area: "serveur",
+        level: Level::Warning,
+        title,
+        detail,
+        action: "journalctl -u helix-update, puis scripts/self-update.sh si besoin".into(),
+    };
+    let Some(update) = update else {
+        return Some(problem(
+            "Mise à jour automatique : aucune trace".into(),
+            "le service helix-update n'a jamais écrit de résultat".into(),
+        ));
+    };
+    if update.result == "failed" || update.result == "refused" {
+        return Some(problem(
+            "Dernière mise à jour automatique échouée".into(),
+            update.message.clone(),
+        ));
+    }
+    let checked = DateTime::parse_from_rfc3339(&update.at).ok()?.with_timezone(&Utc);
+    let age = (now - checked).num_hours() as f64 / 24.0;
+    (age > UPDATE_MAX_DAYS).then(|| {
+        problem(
+            "Mise à jour automatique : pas de contrôle récent".into(),
+            format!("dernier contrôle il y a {} jours", age.floor()),
+        )
+    })
 }
 
 /// Assemble the report: facts, problems and the one-line summary.
@@ -247,7 +295,13 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         disk_free_gb: crate::readiness::free_gb(data_dir),
         backup_age_days: crate::readiness::newest_backup_age_days(&data_dir.join("backups")),
         db_bytes: std::fs::metadata(cfg.db_path()).ok().map(|m| m.len()),
+        update: read_update_status(&data_dir.join(UPDATE_STATUS_FILE)),
     }
+}
+
+/// The status file written by the update script; `None` if missing or unreadable.
+pub fn read_update_status(path: &std::path::Path) -> Option<UpdateStatus> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 /// Gather the facts and build the report.
@@ -281,7 +335,58 @@ mod tests {
             disk_free_gb: Some(40),
             backup_age_days: Some(1.0),
             db_bytes: Some(1024),
+            update: Some(update_at(now() - Duration::hours(2), "uptodate")),
         }
+    }
+
+    fn update_at(at: DateTime<Utc>, result: &str) -> UpdateStatus {
+        UpdateStatus {
+            at: at.to_rfc3339(),
+            result: result.into(),
+            version: "v0.3.0".into(),
+            message: "déjà à jour".into(),
+        }
+    }
+
+    #[test]
+    fn update_missing_or_failed_or_stale_is_a_warning() {
+        let mut f = healthy();
+        f.update = None;
+        let problems = assess(&f, now());
+        assert_eq!(problems[0].title, "Mise à jour automatique : aucune trace");
+
+        let mut f = healthy();
+        f.update = Some(UpdateStatus {
+            message: "v0.3.0 en échec, retour à la version précédente".into(),
+            ..update_at(now(), "failed")
+        });
+        let problems = assess(&f, now());
+        assert_eq!(problems[0].title, "Dernière mise à jour automatique échouée");
+        assert_eq!(problems[0].detail, "v0.3.0 en échec, retour à la version précédente");
+
+        let mut f = healthy();
+        f.update = Some(update_at(now() - Duration::hours(24 * 4 + 3), "uptodate"));
+        let problems = assess(&f, now());
+        assert_eq!(problems[0].detail, "dernier contrôle il y a 4 jours");
+    }
+
+    #[test]
+    fn recent_successful_update_check_is_fine() {
+        let mut f = healthy();
+        f.update = Some(update_at(now() - Duration::days(2), "ok"));
+        assert!(assess(&f, now()).is_empty());
+    }
+
+    #[test]
+    fn update_status_file_is_read() {
+        let dir = std::env::temp_dir().join(format!("helix-health-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = r#"{"at":"2026-12-10T11:00:00Z","result":"ok","version":"v0.4.0","message":"mise à jour installée"}"#;
+        std::fs::write(dir.join(UPDATE_STATUS_FILE), line).unwrap();
+        let got = read_update_status(&dir.join(UPDATE_STATUS_FILE)).unwrap();
+        assert_eq!((got.result.as_str(), got.version.as_str()), ("ok", "v0.4.0"));
+        assert!(read_update_status(&dir.join("absent.json")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
