@@ -237,16 +237,19 @@ pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
     }
 }
 
+/// One `sources` row: name, kind, enabled, last sync time, status, last error.
+type SourceRow = (
+    String,
+    String,
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 /// Read the facts from the database and the data directory.
 pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Facts {
-    let rows: Vec<(
-        String,
-        String,
-        bool,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
+    let rows: Vec<SourceRow> = sqlx::query_as(
         "SELECT name, kind, enabled, last_sync_at, last_status, last_error
              FROM sources ORDER BY id",
     )
