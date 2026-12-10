@@ -255,7 +255,8 @@ impl Engine {
                         AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
                         AND coalesce(note, '') = '')
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
-             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)",
+             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
         )
         .bind(source.id)
         .bind(serde_json::to_string(seen)?)
@@ -638,6 +639,21 @@ mod trash_sync_tests {
             .into_iter()
             .map(|r| r.0)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn vanished_event_with_a_task_linked_by_event_id_stays() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, at("linked", 3)).await.unwrap();
+        engine.upsert(&source, at("free", 3)).await.unwrap();
+        sqlx::query("INSERT INTO tasks (title, event_id) VALUES ('Préparer', (SELECT id FROM events WHERE uid = 'linked'))")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+
+        let n = engine.remove_vanished_events(&source, &["other".into()]).await.unwrap();
+        assert_eq!(n, 1, "only the event without a task goes");
+        assert_eq!(uids(&engine.pool).await, vec!["linked"]);
     }
 
     #[tokio::test]
