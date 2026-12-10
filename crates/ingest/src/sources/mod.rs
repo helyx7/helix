@@ -85,12 +85,15 @@ impl IncomingItem {
 ///
 /// `items` is `None` when the server answered 304 Not Modified: the engine
 /// then leaves the stored items alone. `etag` / `last_modified` are the
-/// validators to send back next time.
+/// validators to send back next time. `complete` is false when part of the
+/// feed could not be read: the engine then removes nothing, since a missing
+/// entry is not proof that the event is gone.
 #[derive(Debug, Clone, Default)]
 pub struct Fetched {
     pub items: Option<Vec<IncomingItem>>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    pub complete: bool,
 }
 
 /// Contract every source implements.

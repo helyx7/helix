@@ -191,7 +191,9 @@ impl Engine {
                 }
             }
 
-            if !seen.is_empty() {
+            if !fetched.complete {
+                tracing::warn!("{}: flux partiellement illisible, aucun événement retiré", source.name);
+            } else if !seen.is_empty() {
                 match self.remove_vanished_events(source, &seen).await {
                     Ok(0) => {}
                     Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
@@ -756,6 +758,10 @@ mod http_cache_tests {
     use super::*;
     use std::sync::Mutex;
 
+    const FEED_TWO: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:cours-2\r\nSUMMARY:Suite\r\n\
+        DTSTART:20990502T080000Z\r\nDTEND:20990502T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
     const FEED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
         DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
@@ -787,6 +793,55 @@ mod http_cache_tests {
             }
         });
         (port, seen)
+    }
+
+    /// Serves whatever `body` holds at each connection (200, no validators).
+    fn body_server(body: Arc<Mutex<String>>) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let text = body.lock().unwrap().clone();
+                let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn unreadable_entry_in_the_feed_removes_nothing() {
+        let body = Arc::new(Mutex::new(FEED_TWO.to_string()));
+        let port = body_server(body.clone());
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = std::env::temp_dir().join(format!("helix-incomplete-{}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+            .bind(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let engine = Engine::new(Arc::new(cfg), pool.clone(), notifier, tx);
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+
+        let first = engine.sync_source(&reload().await.unwrap()).await;
+        assert_eq!(first.new, 2, "{first:?}");
+
+        // cours-2 now has a DTSTART that cannot be read: it is not a vanished event.
+        *body.lock().unwrap() = FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM events").fetch_one(&pool).await.unwrap();
+        assert_eq!(events, 2, "an incomplete feed must not remove a future event");
     }
 
     #[tokio::test]
