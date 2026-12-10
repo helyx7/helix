@@ -46,8 +46,10 @@ arrière.
 1. `Engine::sync_source(&source)` ouvre une ligne `sync_runs` (`running`).
 2. `sources::fetcher()` mappe `source.kind` vers une implémentation de
    `SourceFetcher`.
-3. `fetch()` renvoie des `IncomingItem` normalisés. Une source ne connaît ni
-   SQL ni le schéma.
+3. `fetch()` renvoie un `Fetched` : des `IncomingItem` normalisés, ou
+   `items: None` si le serveur répond 304 (flux ICS inchangé). Dans ce cas
+   le moteur n'écrit rien et ne supprime rien ; il enregistre seulement la
+   synchro comme réussie. Une source ne connaît ni SQL ni le schéma.
 4. Pour chaque item, `Engine::upsert` :
    - cherche `(source_id, external_id)` ;
    - compare `content_hash` (titre, résumé, corps, dates) ;
