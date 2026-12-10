@@ -12,7 +12,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 use walkdir::WalkDir;
 
-use super::{IncomingDoc, IncomingItem, SourceFetcher};
+use super::{Fetched, IncomingDoc, IncomingItem, SourceFetcher};
 
 #[derive(Deserialize)]
 pub struct LocalCfg {
@@ -41,7 +41,7 @@ impl SourceFetcher for LocalFolder {
         "local"
     }
 
-    async fn fetch(&self) -> Result<Vec<IncomingItem>> {
+    async fn fetch(&self) -> Result<Fetched> {
         let root = &self.cfg.path;
         if !root.exists() {
             bail!("local folder does not exist: {}", root.display());
@@ -107,7 +107,7 @@ impl SourceFetcher for LocalFolder {
             });
             out.push(item);
         }
-        Ok(out)
+        Ok(Fetched { items: Some(out), etag: None, last_modified: None })
     }
 }
 

@@ -22,6 +22,10 @@ pub struct Source {
     pub last_status: Option<String>,
     pub last_error: Option<String>,
     pub created_at: String,
+    #[serde(skip)]
+    pub http_etag: Option<String>,
+    #[serde(skip)]
+    pub http_last_modified: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

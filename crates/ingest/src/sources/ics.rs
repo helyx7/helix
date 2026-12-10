@@ -6,10 +6,12 @@
 use anyhow::{Context, Result};
 
 use chrono_tz::Tz;
+use reqwest::header::{ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
+use reqwest::StatusCode;
 use std::net::{IpAddr, SocketAddr};
 use serde::Deserialize;
 
-use super::{IncomingItem, SourceFetcher};
+use super::{Fetched, IncomingItem, SourceFetcher};
 
 #[derive(Deserialize)]
 pub struct IcsCfg {
@@ -179,14 +181,25 @@ pub struct IcsFeed {
     cfg: IcsCfg,
     tz: Tz,
     allow_private: bool,
+    /// Validators of the last download, sent back for a conditional GET.
+    etag: Option<String>,
+    last_modified: Option<String>,
 }
 
 impl IcsFeed {
-    pub fn from_config(raw: &str, tz: Tz, allow_private: bool) -> Result<Self> {
+    pub fn from_config(
+        raw: &str,
+        tz: Tz,
+        allow_private: bool,
+        etag: Option<String>,
+        last_modified: Option<String>,
+    ) -> Result<Self> {
         Ok(Self {
             cfg: serde_json::from_str(raw).context("parsing ics source config")?,
             tz,
             allow_private,
+            etag,
+            last_modified,
         })
     }
 }
@@ -197,7 +210,7 @@ impl SourceFetcher for IcsFeed {
         "ics"
     }
 
-    async fn fetch(&self) -> Result<Vec<IncomingItem>> {
+    async fn fetch(&self) -> Result<Fetched> {
         // The URL carries an access token: strip it from every error so it
         // never reaches logs, `sources.last_error` or the API.
         let url = reqwest::Url::parse(&fetch_url(&self.cfg.url))
@@ -210,17 +223,30 @@ impl SourceFetcher for IcsFeed {
         if !self.allow_private {
             builder = builder.dns_resolver(std::sync::Arc::new(PublicOnlyResolver));
         }
-        let mut resp = builder
+        let mut request = builder
             .build()
             .map_err(|e| anyhow::anyhow!("client HTTP : {}", e.without_url()))?
-            .get(url)
+            .get(url);
+        if let Some(etag) = &self.etag {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+        if let Some(last_modified) = &self.last_modified {
+            request = request.header(IF_MODIFIED_SINCE, last_modified);
+        }
+        let mut resp = request
             .send()
             .await
             .map_err(|e| anyhow::anyhow!("flux ICS injoignable : {}", describe(&e)))?;
         let status = resp.status();
+        if status == StatusCode::NOT_MODIFIED {
+            return Ok(Fetched::default());
+        }
         if !status.is_success() {
             anyhow::bail!("le flux ICS a répondu {status}");
         }
+        let header = |name| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let etag = header(ETAG);
+        let last_modified = header(LAST_MODIFIED);
         if resp.content_length().is_some_and(|n| n > MAX_ICS_BYTES as u64) {
             anyhow::bail!("flux ICS trop volumineux (max {} Mo)", MAX_ICS_BYTES / 1_000_000);
         }
@@ -254,7 +280,7 @@ impl SourceFetcher for IcsFeed {
             item.raw = Some(serde_json::json!({ "rrule": ev.rrule }).to_string());
             out.push(item);
         }
-        Ok(out)
+        Ok(Fetched { items: Some(out), etag, last_modified })
     }
 }
 

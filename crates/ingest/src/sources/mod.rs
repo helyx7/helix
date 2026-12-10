@@ -81,6 +81,18 @@ impl IncomingItem {
     }
 }
 
+/// Result of one fetch.
+///
+/// `items` is `None` when the server answered 304 Not Modified: the engine
+/// then leaves the stored items alone. `etag` / `last_modified` are the
+/// validators to send back next time.
+#[derive(Debug, Clone, Default)]
+pub struct Fetched {
+    pub items: Option<Vec<IncomingItem>>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
 /// Contract every source implements.
 ///
 /// `kind()` must match the `kind` column stored in `sources` and the arm in
@@ -89,7 +101,7 @@ impl IncomingItem {
 #[async_trait::async_trait]
 pub trait SourceFetcher: Send + Sync {
     fn kind(&self) -> &'static str;
-    async fn fetch(&self) -> Result<Vec<IncomingItem>>;
+    async fn fetch(&self) -> Result<Fetched>;
 }
 
 /// Supported kinds, shown by `helix source kinds`.
@@ -114,7 +126,13 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
         .unwrap_or(chrono_tz::Europe::Zurich);
     match source.kind.as_str() {
         "local" => Ok(Box::new(LocalFolder::from_config(&source.config, tz)?)),
-        "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz, cfg.sources.allow_private_ics)?)),
+        "ics" => Ok(Box::new(IcsFeed::from_config(
+            &source.config,
+            tz,
+            cfg.sources.allow_private_ics,
+            source.http_etag.clone(),
+            source.http_last_modified.clone(),
+        )?)),
         other => bail!("source kind '{other}' is not implemented yet"),
     }
 }
