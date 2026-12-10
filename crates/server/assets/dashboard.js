@@ -1105,8 +1105,10 @@
   function nextEventPanel(event, now) {
     if (!event) return "";
     const running = countdownText(event, now).startsWith("En cours");
+    // "Prochain cours" when the event looks like a class, otherwise "Prochain événement".
+    const course = /\b(cours|course|class|lesson|module)\b/i.test(`${event.category || ""} ${event.title || ""}`);
     return `<section class="panel next-event ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : "Prochain cours"}</h2></div>
+      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : course ? "Prochain cours" : "Prochain événement"}</h2></div>
         <span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(countdownText(event, now))}</span></header>
       <p class="next-event-title">${esc(event.title)}</p>
       ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
