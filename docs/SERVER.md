@@ -44,7 +44,16 @@ source_timeout_secs = 180
 
 [notifications]
 desktop = false             # pas de bureau sur un serveur
+
+[enrichment]                # facultatif : descriptions tirées des notes et cours
+# vault_path = "/srv/helix/vault/knowledge/vault"
+# school_path = "/srv/helix/vault/knowledge/<dossier cours>"
 ```
+
+Plus de chemin par défaut : sans ces clés (ou `HELIX_VAULT_PATH` /
+`HELIX_SCHOOL_PATH`), les descriptions enrichies sont simplement absentes.
+L'ancienne clé du dossier école s'appelle maintenant `school_path` : la renommer
+dans `config.toml` avant la mise à jour.
 
 La synchro tourne toutes les 15 à 30 min. L'ancienne clé `interval_hours` est
 ignorée (elle ne casse pas le chargement). Le réglage se change à chaud depuis
@@ -97,7 +106,7 @@ pct exec 101 -- /usr/local/bin/helix doctor | tail -20
 
 ## Sources (état attendu)
 
-- Moodle EPSIC et Outlook : ICS (lecture seule, rafraîchies par le serveur).
+- Moodle école et Outlook : ICS (lecture seule, rafraîchies par le serveur).
 - Teams, mails, SharePoint : hors périmètre tant que Microsoft Graph n'est pas
   autorisé (voir `docs/OUTLOOK.md`).
 - Obsidian : aujourd'hui un dossier local sur le PC. Il ne peut pas être lu

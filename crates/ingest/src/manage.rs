@@ -493,12 +493,12 @@ mod tests {
         let json = serde_json::to_string(&list_views(&pool).await.unwrap()).unwrap();
         assert!(!json.contains("SECRET"), "{json}");
 
-        update(&pool, id, Some("Moodle EPSIC"), Some(None), Some(false)).await.unwrap();
+        update(&pool, id, Some("Moodle école"), Some(None), Some(false)).await.unwrap();
         let v = view(&pool, id).await.unwrap();
-        assert_eq!((v.name.as_str(), v.category, v.enabled), ("Moodle EPSIC", None, false));
+        assert_eq!((v.name.as_str(), v.category, v.enabled), ("Moodle école", None, false));
 
         let (name, items) = remove(&pool, id).await.unwrap();
-        assert_eq!((name.as_str(), items), ("Moodle EPSIC", 0));
+        assert_eq!((name.as_str(), items), ("Moodle école", 0));
         assert!(matches!(remove(&pool, id).await, Err(SourceError::NotFound)));
     }
 }

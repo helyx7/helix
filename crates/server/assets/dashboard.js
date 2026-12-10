@@ -2897,7 +2897,7 @@
 
     page.innerHTML = `${pageHeader(
       "Documents",
-      "Tes fichiers, notes et cours — avec une description tirée de ton vault Obsidian et du dossier Epsic.",
+      "Tes fichiers, notes et cours — avec une description tirée de ton vault Obsidian et du dossier école.",
       '<span class="docs-count" id="documentCount"></span>',
     )}
       <section class="docs-stats" aria-label="Résumé des documents">
@@ -3638,7 +3638,7 @@
         <label><input type="radio" name="kind" value="local"><span><strong>Dossier</strong><small>Notes, PDF du serveur</small></span></label>
       </fieldset>
       <div class="form-grid">
-        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle EPSIC" autocomplete="off"></label>
+        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle école" autocomplete="off"></label>
         <label class="form-field">Catégorie (facultative)<input name="category" maxlength="40" list="sourceCategories" placeholder="Ex. École" autocomplete="off"></label>
       </div>
       <datalist id="sourceCategories">${(categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>

@@ -291,7 +291,7 @@ mod tests {
             assert!(check_public_url(&url(bad), true).is_ok(), "{bad} with allow");
         }
         for good in [
-            "https://moodle.epsic.ch/x",
+            "https://moodle.example.ch/x",
             "https://8.8.8.8/x",
             "https://[2606:4700::1111]/x",
             "https://[64:ff9b::808:808]/x",

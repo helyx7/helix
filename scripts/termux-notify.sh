@@ -6,7 +6,7 @@
 # test vers le sujet.
 set -euo pipefail
 
-CONFIG="/home/aidan/.config/helix/config.toml"
+CONFIG="$HOME/.config/helix/config.toml"
 NTFY_URL="https://ntfy.sh"
 
 topic="$(grep -oP 'ntfy_topic = "\K[^"]+' "$CONFIG" 2>/dev/null | head -1 || true)"
