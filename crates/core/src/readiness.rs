@@ -140,7 +140,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
 
     // A feed with unreadable events still syncs (status ok): a warning, not an error.
     let unreadable: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, last_error FROM sources WHERE enabled = 1 AND last_status = 'ok' AND last_error IS NOT NULL ORDER BY id",
+        "SELECT name, unreadable_note FROM sources WHERE enabled = 1 AND unreadable_note IS NOT NULL ORDER BY id",
     )
     .fetch_all(pool)
     .await

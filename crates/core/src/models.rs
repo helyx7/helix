@@ -21,6 +21,9 @@ pub struct Source {
     pub last_sync_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
+    /// Warning of the last full read (unreadable events); kept by a 304 and by an error.
+    #[serde(default)]
+    pub unreadable_note: Option<String>,
     pub created_at: String,
     #[serde(skip)]
     pub http_etag: Option<String>,

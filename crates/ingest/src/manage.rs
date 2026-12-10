@@ -322,6 +322,8 @@ pub struct SourceView {
     pub last_sync_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
+    /// Warning from the last full read (unreadable events), shown as a warning, not an error.
+    pub unreadable_note: Option<String>,
     pub items: i64,
     pub events: i64,
     pub documents: i64,
@@ -342,6 +344,7 @@ struct SourceRow {
     last_sync_at: Option<String>,
     last_status: Option<String>,
     last_error: Option<String>,
+    unreadable_note: Option<String>,
     created_at: String,
     items: i64,
     events: i64,
@@ -368,6 +371,7 @@ fn to_view(r: SourceRow) -> SourceView {
         last_sync_at: r.last_sync_at,
         last_status: r.last_status,
         last_error: r.last_error.as_deref().map(mask_urls),
+        unreadable_note: r.unreadable_note,
         items: r.items,
         events: r.events,
         documents: r.documents,
@@ -378,7 +382,7 @@ fn to_view(r: SourceRow) -> SourceView {
 }
 
 const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last_sync_at, s.last_status,
-        s.last_error, s.created_at,
+        s.last_error, s.unreadable_note, s.created_at,
         (SELECT count(*) FROM items i WHERE i.source_id = s.id) AS items,
         (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id WHERE i.source_id = s.id) AS events,
         (SELECT count(*) FROM documents d JOIN items i ON d.item_id = i.id WHERE i.source_id = s.id) AS documents,
