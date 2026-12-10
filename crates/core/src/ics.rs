@@ -13,8 +13,9 @@ pub struct IcsEvent {
     pub rrule: Option<String>,
     /// `STATUS:CANCELLED`: the organiser cancelled it.
     pub cancelled: bool,
-    /// `RECURRENCE-ID`: this VEVENT overrides one occurrence of the series with this UID.
-    pub recurrence_id: Option<String>,
+    /// `RECURRENCE-ID`: this VEVENT moves or cancels the occurrence of the series
+    /// that starts at this instant (`uid` of a moved one is `<UID>#<instant>`).
+    pub recurrence_id: Option<DateTime<Utc>>,
     /// `EXDATE`: occurrences of the series that were deleted.
     pub exdates: Vec<DateTime<Utc>>,
     /// `EXDATE;VALUE=DATE`: deleted days (any occurrence on that day).
@@ -32,7 +33,7 @@ struct Raw {
     duration: Option<String>,
     rrule: Option<String>,
     status: Option<String>,
-    recurrence_id: Option<String>,
+    recurrence_id: Option<(String, Vec<String>)>,
     exdates: Vec<(String, Vec<String>)>,
 }
 
@@ -51,7 +52,7 @@ impl Raw {
             "DURATION" => self.duration = Some(value.trim().to_string()),
             "RRULE" => self.rrule = Some(value.to_string()),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
-            "RECURRENCE-ID" => self.recurrence_id = Some(value.trim().to_string()),
+            "RECURRENCE-ID" => self.recurrence_id = Some((value.trim().to_string(), params.clone())),
             // One line can hold several dates, comma-separated.
             "EXDATE" => self.exdates.extend(value.split(',').map(|v| (v.to_string(), params.clone()))),
             _ => {}
@@ -61,6 +62,10 @@ impl Raw {
     fn into_event(self, default_tz: Tz) -> Option<IcsEvent> {
         let (raw_start, start_params) = self.dtstart?;
         let (start, all_day) = parse_dt(&raw_start, &start_params, default_tz)?;
+        let recurrence_id = match self.recurrence_id {
+            Some((v, p)) => Some(parse_dt(&v, &p, default_tz)?.0),
+            None => None,
+        };
         // DTEND wins; an unreadable DTEND or DURATION leaves the end empty, the event is kept.
         let end = self
             .dtend
@@ -83,7 +88,7 @@ impl Raw {
             all_day,
             rrule: self.rrule,
             cancelled: self.status.as_deref() == Some("CANCELLED"),
-            recurrence_id: self.recurrence_id,
+            recurrence_id,
             exdates: self
                 .exdates
                 .iter()
@@ -206,8 +211,26 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
             }
         }
     }
-    out.retain(|e| e.recurrence_id.is_none() || !masters.contains(&e.uid));
-    Parsed { events: out, rejected_uids, rejected_without_uid }
+    // Occurrence overrides. The original slot is deleted from its series; a
+    // moved override is then its own event, a cancelled one only deletes.
+    // An override without a master in the feed stays a normal event.
+    let (mut events, overrides): (Vec<IcsEvent>, Vec<IcsEvent>) = out.into_iter().partition(|e| e.recurrence_id.is_none());
+    for ov in overrides {
+        let Some(original) = ov.recurrence_id else { continue };
+        if !masters.contains(&ov.uid) {
+            events.push(ov);
+            continue;
+        }
+        if let Some(master) = events.iter_mut().find(|m| m.uid == ov.uid) {
+            master.exdates.push(original);
+        }
+        if !ov.cancelled {
+            let mut moved = ov;
+            moved.uid = format!("{}#{}", moved.uid, original.format("%Y%m%dT%H%M%SZ"));
+            events.push(moved);
+        }
+    }
+    Parsed { events, rejected_uids, rejected_without_uid }
 }
 
 fn is_date_value(value: &str, params: &[String]) -> bool {
@@ -570,12 +593,25 @@ mod tests {
     }
 
     #[test]
-    fn reads_recurrence_override_apart_from_master() {
+    fn moved_override_is_its_own_event_and_frees_the_original_slot() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
-        assert_eq!(evs.len(), 1, "the override is dropped, the master keeps its RRULE");
-        assert_eq!(evs[0].rrule.as_deref(), Some("FREQ=WEEKLY"));
-        assert_eq!(evs[0].recurrence_id, None);
+        assert_eq!(evs.len(), 2);
+        // 09:00 Zurich is 08:00Z: the master no longer shows that slot.
+        let master = evs.iter().find(|e| e.uid == "s").unwrap();
+        assert_eq!(master.rrule.as_deref(), Some("FREQ=WEEKLY"));
+        assert_eq!(master.exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
+        let moved = evs.iter().find(|e| e.uid == "s#20261202T080000Z").unwrap();
+        assert_eq!(moved.start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
+        assert_eq!(moved.rrule, None);
+    }
+
+    #[test]
+    fn cancelled_override_only_deletes_its_occurrence() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC).events;
+        assert_eq!(evs.len(), 1, "no event for the cancelled override");
+        assert_eq!(evs[0].exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
     }
 
     #[test]
@@ -583,7 +619,7 @@ mod tests {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1);
-        assert_eq!(evs[0].recurrence_id.as_deref(), Some("20261202T090000"));
+        assert_eq!(evs[0].recurrence_id, Some(Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()));
     }
 
     #[test]
@@ -592,7 +628,8 @@ mod tests {
         let parsed = parse(input, chrono_tz::UTC);
         assert_eq!(parsed.rejected_uids, ["a"]);
         assert_eq!(parsed.rejected_without_uid, 0);
-        assert_eq!(parsed.events.len(), 1);
+        // The master and the moved occurrence.
+        assert_eq!(parsed.events.len(), 2);
     }
 
     #[test]

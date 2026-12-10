@@ -102,14 +102,13 @@ fn utc_event_keeps_its_instants() {
 }
 
 #[test]
-#[ignore = "#36: l'occurrence déplacée (RECURRENCE-ID) est retirée au lieu d'être affichée à sa nouvelle heure"]
 fn moved_occurrence_is_shown_at_its_new_time() {
-    // 16 Nov moved from 10:00 to 14:00 Berlin: 13:00Z.
+    // 16 Nov moved from 10:00 to 14:00 Berlin: 13:00Z, its own event; its
+    // original slot (09:00Z) is deleted from the series.
     let evs = events();
-    assert!(
-        evs.iter().any(|e| e.uid == SERIES && e.start == utc(2026, 11, 16, 13, 0)),
-        "the moved occurrence is missing"
-    );
+    let moved = one(&evs, &format!("{SERIES}#20261116T090000Z"));
+    assert_eq!(moved.start, utc(2026, 11, 16, 13, 0));
+    assert!(one(&evs, SERIES).exdates.contains(&utc(2026, 11, 16, 9, 0)));
 }
 
 #[test]
@@ -125,5 +124,6 @@ fn exdate_removes_two_occurrences() {
     // 9 and 23 Nov, 10:00 Berlin (CET) = 09:00Z.
     let evs = events();
     let series = one(&evs, SERIES);
-    assert_eq!(series.exdates, vec![utc(2026, 11, 9, 9, 0), utc(2026, 11, 23, 9, 0)]);
+    assert!(series.exdates.contains(&utc(2026, 11, 9, 9, 0)));
+    assert!(series.exdates.contains(&utc(2026, 11, 23, 9, 0)));
 }

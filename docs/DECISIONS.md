@@ -248,3 +248,12 @@ https://github.com/fmeringdal/rust-rrule ; RFC 5545
 https://datatracker.ietf.org/doc/html/rfc5545 ; CLDR windowsZones.xml
 https://raw.githubusercontent.com/unicode-org/cldr/main/common/supplemental/windowsZones.xml.
 Dépendances mesurées avec `cargo tree` dans un projet jetable, sans build.
+
+**Mise à jour (2026-12-10, #36)** : le parseur maison reste (pas d'icalendar pour
+l'instant). Les overrides `RECURRENCE-ID` sont fusionnés dans `ics::parse` :
+l'occurrence d'origine (instant du `RECURRENCE-ID`) est ajoutée aux EXDATE du
+maître ; un override déplacé devient un événement propre, d'UID
+`<UID>#<instant d'origine UTC>`, donc stable d'une synchro à l'autre et gardé par
+le retrait des événements disparus ; un override annulé supprime seulement
+l'occurrence ; un override sans maître dans le flux reste un événement ordinaire.
+Le `shortcut:` de `sources/ics.rs` est retiré.
