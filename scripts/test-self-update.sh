@@ -38,6 +38,12 @@ run; check "signed tag installs" "$t/bin" new
 check "at the tag" <(git -C "$t/repo" rev-parse HEAD) "$(git -C "$t/origin" rev-parse 'v0.1.0^{commit}')"
 echo marker > "$t/bin"; run; check "same tag: nothing" "$t/bin" marker
 
+# A newer v* tag forged unsigned (force-created in origin) must not be installed.
+g "$t/origin" commit -qm forged --allow-empty; g "$t/origin" tag -f v0.2.5
+echo marker > "$t/bin"
+if run; then echo "FAIL forged tag: should exit non-zero"; cat "$t/log"; exit 1; fi
+check "forged newer tag: refused" "$t/bin" marker; untag v0.2.5
+
 g "$t/origin" commit -qm b --allow-empty; tag key v0.3.0; touch "$t/unhealthy"
 echo old > "$t/bin"; echo oldunit > "$t/sys/helix.service"; echo olddb > "$t/data/helix.db"
 if run; then echo "FAIL: should exit non-zero"; exit 1; fi
