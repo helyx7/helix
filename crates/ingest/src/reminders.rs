@@ -918,9 +918,6 @@ pub async fn run_cycle(
     if let Err(e) = enqueue_event_reminders(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue event reminders failed: {e}");
     }
-    if let Err(e) = helix_core::trash::purge_expired(pool).await {
-        tracing::warn!("trash purge failed: {e}");
-    }
     if let Err(e) = enqueue_daily_digest(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue digest failed: {e}");
     }
