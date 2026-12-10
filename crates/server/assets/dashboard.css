@@ -1188,7 +1188,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
 .priority-picker label { padding-inline: 4px; text-align: center; }
 
 .tag.is-quiet { color: var(--muted); }
-.tag.is-label { border-color: var(--line-active); color: var(--rose); }
+.tag.is-label { border-color: var(--line-strong); color: var(--text-soft); }
 .tag svg { width: 13px; height: 13px; }
 .checklist-count { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; font-weight: 620; }
 .checklist-count svg { width: 14px; height: 14px; }
