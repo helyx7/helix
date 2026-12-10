@@ -314,8 +314,8 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   justify-content: space-between;
   gap: var(--space-3);
   min-width: 0;
-  min-height: 72px;
-  padding: var(--space-4) var(--space-5);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -328,7 +328,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .overview-cell:focus-visible { outline-offset: -3px; border-radius: 0; }
 .overview-label { display: grid; gap: 2px; min-width: 0; font-size: var(--fs-xs); }
 .overview-label strong { color: var(--text); font-size: var(--fs-sm); font-weight: 660; }
-.overview-value { color: var(--text); font-size: var(--fs-stat); font-variant-numeric: tabular-nums; font-weight: 760; letter-spacing: -.045em; line-height: 1; }
+.overview-value { color: var(--text); font-size: clamp(20px, .4vw + 18px, 24px); font-variant-numeric: tabular-nums; font-weight: 760; letter-spacing: -.045em; line-height: 1; }
 .overview-cell.is-alert .overview-value { color: var(--warn); }
 .overview-cell.is-danger .overview-value { color: var(--danger); }
 
@@ -1640,3 +1640,9 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   select { font-weight: 400; }
   .task-toolbar .compact-field select, .task-toolbar .search-bar input { min-height: 36px; }
 }
+
+/* Today, quiet state: empty secondary panels fold into one line; Ma journée's empty state is one inline row. */
+.quiet-line { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-4); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--muted); font-size: var(--fs-xs); }
+.quiet-line .all-clear-mark { flex: 0 0 auto; }
+.empty-inline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; color: var(--muted); font-size: var(--fs-sm); }
+.empty-inline .btn { color: var(--text-soft); }

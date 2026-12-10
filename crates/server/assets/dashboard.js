@@ -959,18 +959,23 @@
 
           ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}
 
-          <section class="panel ${late.length ? "" : "panel-compact"}" aria-labelledby="lateHeading">
+          ${late.length ? `<section class="panel" aria-labelledby="lateHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="lateHeading">En retard · conservées</h2><p class="panel-description">${late.length ? "Tu as choisi de les garder dans ta liste." : "Aucune tâche gardée en retard."}</p></div>
-              <span class="panel-count ${late.length ? "is-alert" : ""}">${late.length}</span>
+              <div><h2 class="panel-title" id="lateHeading">En retard · conservées</h2><p class="panel-description">Tu as choisi de les garder dans ta liste.</p></div>
+              <span class="panel-count is-alert">${late.length}</span>
             </header>
-            ${late.length ? `<div class="list">${late.map((task) => taskRow(task)).join("")}</div>` : ""}
-          </section>
+            <div class="list">${late.map((task) => taskRow(task)).join("")}</div>
+          </section>` : ""}
 
-          <section class="panel ${unscheduled.length ? "" : "panel-compact"}" aria-labelledby="unscheduledHeading">
-            <header class="panel-header"><div><h2 class="panel-title" id="unscheduledHeading">Sans échéance</h2><p class="panel-description">${unscheduled.length ? "À placer quand tu auras choisi le bon moment." : "Tout est planifié."}</p></div><span class="panel-count">${unscheduled.length}</span></header>
-            ${unscheduled.length ? `<div class="list">${unscheduled.slice(0, 4).map((task) => taskRow(task)).join("")}</div>` : ""}
-          </section>
+          ${unscheduled.length ? `<section class="panel" aria-labelledby="unscheduledHeading">
+            <header class="panel-header"><div><h2 class="panel-title" id="unscheduledHeading">Sans échéance</h2><p class="panel-description">À placer quand tu auras choisi le bon moment.</p></div><span class="panel-count">${unscheduled.length}</span></header>
+            <div class="list">${unscheduled.slice(0, 4).map((task) => taskRow(task)).join("")}</div>
+          </section>` : ""}
+
+          ${(() => {
+            const quiet = [!late.length && "aucune tâche gardée en retard", !unscheduled.length && "rien sans échéance"].filter(Boolean);
+            return quiet.length ? `<p class="quiet-line"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><span>Tout est en ordre : ${quiet.join(", ")}.</span></p>` : "";
+          })()}
 
           <section class="panel" aria-labelledby="recentHeading">
             <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
@@ -1180,7 +1185,7 @@
       ${timedEvents.length || timedTasks.length
         ? `<div class="tl-grid" style="height:${(last - first) * HOUR_PX + 8}px">${hours.join("")}<div class="tl-track">${eventBlocks}${taskMarks}${nowLine}</div></div>
           <div class="tl-list list">${list}</div>`
-        : `<div class="empty-state"><strong>La journée est dégagée.</strong><p>Ajoute une tâche ou un événement pour la remplir.</p><button class="btn btn-small empty-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
+        : `<div class="empty-inline"><span>La journée est dégagée.<span class="visually-hidden"> Ajoute une tâche ou un événement pour la remplir.</span></span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
     </section>`;
   }
 
