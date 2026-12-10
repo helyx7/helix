@@ -87,3 +87,43 @@ async fn events_say_which_source_they_come_from() {
     let (_, one) = call(&app, &cookie, "GET", &format!("/api/events/{manual_id}"), None).await;
     assert!(one["source_id"].is_null(), "{one}");
 }
+
+#[tokio::test]
+async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "feed-token".into();
+    let state: AppState = build_state(cfg).await.unwrap();
+    let pool = state.pool.clone();
+    let app = router(state);
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule) VALUES (1, 'series', 'Cours', '2099-01-05T08:00:00Z', '2099-01-05T09:00:00Z', 'FREQ=WEEKLY')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at) VALUES (2, 'series#20990112T080000Z', 'Déplacé', '2099-01-12T10:00:00Z', '2099-01-12T11:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let feed = |app: axum::Router| async move {
+        let r = app
+            .oneshot(Request::builder().uri("/cal/feed-token/helix.ics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
+    };
+
+    // Live series: the master and its moved occurrence are both exported.
+    let live = feed(app.clone()).await;
+    assert_eq!(live.matches("UID:series\r\n").count(), 2, "{live}");
+    assert_eq!(live.matches("BEGIN:VEVENT").count(), 2, "{live}");
+
+    // Trash the master: the moved occurrence must not stand alone in the feed.
+    sqlx::query("UPDATE events SET trashed_at = '2099-01-01T00:00:00Z' WHERE id = 1").execute(&pool).await.unwrap();
+    let gone = feed(app).await;
+    assert_eq!(gone.matches("BEGIN:VEVENT").count(), 0, "{gone}");
+    assert!(!gone.contains("series"), "{gone}");
+}

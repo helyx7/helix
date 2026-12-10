@@ -1621,8 +1621,14 @@ async fn calendar_feed(
     let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at")
         .fetch_all(&state.pool)
         .await?;
+    // A moved occurrence (`<master>#<stamp>`) is exported only while its master is live.
+    let live: std::collections::HashSet<String> = rows.iter().map(|e| e.uid.clone()).collect();
     let mut events = Vec::new();
     for e in rows {
+        let (master, moved) = helix_core::ics::split_moved_uid(&e.uid);
+        if moved.is_some() && !live.contains(master) {
+            continue;
+        }
         let Ok(start) = DateTime::parse_from_rfc3339(&e.start_at) else {
             continue;
         };
