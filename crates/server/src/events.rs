@@ -504,16 +504,32 @@ pub async fn update(
     Ok(Json(series_view(&fetch(&state.pool, id).await?)))
 }
 
+/// The event and the moved occurrences of its series (uid `<UID>#<instant>`):
+/// a series is trashed or archived as a whole.
+pub(crate) async fn with_moved(pool: &SqlitePool, id: i64) -> Result<Vec<i64>, sqlx::Error> {
+    let rows: Vec<(i64,)> = sqlx::query_as(
+        "SELECT b.id FROM events a
+         JOIN events b ON b.id = a.id OR substr(b.uid, 1, length(a.uid) + 1) = a.uid || '#'
+         WHERE a.id = ?",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
 /// Move an event (manual or synced) to the trash.
 pub async fn delete(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<Value>, AppError> {
     fetch(&state.pool, id).await?;
-    helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
-    sqlx::query(
-        "UPDATE events SET trashed_at = coalesce(trashed_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ? AND purged = 0",
-    )
-    .bind(id)
-    .execute(&state.pool)
-    .await?;
+    for id in with_moved(&state.pool, id).await? {
+        helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
+        sqlx::query(
+            "UPDATE events SET trashed_at = coalesce(trashed_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ? AND purged = 0",
+        )
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    }
     let _ = state.tx.send("refresh".into());
     Ok(Json(json!({ "ok": true, "id": id, "trashed": true })))
 }
@@ -597,12 +613,16 @@ pub async fn decide(
             json!({ "ok": true, "task": task })
         }
         "archive" => {
-            sqlx::query(&format!("UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+            for id in with_moved(pool, id).await? {
+                sqlx::query(&format!("UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+            }
             json!({ "ok": true })
         }
         "trash" => {
-            helix_ingest::reminders::cancel_event_reminders(pool, id).await?;
-            sqlx::query(&format!("UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+            for id in with_moved(pool, id).await? {
+                helix_ingest::reminders::cancel_event_reminders(pool, id).await?;
+                sqlx::query(&format!("UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?")).bind(id).execute(pool).await?;
+            }
             json!({ "ok": true })
         }
         _ => return Err(AppError::bad("décision invalide (task, archive, trash)")),

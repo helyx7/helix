@@ -67,11 +67,16 @@ pub async fn restore(State(state): State<AppState>, Path((kind, id)): Path<(Stri
                 .rows_affected()
         }
         "event" => {
-            sqlx::query("UPDATE events SET trashed_at = NULL, archived = 0, decided_at = NULL WHERE id = ? AND purged = 0")
-                .bind(id)
-                .execute(&state.pool)
-                .await?
-                .rows_affected()
+            // Same series as trashing: the moved occurrences come back with it.
+            let mut changed = 0;
+            for row in crate::events::with_moved(&state.pool, id).await? {
+                changed += sqlx::query("UPDATE events SET trashed_at = NULL, archived = 0, decided_at = NULL WHERE id = ? AND purged = 0")
+                    .bind(row)
+                    .execute(&state.pool)
+                    .await?
+                    .rows_affected();
+            }
+            changed
         }
         _ => return Err(kind_error()),
     };
