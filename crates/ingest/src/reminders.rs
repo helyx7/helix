@@ -1237,6 +1237,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn moved_occurrence_is_reminded_at_its_new_time_only() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        // Weekly 10:00 Zurich (09:00Z); the 17 March occurrence moved to 11:00 Zurich
+        // (10:00Z) and its original slot is in the series' exdates, as the parser writes it.
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('s', 'Cours', ?, 0, 'FREQ=WEEKLY;COUNT=3', ?)")
+            .bind("2026-03-10T09:00:00+00:00")
+            .bind(r#"["2026-03-17T09:00:00+00:00"]"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('s#20260317T090000Z', 'Cours (déplacé)', ?, 0)")
+            .bind("2026-03-17T10:00:00+00:00")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // 30 minutes before the original time: no reminder for it.
+        let original = Utc.with_ymd_and_hms(2026, 3, 17, 8, 40, 0).unwrap();
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, original).await.unwrap(), 0);
+        // 30 minutes before the new time: one reminder, for the moved event.
+        let moved = Utc.with_ymd_and_hms(2026, 3, 17, 9, 40, 0).unwrap();
+        assert_eq!(enqueue_event_reminders_at(&pool, &notifier, BASE, moved).await.unwrap(), 1);
+        let (title,): (String,) = sqlx::query_as("SELECT title FROM notifications WHERE kind = 'event'").fetch_one(&pool).await.unwrap();
+        assert!(title.contains("11:00"), "{title}");
+    }
+
+    #[tokio::test]
     async fn deleted_occurrence_of_a_series_gets_no_reminder() {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         // Weekly 10:00 Zurich (09:00Z), the 17 March occurrence deleted.

@@ -1642,6 +1642,7 @@ async fn calendar_feed(
             rrule: e.rrule,
             cancelled: false,
             recurrence_id: None,
+            recurrence_is_date: false,
             exdates: excluded.instants,
             exdate_days: excluded.days,
         });
