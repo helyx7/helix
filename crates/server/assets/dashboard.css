@@ -1312,9 +1312,9 @@ dialog.sheet[open] { animation: sheet-in .22s var(--ease) both; }
 .calendar-filters { min-width: 0; margin: 0 0 var(--gap); padding: 0; border: 0; }
 .calendar-filter-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .calendar-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-xs); font-weight: 640; cursor: pointer; }
-.calendar-filter:has(input:checked) { border-color: hsl(var(--hue) 40% 46%); background: hsl(var(--hue) 28% 14%); color: var(--text); }
+.calendar-filter:has(input:checked) { border-color: hsl(var(--hue) 32% 34%); background: hsl(var(--hue) 28% 12%); color: var(--text); }
 .calendar-filter input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.calendar-filter .category-dot { background: hsl(var(--hue) 70% 62%); }
+.calendar-hidden-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--fs-sm); }
 @media (pointer: coarse) { .calendar-filter { min-height: var(--tap); } }
 .switch-field { align-content: start; }
 .event-actions { flex-wrap: wrap; }
