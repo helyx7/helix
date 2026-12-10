@@ -175,7 +175,11 @@ ok "backup-status.sh: unknown kind refused"
 # --- units: only the root unit may see the restic credentials -------------------------
 d="$repo_root/deploy"
 grep -q '^OnSuccess=helix-offsite.service$' "$d/helix-backup.service" || fail "units: local unit must start offsite on success"
-grep -q 'OnFailure=helix-alert@%n.service' "$d/helix-offsite.service" || fail "units: offsite unit needs failure alert"
+# %N (name without suffix) gives helix-alert@helix-backup.service; %n would give a double ".service".
+for u in helix-backup helix-offsite helix-update; do
+  grep -q "^OnFailure=helix-alert@%N.service$" "$d/$u.service" || fail "units: $u needs OnFailure=helix-alert@%N.service"
+done
+grep -q 'journalctl -u %i.service' "$d/helix-alert@.service" || fail "units: alert template must point at %i.service"
 grep -q '^User=root$' "$d/helix-offsite.service" || fail "units: offsite unit must run as root"
 grep -q '/etc/helix/restic.env' "$repo_root/scripts/offsite.sh" || fail "units: offsite.sh must read /etc/helix/restic.env"
 grep -q '^ExecStart=/bin/bash /usr/local/lib/helix/offsite.sh$' "$d/helix-offsite.service" || fail "units: offsite ExecStart wrong"
