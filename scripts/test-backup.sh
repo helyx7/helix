@@ -6,6 +6,9 @@
 #     systemd loads it (EnvironmentFile), then offsite.sh runs.
 #   - backup-status.sh: one result file per kind (local, offsite).
 #   - unit files: the local unit never references restic.
+# Owner and mode checks: the sandbox runs as a normal user, not root, so the test files
+# cannot be root-owned. A stat stub on PATH reports root ownership (FAKESTAT, FAKEDIRSTAT
+# override it per case). restic-env.sh itself is not changed for the tests.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$src/.." && pwd)
