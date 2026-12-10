@@ -310,14 +310,8 @@ pub async fn skip_new_task_reminders(
     let mut missed: Vec<(&str, String)> = Vec::new();
     if due < now {
         missed.push(("overdue", overdue_key(task_id, due)));
-    } else if all_day
-        && days == 0
-        && now.with_timezone(&tz).hour() >= ALL_DAY_REMINDER_HOUR
-    {
-        missed.push((
-            "reminder",
-            format!("task:{task_id}:{}:0", due.date_naive()),
-        ));
+    } else if all_day && days == 0 && now.with_timezone(&tz).hour() >= ALL_DAY_REMINDER_HOUR {
+        missed.push(("reminder", format!("task:{task_id}:{}:0", due.date_naive())));
     }
     let mut created = 0usize;
     for (kind, key) in missed {
@@ -1325,17 +1319,30 @@ mod tests {
         let now = at(10, 10, 0);
 
         // Deadlines of the last week or today, created now: already-passed ones get no push.
-        assert_eq!(new_sync_task(&pool, &notifier, "Hier", at(9, 23, 59), now).await, 1);
-        assert_eq!(new_sync_task(&pool, &notifier, "Ce matin", at(10, 23, 59), now).await, 1);
         assert_eq!(
-            enqueue_due_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            new_sync_task(&pool, &notifier, "Hier", at(9, 23, 59), now).await,
+            1
+        );
+        assert_eq!(
+            new_sync_task(&pool, &notifier, "Ce matin", at(10, 23, 59), now).await,
+            1
+        );
+        assert_eq!(
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap(),
             0,
             "no overdue or missed 07:00 push"
         );
         // A deadline tomorrow is still announced (control).
-        assert_eq!(new_sync_task(&pool, &notifier, "Demain", at(11, 23, 59), now).await, 0);
         assert_eq!(
-            enqueue_due_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            new_sync_task(&pool, &notifier, "Demain", at(11, 23, 59), now).await,
+            0
+        );
+        assert_eq!(
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap(),
             1
         );
     }
@@ -1354,9 +1361,14 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 10, 23, 59, 0)
             .unwrap()
             .with_timezone(&Utc);
-        assert_eq!(new_sync_task(&pool, &notifier, "Ce soir", due, now).await, 0);
         assert_eq!(
-            enqueue_due_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            new_sync_task(&pool, &notifier, "Ce soir", due, now).await,
+            0
+        );
+        assert_eq!(
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap(),
             1,
             "06:30: the morning reminder is not missed yet"
         );
@@ -1391,7 +1403,9 @@ mod tests {
             1
         );
         assert_eq!(
-            enqueue_event_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            enqueue_event_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap(),
             0,
             "the missed 07:00 push is not queued"
         );
@@ -1429,7 +1443,9 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(
-            enqueue_event_reminders_at(&pool, &notifier, BASE, seven).await.unwrap(),
+            enqueue_event_reminders_at(&pool, &notifier, BASE, seven)
+                .await
+                .unwrap(),
             1,
             "07:05: the morning push is still due"
         );
