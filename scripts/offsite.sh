@@ -27,16 +27,21 @@ if ! restic_env_complete; then
 fi
 
 echo "==> copie hors site (restic)"
-# Refuse symlinks instead of following them: a link could point outside the data.
-for p in "$DATA/backups" "$CONF" "$EXTRA"; do
-  if [ -L "$p" ]; then
-    echo "!! $p : lien symbolique refusé (rien n'est envoyé)" >&2
-    exit 1
-  fi
-done
-paths=("$DATA/backups")
-[ -f "$CONF" ] && paths+=("$CONF")
-[ -e "$EXTRA" ] && paths+=("$EXTRA")
+# Each path must resolve to itself: a symlink anywhere in it would make root back up
+# other files. Only the resolved path (the same string) goes to restic.
+resolve() {
+  local r
+  r=$(realpath -e -- "$1") && [ "$r" = "$1" ] && printf '%s\n' "$r"
+}
+add_path() {
+  local r
+  r=$(resolve "$1") || { echo "!! $1 : chemin non canonique ou lien symbolique (rien n'est envoyé)" >&2; exit 1; }
+  paths+=("$r")
+}
+paths=()
+add_path "$DATA/backups"
+if [ -e "$CONF" ] || [ -L "$CONF" ]; then add_path "$CONF"; fi
+if [ -e "$EXTRA" ] || [ -L "$EXTRA" ]; then add_path "$EXTRA"; fi
 restic backup "${paths[@]}"
 # Retention deletes snapshots. With an append-only target (recommended, see
 # docs/SERVER.md) the writer cannot delete: set HELIX_OFFSITE_PRUNE=no in restic.env

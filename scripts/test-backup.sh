@@ -153,6 +153,15 @@ grep -q "incomplet" "$t/out" || fail "offsite partial: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite partial: restic must not run"
 ok "offsite.sh: incomplete credentials file fails the unit"
 
+# 6e. Symlinked DATA dir: refused before restic runs (realpath must equal the path).
+clean
+ln -sfn "$t/data" "$t/data-link"
+if offsite "$t/restic.env" HELIX_DATA_DIR="$t/data-link"; then fail "offsite symlink data: must be refused"; fi
+grep -q "lien symbolique" "$t/out" || fail "offsite symlink data: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite symlink data: restic must not run"
+rm -f "$t/data-link"
+ok "offsite.sh: symlinked data dir refused"
+
 # 6d. Symlinked config (or data, or davmail folder): refused, never followed.
 clean
 ln -sfn "$t/config.toml" "$t/conf-link.toml"
