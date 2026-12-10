@@ -642,7 +642,7 @@ input, textarea, select {
   font-size: max(16px, var(--fs-sm)); /* ≥16px stops iOS zoom on focus */
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
-input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
+input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; font-weight: 400; }
 input:hover, textarea:hover, select:hover { border-color: var(--muted); }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px rgba(255, 82, 104, .22); }
 input[type="datetime-local"] { color-scheme: dark; }
@@ -1409,7 +1409,7 @@ span.task-mark.is-decide svg { width: 15px; height: 15px; }
 .task-card > .move-menu > summary:hover, .task-card > .move-menu[open] > summary { background: var(--surface-hover); }
 .task-card > .move-menu .move-menu-list { position: absolute; z-index: 6; right: 0; min-width: 190px; box-shadow: var(--shadow); }
 .task-card-meta { gap: 4px 8px; padding-inline-start: 32px; }
-.task-card-due { color: var(--rose); }
+.task-card-due { color: var(--muted); }
 .prio-mark { display: inline-flex; align-items: center; min-width: 22px; height: 20px; padding: 0 5px; border-radius: var(--radius-xs); font: 800 var(--fs-2xs)/1 var(--font); letter-spacing: -.02em; }
 .prio-mark.p3 { background: var(--danger-fill); color: var(--danger-text); box-shadow: inset 0 0 0 1px var(--danger-line); }
 .prio-mark.p2 { background: #302819; color: #ffe0a1; box-shadow: inset 0 0 0 1px #715c38; }
