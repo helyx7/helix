@@ -659,6 +659,18 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn moved_occurrence_is_kept_while_its_feed_lists_it() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, at("s#20261116T090000Z", 3)).await.unwrap();
+        // Still in the feed under its own uid: nothing is removed.
+        let n = engine.remove_vanished_events(&source, &["s".into(), "s#20261116T090000Z".into()]).await.unwrap();
+        assert_eq!(n, 0);
+        // Once the feed drops it, it goes like any other event.
+        let n = engine.remove_vanished_events(&source, &["s".into()]).await.unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
     async fn vanished_event_with_a_task_linked_by_event_id_stays() {
         let (engine, source) = engine().await;
         engine.upsert(&source, at("linked", 3)).await.unwrap();
