@@ -29,6 +29,8 @@ pub struct Deadline {
     pub details: Option<String>,
     pub due: DateTime<Utc>,
     pub all_day: bool,
+    /// Ticked in the note (`- [x]`): the task is done in Helix too.
+    pub done: bool,
 }
 
 /// Deadlines of one note, as engine items (`kind = "task"`).
@@ -45,6 +47,7 @@ pub fn items(
             let mut item = IncomingItem::new(format!("{rel}#{}", d.key), "task", d.title);
             item.due_at = Some(d.due);
             item.all_day = d.all_day;
+            item.done = d.done;
             item.body_md = Some(match d.details {
                 Some(details) => format!("{details}\n\nDepuis la note « {rel} »."),
                 None => format!("Depuis la note « {rel} »."),
@@ -105,14 +108,21 @@ fn table_row(line: &str, tz: Tz) -> Option<Deadline> {
         details,
         due,
         all_day,
+        done: false,
     })
 }
 
 fn checkbox(line: &str, tz: Tz) -> Option<Deadline> {
-    let rest = line
-        .strip_prefix("- [ ]")
-        .or_else(|| line.strip_prefix("* [ ]"))?
-        .trim();
+    let (rest, done) =
+        if let Some(rest) = ["- [ ]", "* [ ]"].iter().find_map(|p| line.strip_prefix(p)) {
+            (rest, false)
+        } else {
+            let rest = ["- [x]", "- [X]", "* [x]", "* [X]"]
+                .iter()
+                .find_map(|p| line.strip_prefix(p))?;
+            (rest, true)
+        };
+    let rest = rest.trim();
     let (date_at, marker_len) = if let Some(i) = rest.find("📅") {
         (i, "📅".len())
     } else {
@@ -131,6 +141,7 @@ fn checkbox(line: &str, tz: Tz) -> Option<Deadline> {
         details: None,
         due: end_of_day(date, tz)?,
         all_day: true,
+        done,
     })
 }
 
@@ -267,7 +278,17 @@ mod tests {
                 "Examen oral 162 (semaines 14–15)",
                 "Brochure sécurité (231) — PDF imprimable",
                 "Rendre le dossier 293",
+                "Déjà fait",
             ]
+        );
+        // A checked box is the same deadline (same key), flagged done.
+        assert_eq!(
+            found.iter().map(|d| d.done).collect::<Vec<_>>(),
+            [false, false, false, false, true]
+        );
+        assert_eq!(
+            found[3].key,
+            extract("- [x] Rendre le dossier 293 📅 2026-12-16", TZ, now())[0].key
         );
         // 22.11 is more than 7 days old: skipped. Module table: not a deadline table.
         let mpd = &found[0];
@@ -310,7 +331,8 @@ mod tests {
     #[test]
     fn items_are_tasks_with_category_and_labels() {
         let items = items("Home.md", HOME, TZ, now(), None);
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 5);
+        assert!(items[4].done && !items[3].done);
         assert!(items.iter().all(|i| i.kind == "task" && i.due_at.is_some()));
         assert!(items[0].external_id.starts_with("Home.md#table-"));
         assert_eq!(items[0].category.as_deref(), Some("École"));

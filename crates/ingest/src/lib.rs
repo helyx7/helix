@@ -434,6 +434,11 @@ impl Engine {
                 .as_ref()
                 .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
                 .map(|a| serde_json::Value::Array(a.clone()).to_string());
+            let existed: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE uid = ?)")
+                    .bind(uid)
+                    .fetch_one(&self.pool)
+                    .await?;
             sqlx::query(
                 "INSERT INTO events
                  (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
@@ -458,11 +463,33 @@ impl Engine {
             .bind(&exdates)
             .execute(&self.pool)
             .await?;
+
+            // First import of today's all-day event: its 07:00 push may have passed (#17).
+            if !existed
+                && item.all_day
+                && rrule.is_none()
+                && let Some(start_utc) = item.start_at
+            {
+                let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events WHERE uid = ?")
+                    .bind(uid)
+                    .fetch_one(&self.pool)
+                    .await?;
+                reminders::skip_missed_all_day_reminder(
+                    &self.pool,
+                    self.notifier.timezone(),
+                    Some(id),
+                    event_id,
+                    start_utc,
+                    None,
+                    Utc::now(),
+                )
+                .await?;
+            }
         }
 
         if item.kind != "event" {
-            if let Some(due_at) = &due {
-                sqlx::query(
+            if let (Some(due_at), Some(due_utc)) = (&due, item.due_at) {
+                let created_task = sqlx::query(
                     "INSERT INTO tasks
                      (item_id, title, due_at, due_all_day, priority, category, labels, managed_by_source)
                      SELECT ?, ?, ?, ?, 0, ?, ?, 1
@@ -477,6 +504,19 @@ impl Engine {
                 .bind(id)
                 .execute(&self.pool)
                 .await?;
+                // First import: deadlines already past must not push "en retard" (#17).
+                if created_task.rows_affected() == 1 {
+                    reminders::skip_new_task_reminders(
+                        &self.pool,
+                        self.notifier.timezone(),
+                        Some(id),
+                        created_task.last_insert_rowid(),
+                        due_utc,
+                        item.all_day,
+                        Utc::now(),
+                    )
+                    .await?;
+                }
 
                 // Source-managed tasks track updated assignment text/dates
                 // until the user edits or triages them.
@@ -517,6 +557,33 @@ impl Engine {
                 .bind(&labels)
                 .execute(&self.pool)
                 .await?;
+                // A ticked line (`- [x]`) finishes the task it made. Only when the
+                // item changed (or is new), so a task reopened in Helix stays open.
+                let open_task: Option<(i64,)> = sqlx::query_as(
+                    "SELECT id FROM tasks
+                     WHERE item_id = ? AND managed_by_source = 1 AND status IN ('open', 'late')
+                     LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+                if let (true, true, Some((task_id,))) = (item.done, changed, open_task) {
+                    sqlx::query(
+                        "DELETE FROM notifications
+                         WHERE status = 'pending' AND dedupe_key LIKE ?",
+                    )
+                    .bind(format!("task:{task_id}:%"))
+                    .execute(&self.pool)
+                    .await?;
+                    sqlx::query(
+                        "UPDATE tasks SET status = 'done', done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+                         WHERE id = ?",
+                    )
+                    .bind(task_id)
+                    .execute(&self.pool)
+                    .await?;
+                }
             } else {
                 // A source may remove a deadline; don't leave a stale due date.
                 let managed_task: Option<(i64,)> = sqlx::query_as(
@@ -630,6 +697,10 @@ fn content_hash(item: &IncomingItem) -> String {
             .unwrap_or_default()
             .as_bytes(),
     );
+    // Only a ticked item hashes differently: existing items keep their hash.
+    if item.done {
+        h.update(b"done");
+    }
     hex::encode(h.finalize())
 }
 
@@ -726,6 +797,77 @@ mod trash_sync_tests {
         item.event_uid = Some(uid.into());
         item.start_at = Some(Utc::now() + chrono::Duration::days(days));
         item
+    }
+
+    #[tokio::test]
+    async fn first_import_of_a_past_deadline_is_not_pushed_as_overdue() {
+        let (engine, source) = engine().await;
+        // assignment() is due 2 May 2026: already past for any run date after it.
+        engine
+            .upsert(&source, assignment("Rendu passé"))
+            .await
+            .unwrap();
+        let (status, kind): (String, String) = sqlx::query_as(
+            "SELECT n.status, n.kind FROM notifications n JOIN tasks t ON t.id = n.task_id",
+        )
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+        assert_eq!((status.as_str(), kind.as_str()), ("skipped", "overdue"));
+        // A later sync of the same item does not create a second row.
+        engine
+            .upsert(&source, assignment("Rendu passé"))
+            .await
+            .unwrap();
+        let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    #[tokio::test]
+    async fn ticked_line_completes_its_source_task_once() {
+        let (engine, source) = engine().await;
+        let mut ticked = assignment("Rendu coché");
+        ticked.done = true;
+        engine.upsert(&source, ticked).await.unwrap();
+        let status = |pool: sqlx::SqlitePool| async move {
+            let (s,): (String,) = sqlx::query_as("SELECT status FROM tasks")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            s
+        };
+        assert_eq!(status(engine.pool.clone()).await, "done");
+
+        // The user reopens it in Helix: the same ticked line does not undo that.
+        sqlx::query("UPDATE tasks SET status = 'open', done_at = NULL")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        let mut again = assignment("Rendu coché");
+        again.done = true;
+        engine.upsert(&source, again).await.unwrap();
+        assert_eq!(status(engine.pool.clone()).await, "open");
+    }
+
+    #[tokio::test]
+    async fn ticked_line_leaves_a_manual_task_alone() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, assignment("Mien")).await.unwrap();
+        sqlx::query("UPDATE tasks SET managed_by_source = 0")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        let mut ticked = assignment("Mien");
+        ticked.done = true;
+        engine.upsert(&source, ticked).await.unwrap();
+        let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "open");
     }
 
     async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {

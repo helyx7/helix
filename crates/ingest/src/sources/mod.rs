@@ -47,6 +47,8 @@ pub struct IncomingItem {
     pub start_at: Option<DateTime<Utc>>,
     pub end_at: Option<DateTime<Utc>>,
     pub all_day: bool,
+    /// The source marks the item as finished (a ticked checkbox).
+    pub done: bool,
     pub location: Option<String>,
     pub event_uid: Option<String>,
     pub raw: Option<String>,
@@ -73,6 +75,7 @@ impl IncomingItem {
             start_at: None,
             end_at: None,
             all_day: false,
+            done: false,
             location: None,
             event_uid: None,
             raw: None,
