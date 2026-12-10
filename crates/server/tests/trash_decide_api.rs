@@ -1,9 +1,9 @@
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, Response, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
 use chrono::{Duration, Utc};
 use helix_core::{auth, config::Config};
-use helix_server::{build_state, router, AppState};
-use serde_json::{json, Value};
+use helix_server::{AppState, build_state, router};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -41,28 +41,61 @@ impl App {
         cfg.notifications.ntfy_topic.clear();
         cfg.calendar.token = "test-calendar-token".into();
         let state = build_state(cfg).await.unwrap();
-        auth::create_user(&state.pool, "u", "test-password-123").await.unwrap();
+        auth::create_user(&state.pool, "u", "test-password-123")
+            .await
+            .unwrap();
         let router = router(state.clone());
-        let mut app = App { state, router, cookie: String::new() };
-        let login = app.raw("POST", "/api/login", Some(json!({"username":"u","password":"test-password-123"})), false).await;
-        app.cookie = login.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+        let mut app = App {
+            state,
+            router,
+            cookie: String::new(),
+        };
+        let login = app
+            .raw(
+                "POST",
+                "/api/login",
+                Some(json!({"username":"u","password":"test-password-123"})),
+                false,
+            )
+            .await;
+        app.cookie = login.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
         app
     }
 
-    async fn raw(&self, method: &str, uri: &str, body: Option<Value>, auth: bool) -> Response<Body> {
-        let mut req = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+    async fn raw(
+        &self,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+        auth: bool,
+    ) -> Response<Body> {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json");
         if auth {
             req = req.header(header::COOKIE, &self.cookie);
         }
         let bytes = body.map(|v| v.to_string()).unwrap_or_default();
-        self.router.clone().oneshot(req.body(Body::from(bytes)).unwrap()).await.unwrap()
+        self.router
+            .clone()
+            .oneshot(req.body(Body::from(bytes)).unwrap())
+            .await
+            .unwrap()
     }
 
     async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
         let r = self.raw(method, uri, body, true).await;
         let status = r.status();
         let bytes = to_bytes(r.into_body(), usize::MAX).await.unwrap();
-        let v = serde_json::from_slice(&bytes).unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
+        let v = serde_json::from_slice(&bytes)
+            .unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into()));
         (status, v)
     }
 
@@ -80,7 +113,11 @@ impl App {
 }
 
 fn ids(v: &Value) -> Vec<i64> {
-    v.as_array().unwrap().iter().map(|t| t["id"].as_i64().unwrap()).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect()
 }
 
 fn ago(d: Duration) -> String {
@@ -113,7 +150,11 @@ async fn new_routes_require_login() {
         ("POST", "/api/events/1/decide"),
         ("POST", "/api/events/past/decide-all"),
     ] {
-        assert_eq!(app.raw(m, uri, Some(json!({})), false).await.status(), StatusCode::UNAUTHORIZED, "{m} {uri}");
+        assert_eq!(
+            app.raw(m, uri, Some(json!({})), false).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "{m} {uri}"
+        );
     }
 }
 
@@ -121,29 +162,56 @@ async fn new_routes_require_login() {
 async fn task_goes_to_trash_and_comes_back() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Ranger"}))).await["id"].as_i64().unwrap();
-    app.ok("POST", "/api/tasks", Some(json!({"title":"Garder"}))).await;
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Ranger"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    app.ok("POST", "/api/tasks", Some(json!({"title":"Garder"})))
+        .await;
 
     let r = app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
-    assert_eq!((r["ok"].as_bool(), r["trashed"].as_bool()), (Some(true), Some(true)));
-    assert_eq!(app.call("DELETE", "/api/tasks/9999", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        (r["ok"].as_bool(), r["trashed"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert_eq!(
+        app.call("DELETE", "/api/tasks/9999", None).await.0,
+        StatusCode::NOT_FOUND
+    );
 
     for view in ["active", "all", "review"] {
-        let list = app.ok("GET", &format!("/api/tasks?view={view}"), None).await;
+        let list = app
+            .ok("GET", &format!("/api/tasks?view={view}"), None)
+            .await;
         assert!(!ids(&list).contains(&id), "{view}");
     }
     let trash = app.ok("GET", "/api/trash", None).await;
     assert_eq!(ids(&trash["tasks"]), vec![id]);
     assert!(trash["tasks"][0]["trashed_at"].is_string());
     assert_eq!(trash["purge_days"], 30);
-    assert_eq!(app.ok("GET", "/api/dashboard", None).await["totals"]["trash"], 1);
+    assert_eq!(
+        app.ok("GET", "/api/dashboard", None).await["totals"]["trash"],
+        1
+    );
     assert_eq!(app.ok("GET", "/api/dashboard", None).await["trash"], 1);
 
-    app.ok("POST", &format!("/api/trash/task/{id}/restore"), None).await;
+    app.ok("POST", &format!("/api/trash/task/{id}/restore"), None)
+        .await;
     assert!(ids(&app.ok("GET", "/api/tasks", None).await).contains(&id));
     assert_eq!(app.ok("GET", "/api/trash", None).await["tasks"], json!([]));
-    assert_eq!(app.call("POST", "/api/trash/task/9999/restore", None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(app.call("POST", &format!("/api/trash/note/{id}/restore"), None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        app.call("POST", "/api/trash/task/9999/restore", None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.call("POST", &format!("/api/trash/note/{id}/restore"), None)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]
@@ -151,40 +219,95 @@ async fn delete_for_good_removes_manual_rows_and_keeps_tombstones_for_synced_one
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
-    let manual = app.ok("POST", "/api/tasks", Some(json!({"title":"À moi"}))).await["id"].as_i64().unwrap();
-    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (600, 'Source', 'source')").execute(pool).await.unwrap();
-    let manual_event = app.ok("POST", "/api/events", Some(json!({"title":"Perso","start_at":"2099-01-01T10:00:00Z"}))).await["id"].as_i64().unwrap();
-    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (601, 'sync-601', 'Synchro', '2099-01-02T10:00:00Z')").execute(pool).await.unwrap();
-
-    for (kind, id) in [("tasks", manual), ("tasks", 600), ("events", manual_event), ("events", 601)] {
-        app.ok("DELETE", &format!("/api/{kind}/{id}"), None).await;
-    }
-    for (kind, id) in [("task", manual), ("task", 600), ("event", manual_event), ("event", 601)] {
-        app.ok("DELETE", &format!("/api/trash/{kind}/{id}"), None).await;
-    }
-    // Manual rows are gone; synced rows stay as tombstones (the sync would recreate them).
-    let gone: Vec<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE id = ? UNION ALL SELECT id FROM events WHERE id = ?")
-        .bind(manual)
-        .bind(manual_event)
-        .fetch_all(pool)
+    let manual = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"À moi"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (600, 'Source', 'source')")
+        .execute(pool)
         .await
         .unwrap();
+    let manual_event = app
+        .ok(
+            "POST",
+            "/api/events",
+            Some(json!({"title":"Perso","start_at":"2099-01-01T10:00:00Z"})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (601, 'sync-601', 'Synchro', '2099-01-02T10:00:00Z')").execute(pool).await.unwrap();
+
+    for (kind, id) in [
+        ("tasks", manual),
+        ("tasks", 600),
+        ("events", manual_event),
+        ("events", 601),
+    ] {
+        app.ok("DELETE", &format!("/api/{kind}/{id}"), None).await;
+    }
+    for (kind, id) in [
+        ("task", manual),
+        ("task", 600),
+        ("event", manual_event),
+        ("event", 601),
+    ] {
+        app.ok("DELETE", &format!("/api/trash/{kind}/{id}"), None)
+            .await;
+    }
+    // Manual rows are gone; synced rows stay as tombstones (the sync would recreate them).
+    let gone: Vec<(i64,)> = sqlx::query_as(
+        "SELECT id FROM tasks WHERE id = ? UNION ALL SELECT id FROM events WHERE id = ?",
+    )
+    .bind(manual)
+    .bind(manual_event)
+    .fetch_all(pool)
+    .await
+    .unwrap();
     assert!(gone.is_empty());
     let (task_status, task_purged, task_trashed): (String, i64, Option<String>) =
-        sqlx::query_as("SELECT status, purged, trashed_at FROM tasks WHERE id = 600").fetch_one(pool).await.unwrap();
-    assert_eq!((task_status.as_str(), task_purged, task_trashed), ("dismissed", 1, None));
+        sqlx::query_as("SELECT status, purged, trashed_at FROM tasks WHERE id = 600")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (task_status.as_str(), task_purged, task_trashed),
+        ("dismissed", 1, None)
+    );
     let (hidden, purged, trashed): (i64, i64, Option<String>) =
-        sqlx::query_as("SELECT hidden, purged, trashed_at FROM events WHERE id = 601").fetch_one(pool).await.unwrap();
+        sqlx::query_as("SELECT hidden, purged, trashed_at FROM events WHERE id = 601")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!((hidden, purged, trashed), (1, 1, None));
 
     // Never listed again, whatever the filter.
     let trash = app.ok("GET", "/api/trash", None).await;
-    assert_eq!((trash["tasks"].clone(), trash["events"].clone(), trash["archived"].clone()), (json!([]), json!([]), json!([])));
+    assert_eq!(
+        (
+            trash["tasks"].clone(),
+            trash["events"].clone(),
+            trash["archived"].clone()
+        ),
+        (json!([]), json!([]), json!([]))
+    );
     assert!(ids(&app.ok("GET", "/api/tasks?view=dismissed", None).await).is_empty());
     assert!(ids(&app.ok("GET", "/api/tasks?status=all", None).await).is_empty());
-    let events = app.ok("GET", "/api/events?from=2098-12-01&to=2099-02-01&include_hidden=true", None).await;
+    let events = app
+        .ok(
+            "GET",
+            "/api/events?from=2098-12-01&to=2099-02-01&include_hidden=true",
+            None,
+        )
+        .await;
     assert!(ids(&events).is_empty());
-    assert_eq!(app.call("POST", "/api/trash/event/601/restore", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.call("POST", "/api/trash/event/601/restore", None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -195,33 +318,71 @@ async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
     let day = Duration::days(1);
     insert_event(&app, 1, "À décider", day * 2).await;
     insert_event(&app, 2, "Récurrent", day * 2).await;
-    sqlx::query("UPDATE events SET rrule = 'FREQ=WEEKLY' WHERE id = 2").execute(pool).await.unwrap();
+    sqlx::query("UPDATE events SET rrule = 'FREQ=WEEKLY' WHERE id = 2")
+        .execute(pool)
+        .await
+        .unwrap();
     insert_event(&app, 3, "Avec tâche", day * 2).await;
-    sqlx::query("INSERT INTO tasks (title, event_id, origin) VALUES ('Suite', 3, 'manual')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO tasks (title, event_id, origin) VALUES ('Suite', 3, 'manual')")
+        .execute(pool)
+        .await
+        .unwrap();
     insert_event(&app, 4, "Décidé", day * 2).await;
-    sqlx::query("UPDATE events SET decided_at = ? WHERE id = 4").bind(ago(day)).execute(pool).await.unwrap();
+    sqlx::query("UPDATE events SET decided_at = ? WHERE id = 4")
+        .bind(ago(day))
+        .execute(pool)
+        .await
+        .unwrap();
     insert_event(&app, 5, "Caché", day * 2).await;
-    sqlx::query("UPDATE events SET hidden = 1 WHERE id = 5").execute(pool).await.unwrap();
+    sqlx::query("UPDATE events SET hidden = 1 WHERE id = 5")
+        .execute(pool)
+        .await
+        .unwrap();
     insert_event(&app, 6, "Archivé", day * 2).await;
-    sqlx::query("UPDATE events SET archived = 1 WHERE id = 6").execute(pool).await.unwrap();
+    sqlx::query("UPDATE events SET archived = 1 WHERE id = 6")
+        .execute(pool)
+        .await
+        .unwrap();
     insert_event(&app, 7, "Vieux", day * 20).await;
     insert_event(&app, 8, "À venir", -day * 2).await;
     insert_event(&app, 9, "Corbeille", day * 2).await;
-    sqlx::query("UPDATE events SET trashed_at = ? WHERE id = 9").bind(ago(day)).execute(pool).await.unwrap();
+    sqlx::query("UPDATE events SET trashed_at = ? WHERE id = 9")
+        .bind(ago(day))
+        .execute(pool)
+        .await
+        .unwrap();
     // Linked through the item (same item as a task).
-    sqlx::query("INSERT INTO items (id, external_id, title) VALUES (50, 'x', 'Cours')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO items (id, external_id, title) VALUES (50, 'x', 'Cours')")
+        .execute(pool)
+        .await
+        .unwrap();
     insert_event(&app, 10, "Même item", day * 2).await;
-    sqlx::query("UPDATE events SET item_id = 50 WHERE id = 10").execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO tasks (title, item_id) VALUES ('Devoir', 50)").execute(pool).await.unwrap();
+    sqlx::query("UPDATE events SET item_id = 50 WHERE id = 10")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO tasks (title, item_id) VALUES ('Devoir', 50)")
+        .execute(pool)
+        .await
+        .unwrap();
     // Newest first; the default window is 14 days.
     insert_event(&app, 11, "Hier", day).await;
 
     let inbox = app.ok("GET", "/api/events/past", None).await;
     assert_eq!(ids(&inbox), vec![11, 1]);
     assert_eq!(inbox[0]["occurrence_start"].as_str().is_some(), true);
-    assert_eq!(ids(&app.ok("GET", "/api/events/past?days=30", None).await), vec![11, 1, 7]);
-    assert_eq!(ids(&app.ok("GET", "/api/events/past?days=1000", None).await), vec![11, 1, 7]);
-    assert_eq!(app.ok("GET", "/api/dashboard", None).await["past_events"], 2);
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/past?days=30", None).await),
+        vec![11, 1, 7]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/past?days=1000", None).await),
+        vec![11, 1, 7]
+    );
+    assert_eq!(
+        app.ok("GET", "/api/dashboard", None).await["past_events"],
+        2
+    );
 }
 
 #[tokio::test]
@@ -233,43 +394,129 @@ async fn decide_creates_a_linked_task_archives_or_trashes() {
         insert_event(&app, id, &format!("Réunion {id}"), day * 2).await;
     }
 
-    let r = app.ok("POST", "/api/events/1/decide", Some(json!({"action":"task"}))).await;
+    let r = app
+        .ok(
+            "POST",
+            "/api/events/1/decide",
+            Some(json!({"action":"task"})),
+        )
+        .await;
     assert_eq!(r["ok"], true);
     let task = &r["task"];
-    assert_eq!((task["title"].as_str(), task["event_id"].as_i64(), task["origin"].as_str(), task["status"].as_str()), (Some("Réunion 1"), Some(1), Some("manual"), Some("open")));
+    assert_eq!(
+        (
+            task["title"].as_str(),
+            task["event_id"].as_i64(),
+            task["origin"].as_str(),
+            task["status"].as_str()
+        ),
+        (Some("Réunion 1"), Some(1), Some("manual"), Some("open"))
+    );
     assert!(task["due_at"].is_null());
     let due = (Utc::now() + Duration::days(3)).to_rfc3339();
-    let r = app.ok("POST", "/api/events/2/decide", Some(json!({"action":"task","title":"Envoyer le compte rendu","due_at":due}))).await;
+    let r = app
+        .ok(
+            "POST",
+            "/api/events/2/decide",
+            Some(json!({"action":"task","title":"Envoyer le compte rendu","due_at":due})),
+        )
+        .await;
     assert_eq!(r["task"]["title"], "Envoyer le compte rendu");
     assert!(r["task"]["due_at"].is_string());
-    assert_eq!(ids(&app.ok("GET", "/api/events/1/tasks", None).await), vec![r_task_id(&app, 1).await]);
-    assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), vec![4, 3]);
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/1/tasks", None).await),
+        vec![r_task_id(&app, 1).await]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/past", None).await),
+        vec![4, 3]
+    );
 
-    app.ok("POST", "/api/events/3/decide", Some(json!({"action":"archive"}))).await;
-    app.ok("POST", "/api/events/4/decide", Some(json!({"action":"trash"}))).await;
-    assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), Vec::<i64>::new());
+    app.ok(
+        "POST",
+        "/api/events/3/decide",
+        Some(json!({"action":"archive"})),
+    )
+    .await;
+    app.ok(
+        "POST",
+        "/api/events/4/decide",
+        Some(json!({"action":"trash"})),
+    )
+    .await;
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/past", None).await),
+        Vec::<i64>::new()
+    );
     let trash = app.ok("GET", "/api/trash", None).await;
-    assert_eq!((ids(&trash["archived"]), ids(&trash["events"])), (vec![3], vec![4]));
+    assert_eq!(
+        (ids(&trash["archived"]), ids(&trash["events"])),
+        (vec![3], vec![4])
+    );
     // Archived and trashed events leave the agenda; restore brings them back to the inbox.
-    let (from, to) = ((Utc::now() - Duration::days(30)).format("%Y-%m-%d"), (Utc::now() + Duration::days(30)).format("%Y-%m-%d"));
-    let agenda = app.ok("GET", &format!("/api/events?from={from}&to={to}"), None).await;
+    let (from, to) = (
+        (Utc::now() - Duration::days(30)).format("%Y-%m-%d"),
+        (Utc::now() + Duration::days(30)).format("%Y-%m-%d"),
+    );
+    let agenda = app
+        .ok("GET", &format!("/api/events?from={from}&to={to}"), None)
+        .await;
     assert_eq!(ids(&agenda), vec![1, 2]);
     app.ok("POST", "/api/trash/event/3/restore", None).await;
     app.ok("POST", "/api/trash/event/4/restore", None).await;
-    assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), vec![4, 3]);
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/past", None).await),
+        vec![4, 3]
+    );
 
-    app.bad("POST", "/api/events/3/decide", json!({"action":"boom"})).await;
-    assert_eq!(app.call("POST", "/api/events/999/decide", Some(json!({"action":"archive"}))).await.0, StatusCode::NOT_FOUND);
+    app.bad("POST", "/api/events/3/decide", json!({"action":"boom"}))
+        .await;
+    assert_eq!(
+        app.call(
+            "POST",
+            "/api/events/999/decide",
+            Some(json!({"action":"archive"}))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 
-    let r = app.ok("POST", "/api/events/past/decide-all", Some(json!({"action":"archive"}))).await;
+    let r = app
+        .ok(
+            "POST",
+            "/api/events/past/decide-all",
+            Some(json!({"action":"archive"})),
+        )
+        .await;
     assert_eq!(r["count"], 2);
-    assert_eq!(app.ok("POST", "/api/events/past/decide-all", Some(json!({"action":"archive"}))).await["count"], 0);
-    app.bad("POST", "/api/events/past/decide-all", json!({"action":"trash"})).await;
-    assert_eq!(ids(&app.ok("GET", "/api/trash", None).await["archived"]).len(), 2);
+    assert_eq!(
+        app.ok(
+            "POST",
+            "/api/events/past/decide-all",
+            Some(json!({"action":"archive"}))
+        )
+        .await["count"],
+        0
+    );
+    app.bad(
+        "POST",
+        "/api/events/past/decide-all",
+        json!({"action":"trash"}),
+    )
+    .await;
+    assert_eq!(
+        ids(&app.ok("GET", "/api/trash", None).await["archived"]).len(),
+        2
+    );
 }
 
 async fn r_task_id(app: &App, event: i64) -> i64 {
-    let (id,): (i64,) = sqlx::query_as("SELECT id FROM tasks WHERE event_id = ?").bind(event).fetch_one(&app.state.pool).await.unwrap();
+    let (id,): (i64,) = sqlx::query_as("SELECT id FROM tasks WHERE event_id = ?")
+        .bind(event)
+        .fetch_one(&app.state.pool)
+        .await
+        .unwrap();
     id
 }
 
@@ -278,29 +525,75 @@ async fn done_tasks_stay_visible_for_a_day_then_live_in_the_trash_view() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
-    let fresh = app.ok("POST", "/api/tasks", Some(json!({"title":"Fraîche"}))).await["id"].as_i64().unwrap();
-    let old = app.ok("POST", "/api/tasks", Some(json!({"title":"Ancienne"}))).await["id"].as_i64().unwrap();
-    app.ok("POST", "/api/tasks", Some(json!({"title":"Ouverte"}))).await;
+    let fresh = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Fraîche"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let old = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Ancienne"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    app.ok("POST", "/api/tasks", Some(json!({"title":"Ouverte"})))
+        .await;
     for id in [fresh, old] {
-        app.ok("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action":"complete"}))).await;
+        app.ok(
+            "POST",
+            &format!("/api/tasks/{id}/action"),
+            Some(json!({"action":"complete"})),
+        )
+        .await;
     }
-    sqlx::query("UPDATE tasks SET done_at = ? WHERE id = ?").bind(ago(Duration::hours(25))).bind(old).execute(pool).await.unwrap();
+    sqlx::query("UPDATE tasks SET done_at = ? WHERE id = ?")
+        .bind(ago(Duration::hours(25)))
+        .bind(old)
+        .execute(pool)
+        .await
+        .unwrap();
 
-    let titles = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap().to_string()).collect() };
-    assert_eq!(titles(&app.ok("GET", "/api/tasks", None).await), vec!["Ouverte"]);
+    let titles = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        titles(&app.ok("GET", "/api/tasks", None).await),
+        vec!["Ouverte"]
+    );
     let mut with_done = titles(&app.ok("GET", "/api/tasks?recent_done=true", None).await);
     with_done.sort();
     assert_eq!(with_done, vec!["Fraîche", "Ouverte"]);
     // Filters still apply to the recently done ones.
-    assert_eq!(titles(&app.ok("GET", "/api/tasks?recent_done=true&q=Ouv", None).await), vec!["Ouverte"]);
+    assert_eq!(
+        titles(
+            &app.ok("GET", "/api/tasks?recent_done=true&q=Ouv", None)
+                .await
+        ),
+        vec!["Ouverte"]
+    );
 
     let trash = app.ok("GET", "/api/trash", None).await;
     assert_eq!(ids(&trash["done"]), vec![old]);
     // Uncheck = reopen, from the active list or from the trash view.
-    let t = app.ok("POST", &format!("/api/tasks/{old}/action"), Some(json!({"action":"reopen"}))).await;
+    let t = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{old}/action"),
+            Some(json!({"action":"reopen"})),
+        )
+        .await;
     assert_eq!(t["status"], "open");
     assert_eq!(app.ok("GET", "/api/trash", None).await["done"], json!([]));
-    let t = app.ok("POST", &format!("/api/tasks/{fresh}/action"), Some(json!({"action":"reopen"}))).await;
+    let t = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{fresh}/action"),
+            Some(json!({"action":"reopen"})),
+        )
+        .await;
     assert_eq!(t["status"], "open");
 }
 
@@ -309,36 +602,92 @@ async fn empty_trash_and_the_30_day_purge() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
-    let old_task = app.ok("POST", "/api/tasks", Some(json!({"title":"Vieille"}))).await["id"].as_i64().unwrap();
-    let new_task = app.ok("POST", "/api/tasks", Some(json!({"title":"Récente"}))).await["id"].as_i64().unwrap();
+    let old_task = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Vieille"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let new_task = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Récente"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
     sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (700, 'sync-700', 'Vieux synchro', '2026-01-01T10:00:00Z')").execute(pool).await.unwrap();
     for (kind, id) in [("tasks", old_task), ("tasks", new_task), ("events", 700)] {
         app.ok("DELETE", &format!("/api/{kind}/{id}"), None).await;
     }
-    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?").bind(ago(Duration::days(31))).bind(old_task).execute(pool).await.unwrap();
-    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?").bind(ago(Duration::days(29))).bind(new_task).execute(pool).await.unwrap();
-    sqlx::query("UPDATE events SET trashed_at = ? WHERE id = 700").bind(ago(Duration::days(40))).execute(pool).await.unwrap();
+    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
+        .bind(ago(Duration::days(31)))
+        .bind(old_task)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
+        .bind(ago(Duration::days(29)))
+        .bind(new_task)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE events SET trashed_at = ? WHERE id = 700")
+        .bind(ago(Duration::days(40)))
+        .execute(pool)
+        .await
+        .unwrap();
 
     assert_eq!(helix_core::trash::purge_expired(pool).await.unwrap(), 2);
-    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE id = ?").bind(old_task).fetch_one(pool).await.unwrap();
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE id = ?")
+        .bind(old_task)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
-    let (purged,): (i64,) = sqlx::query_as("SELECT purged FROM events WHERE id = 700").fetch_one(pool).await.unwrap();
+    let (purged,): (i64,) = sqlx::query_as("SELECT purged FROM events WHERE id = 700")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     assert_eq!(purged, 1, "synced events keep a tombstone");
-    assert_eq!(ids(&app.ok("GET", "/api/trash", None).await["tasks"]), vec![new_task]);
+    assert_eq!(
+        ids(&app.ok("GET", "/api/trash", None).await["tasks"]),
+        vec![new_task]
+    );
     // The worker tick runs the purge too.
-    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?").bind(ago(Duration::days(31))).bind(new_task).execute(pool).await.unwrap();
-    helix_ingest::reminders::run_cycle(pool, &app.state.notifier, "https://h.test").await.unwrap();
+    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
+        .bind(ago(Duration::days(31)))
+        .bind(new_task)
+        .execute(pool)
+        .await
+        .unwrap();
+    helix_ingest::reminders::run_cycle(pool, &app.state.notifier, "https://h.test")
+        .await
+        .unwrap();
     assert_eq!(app.ok("GET", "/api/trash", None).await["tasks"], json!([]));
 
     // Emptying only touches trashed rows (not archived events or old done tasks).
-    let kept = app.ok("POST", "/api/tasks", Some(json!({"title":"Reste"}))).await["id"].as_i64().unwrap();
-    let doomed = app.ok("POST", "/api/tasks", Some(json!({"title":"Part"}))).await["id"].as_i64().unwrap();
-    app.ok("DELETE", &format!("/api/tasks/{doomed}"), None).await;
+    let kept = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Reste"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let doomed = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Part"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    app.ok("DELETE", &format!("/api/tasks/{doomed}"), None)
+        .await;
     insert_event(&app, 701, "Archivé", Duration::days(3)).await;
-    app.ok("POST", "/api/events/701/decide", Some(json!({"action":"archive"}))).await;
+    app.ok(
+        "POST",
+        "/api/events/701/decide",
+        Some(json!({"action":"archive"})),
+    )
+    .await;
     assert_eq!(app.ok("DELETE", "/api/trash", None).await["count"], 1);
     let trash = app.ok("GET", "/api/trash", None).await;
-    assert_eq!((ids(&trash["archived"]), trash["tasks"].clone()), (vec![701], json!([])));
+    assert_eq!(
+        (ids(&trash["archived"]), trash["tasks"].clone()),
+        (vec![701], json!([]))
+    );
     assert!(ids(&app.ok("GET", "/api/tasks", None).await).contains(&kept));
 }
 
@@ -349,14 +698,34 @@ async fn trashed_tasks_and_events_get_no_notifications() {
     let pool = &app.state.pool;
     let notifier = &app.state.notifier;
     let due = Utc::now() + Duration::minutes(20);
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"Rendez-vous","due_at":due.to_rfc3339()}))).await["id"].as_i64().unwrap();
+    let id = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Rendez-vous","due_at":due.to_rfc3339()})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
     app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
-    assert_eq!(helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(), 0);
-    app.ok("POST", &format!("/api/trash/task/{id}/restore"), None).await;
+    assert_eq!(
+        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+            .await
+            .unwrap(),
+        0
+    );
+    app.ok("POST", &format!("/api/trash/task/{id}/restore"), None)
+        .await;
     // Restored: the timed task gets its "soon" push (once) plus the day reminder.
-    let n = helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap();
+    let n = helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+        .await
+        .unwrap();
     assert!(n >= 1);
-    let (soon,): (i64,) = sqlx::query_as("SELECT count(*) FROM notifications WHERE dedupe_key LIKE '%:soon'").fetch_one(pool).await.unwrap();
+    let (soon,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM notifications WHERE dedupe_key LIKE '%:soon'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(soon, 1);
 }
 
@@ -368,7 +737,13 @@ async fn documents_support_limit_offset_search_and_source_filter() {
     sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'local', 'A', '{\"path\":\"/a\"}'), (2, 'local', 'B', '{\"path\":\"/b\"}')").execute(pool).await.unwrap();
     for (i, source) in [(1, 1), (2, 1), (3, 2)] {
         sqlx::query("INSERT INTO items (id, source_id, external_id, title) VALUES (?, ?, ?, ?)")
-            .bind(i).bind(source).bind(format!("e{i}")).bind(format!("item {i}")).execute(pool).await.unwrap();
+            .bind(i)
+            .bind(source)
+            .bind(format!("e{i}"))
+            .bind(format!("item {i}"))
+            .execute(pool)
+            .await
+            .unwrap();
     }
     // 350 documents: no silent cap at 300.
     for n in 0..350 {
@@ -382,12 +757,35 @@ async fn documents_support_limit_offset_search_and_source_filter() {
             .await
             .unwrap();
     }
-    assert_eq!(app.ok("GET", "/api/documents", None).await.as_array().unwrap().len(), 350);
-    let page = app.ok("GET", "/api/documents?limit=10&offset=5", None).await;
+    assert_eq!(
+        app.ok("GET", "/api/documents", None)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        350
+    );
+    let page = app
+        .ok("GET", "/api/documents?limit=10&offset=5", None)
+        .await;
     assert_eq!(page.as_array().unwrap().len(), 10);
     assert_eq!(page[0]["title"], "doc-344.pdf");
-    assert_eq!(app.ok("GET", "/api/documents?q=100%25", None).await.as_array().unwrap().len(), 1);
-    assert_eq!(app.ok("GET", "/api/documents?q=DOC-12", None).await.as_array().unwrap().len(), 11);
+    assert_eq!(
+        app.ok("GET", "/api/documents?q=100%25", None)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        app.ok("GET", "/api/documents?q=DOC-12", None)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        11
+    );
     let src2 = app.ok("GET", "/api/documents?source=2", None).await;
     assert_eq!(src2.as_array().unwrap().len(), 116);
     assert!(src2.as_array().unwrap().iter().all(|d| d["item_id"] == 3));
@@ -401,16 +799,24 @@ async fn all_day_event_without_end_is_not_past_until_its_day_is_over() {
     // ICS all-day events may carry no DTEND: one day long. Started 2 h ago
     // (today) = still running; started 30 h ago = over.
     for (id, started) in [(21, Duration::hours(2)), (22, Duration::hours(30))] {
-        sqlx::query("INSERT INTO events (id, uid, title, start_at, all_day) VALUES (?, ?, 'Jour', ?, 1)")
-            .bind(id)
-            .bind(format!("uid-{id}"))
-            .bind(ago(started))
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO events (id, uid, title, start_at, all_day) VALUES (?, ?, 'Jour', ?, 1)",
+        )
+        .bind(id)
+        .bind(format!("uid-{id}"))
+        .bind(ago(started))
+        .execute(pool)
+        .await
+        .unwrap();
     }
-    assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), vec![22]);
-    assert_eq!(app.ok("GET", "/api/dashboard", None).await["past_events"], 1);
+    assert_eq!(
+        ids(&app.ok("GET", "/api/events/past", None).await),
+        vec![22]
+    );
+    assert_eq!(
+        app.ok("GET", "/api/dashboard", None).await["past_events"],
+        1
+    );
 }
 
 #[tokio::test]
@@ -418,21 +824,50 @@ async fn trashed_or_purged_tasks_cannot_be_completed_or_reopened() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
-    let id = app.ok("POST", "/api/tasks", Some(json!({"title":"À jeter"}))).await["id"].as_i64().unwrap();
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"À jeter"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
     app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
     for action in ["complete", "keep_overdue", "snooze", "cancel_reminder"] {
-        let (status, _) = app.call("POST", &format!("/api/tasks/{id}/action"), Some(json!({"action": action, "preset": "1h"}))).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{action} on a trashed task");
+        let (status, _) = app
+            .call(
+                "POST",
+                &format!("/api/tasks/{id}/action"),
+                Some(json!({"action": action, "preset": "1h"})),
+            )
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{action} on a trashed task"
+        );
     }
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?").bind(id).fetch_one(pool).await.unwrap();
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     assert_eq!(status, "open");
 
     // A tombstone (deleted for good, source row) stays closed even if reopened by a stale client.
-    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (700, 'Source', 'source')").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (700, 'Source', 'source')")
+        .execute(pool)
+        .await
+        .unwrap();
     app.ok("DELETE", "/api/tasks/700", None).await;
     app.ok("DELETE", "/api/trash/task/700", None).await;
-    app.call("POST", "/api/tasks/700/action", Some(json!({"action":"reopen"}))).await;
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = 700").fetch_one(pool).await.unwrap();
+    app.call(
+        "POST",
+        "/api/tasks/700/action",
+        Some(json!({"action":"reopen"})),
+    )
+    .await;
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = 700")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     assert_eq!(status, "dismissed");
 }
 
@@ -456,7 +891,10 @@ async fn restoring_a_synced_event_clears_the_source_validators() {
 
     app.ok("POST", "/api/trash/event/700/restore", None).await;
     let (etag, lm): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 7").fetch_one(pool).await.unwrap();
+        sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 7")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!((etag, lm), (None, None));
 }
 
@@ -466,7 +904,11 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
     let app = App::new(&temp).await;
     let start = ago(Duration::days(-3));
     let end = ago(Duration::days(-3) - Duration::hours(-1));
-    for (id, uid, title) in [(1, "s", "Cours"), (2, "s#20990508T080000Z", "Déplacé"), (3, "autre", "Autre")] {
+    for (id, uid, title) in [
+        (1, "s", "Cours"),
+        (2, "s#20990508T080000Z", "Déplacé"),
+        (3, "autre", "Autre"),
+    ] {
         sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule) VALUES (?, ?, ?, ?, ?, ?)")
             .bind(id)
             .bind(uid)
@@ -482,14 +924,21 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
     let trashed = |id: i64| {
         let pool = app.state.pool.clone();
         async move {
-            let (t,): (Option<String>,) = sqlx::query_as("SELECT trashed_at FROM events WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap();
+            let (t,): (Option<String>,) =
+                sqlx::query_as("SELECT trashed_at FROM events WHERE id = ?")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             t.is_some()
         }
     };
-    assert!(trashed(1).await && trashed(2).await, "the series and its moved row");
+    assert!(
+        trashed(1).await && trashed(2).await,
+        "the series and its moved row"
+    );
     assert!(!trashed(3).await, "another event is untouched");
     // Restoring the series brings its moved row back too.
     app.ok("POST", "/api/trash/event/1/restore", None).await;
     assert!(!trashed(2).await);
 }
-

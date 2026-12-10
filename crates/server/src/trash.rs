@@ -2,14 +2,14 @@
 //! more than a day ago. Everything can be restored; "delete for good" and the
 //! 30-day purge follow `helix_core::trash`.
 
-use crate::events::{enrich, series_view, EventView, EVENT_SELECT};
-use crate::tasks::{views, TaskView, TASK_SELECT};
+use crate::events::{EVENT_SELECT, EventView, enrich, series_view};
+use crate::tasks::{TASK_SELECT, TaskView, views};
 use crate::{AppError, AppState};
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use helix_core::models::{Event, Task};
 use helix_core::trash::{self, PURGE_DAYS, RECENT_DONE_HOURS};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let pool = &state.pool;
@@ -57,15 +57,16 @@ fn kind_error() -> AppError {
     AppError::bad("type invalide (task ou event)")
 }
 
-pub async fn restore(State(state): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<Json<Value>, AppError> {
+pub async fn restore(
+    State(state): State<AppState>,
+    Path((kind, id)): Path<(String, i64)>,
+) -> Result<Json<Value>, AppError> {
     let changed = match kind.as_str() {
-        "task" => {
-            sqlx::query("UPDATE tasks SET trashed_at = NULL WHERE id = ? AND purged = 0")
-                .bind(id)
-                .execute(&state.pool)
-                .await?
-                .rows_affected()
-        }
+        "task" => sqlx::query("UPDATE tasks SET trashed_at = NULL WHERE id = ? AND purged = 0")
+            .bind(id)
+            .execute(&state.pool)
+            .await?
+            .rows_affected(),
         "event" => {
             // Same series as trashing: the moved occurrences come back with it.
             let mut changed = 0;
@@ -97,7 +98,10 @@ pub async fn restore(State(state): State<AppState>, Path((kind, id)): Path<(Stri
     Ok(Json(json!({ "ok": true, "id": id })))
 }
 
-pub async fn delete_one(State(state): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<Json<Value>, AppError> {
+pub async fn delete_one(
+    State(state): State<AppState>,
+    Path((kind, id)): Path<(String, i64)>,
+) -> Result<Json<Value>, AppError> {
     let found = match kind.as_str() {
         "task" => trash::delete_task_for_good(&state.pool, id).await,
         "event" => trash::delete_event_for_good(&state.pool, id).await,
@@ -112,7 +116,9 @@ pub async fn delete_one(State(state): State<AppState>, Path((kind, id)): Path<(S
 }
 
 pub async fn empty(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let count = trash::empty(&state.pool).await.map_err(AppError::internal)?;
+    let count = trash::empty(&state.pool)
+        .await
+        .map_err(AppError::internal)?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(json!({ "count": count })))
 }

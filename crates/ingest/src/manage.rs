@@ -61,7 +61,9 @@ pub fn clean_color(hue: Option<i64>) -> Result<Option<String>, SourceError> {
     match hue {
         None => Ok(None),
         Some(hue) if CALENDAR_HUES.contains(&hue) => Ok(Some(hue.to_string())),
-        Some(_) => Err(invalid("couleur d’agenda inconnue : choisis une couleur de la palette")),
+        Some(_) => Err(invalid(
+            "couleur d’agenda inconnue : choisis une couleur de la palette",
+        )),
     }
 }
 
@@ -94,7 +96,9 @@ pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, Sourc
     let parsed = url::Url::parse(&candidate)
         .map_err(|_| invalid("adresse invalide : elle doit commencer par https://"))?;
     if parsed.scheme() != "https" {
-        return Err(invalid("l'adresse doit commencer par https:// (ou webcal://)"));
+        return Err(invalid(
+            "l'adresse doit commencer par https:// (ou webcal://)",
+        ));
     }
     if parsed.host_str().is_none_or(|h| h.is_empty()) {
         return Err(invalid("adresse invalide : nom de domaine manquant"));
@@ -139,15 +143,29 @@ pub fn resolve_local_path(raw: &str, roots: Option<&[PathBuf]>) -> Result<PathBu
     Ok(canonical)
 }
 
-async fn existing(pool: &SqlitePool, kind: &str, field: &str, value: &str) -> Result<Option<i64>, SourceError> {
+async fn existing(
+    pool: &SqlitePool,
+    kind: &str,
+    field: &str,
+    value: &str,
+) -> Result<Option<i64>, SourceError> {
     let sql = format!(
         "SELECT id FROM sources WHERE kind = ? AND json_extract(config, '$.{field}') = ? LIMIT 1"
     );
-    let row: Option<(i64,)> = sqlx::query_as(&sql).bind(kind).bind(value).fetch_optional(pool).await?;
+    let row: Option<(i64,)> = sqlx::query_as(&sql)
+        .bind(kind)
+        .bind(value)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.map(|r| r.0))
 }
 
-async fn insert(pool: &SqlitePool, kind: &str, name: &str, config: String) -> Result<i64, SourceError> {
+async fn insert(
+    pool: &SqlitePool,
+    kind: &str,
+    name: &str,
+    config: String,
+) -> Result<i64, SourceError> {
     let row: Option<(i64,)> = sqlx::query_as(
         "INSERT INTO sources (kind, name, config) VALUES (?, ?, ?)
          ON CONFLICT(kind, config) DO NOTHING RETURNING id",
@@ -209,7 +227,10 @@ pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(String, i64), SourceE
         .bind(id)
         .fetch_one(pool)
         .await?;
-    sqlx::query("DELETE FROM sources WHERE id = ?").bind(id).execute(pool).await?;
+    sqlx::query("DELETE FROM sources WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok((name, items))
 }
 
@@ -231,7 +252,11 @@ pub async fn update(
     };
     if let Some(name) = name {
         let name = clean_name(name)?;
-        sqlx::query("UPDATE sources SET name = ? WHERE id = ?").bind(name).bind(id).execute(pool).await?;
+        sqlx::query("UPDATE sources SET name = ? WHERE id = ?")
+            .bind(name)
+            .bind(id)
+            .execute(pool)
+            .await?;
     }
     if let Some(category) = category {
         let category = clean_category(category)?;
@@ -390,7 +415,9 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
      FROM sources s";
 
 pub async fn list_views(pool: &SqlitePool) -> Result<Vec<SourceView>, SourceError> {
-    let rows: Vec<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} ORDER BY s.id")).fetch_all(pool).await?;
+    let rows: Vec<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} ORDER BY s.id"))
+        .fetch_all(pool)
+        .await?;
     Ok(rows.into_iter().map(to_view).collect())
 }
 
@@ -413,13 +440,20 @@ pub struct FolderChoice {
 pub fn folder_choices(roots: &[PathBuf]) -> Vec<FolderChoice> {
     let mut out = Vec::new();
     for root in roots {
-        let Ok(root) = root.canonicalize() else { continue };
+        let Ok(root) = root.canonicalize() else {
+            continue;
+        };
         if !root.is_dir() {
             continue;
         }
         let root_label = root.to_string_lossy().to_string();
-        out.push(FolderChoice { path: root_label.clone(), label: root_label.clone() });
-        let Ok(entries) = std::fs::read_dir(&root) else { continue };
+        out.push(FolderChoice {
+            path: root_label.clone(),
+            label: root_label.clone(),
+        });
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
         let mut subs: Vec<FolderChoice> = entries
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
@@ -443,16 +477,29 @@ mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
 
     async fn pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
         pool
     }
 
     #[test]
     fn ics_url_rules() {
-        assert!(normalize_ics_url("https://moodle.ex.ch/calendar/export.php?token=abc", false).is_ok());
+        assert!(
+            normalize_ics_url("https://moodle.ex.ch/calendar/export.php?token=abc", false).is_ok()
+        );
         assert_eq!(
-            normalize_ics_url("webcal://outlook.office365.com/owa/calendar/x/reachcalendar.ics", false).unwrap(),
+            normalize_ics_url(
+                "webcal://outlook.office365.com/owa/calendar/x/reachcalendar.ics",
+                false
+            )
+            .unwrap(),
             "https://outlook.office365.com/owa/calendar/x/reachcalendar.ics"
         );
         assert!(normalize_ics_url("http://moodle.ex.ch/x.ics", false).is_err());
@@ -466,9 +513,17 @@ mod tests {
 
     #[test]
     fn hints_and_masking_hide_tokens() {
-        assert_eq!(url_hint("https://moodle.ex.ch/calendar/export.php?authtoken=SECRET"), "moodle.ex.ch/…");
-        let msg = mask_urls("error sending request for url (https://moodle.ex.ch/x?authtoken=SECRET): timeout");
-        assert_eq!(msg, "error sending request for url (moodle.ex.ch/…): timeout");
+        assert_eq!(
+            url_hint("https://moodle.ex.ch/calendar/export.php?authtoken=SECRET"),
+            "moodle.ex.ch/…"
+        );
+        let msg = mask_urls(
+            "error sending request for url (https://moodle.ex.ch/x?authtoken=SECRET): timeout",
+        );
+        assert_eq!(
+            msg,
+            "error sending request for url (moodle.ex.ch/…): timeout"
+        );
         assert!(!msg.contains("SECRET"));
         assert_eq!(mask_urls("rien à masquer"), "rien à masquer");
     }
@@ -508,8 +563,12 @@ mod tests {
     async fn add_dedupes_and_view_never_exposes_url() {
         let pool = pool().await;
         let url = "https://moodle.ex.ch/calendar/export.php?authtoken=SECRET";
-        let id = add_ics(&pool, " Moodle ", url, Some("École"), false).await.unwrap();
-        assert!(matches!(add_ics(&pool, "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id));
+        let id = add_ics(&pool, " Moodle ", url, Some("École"), false)
+            .await
+            .unwrap();
+        assert!(
+            matches!(add_ics(&pool, "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id)
+        );
 
         sqlx::query("UPDATE sources SET last_error = ? WHERE id = ?")
             .bind(format!("échec ({url})"))
@@ -524,12 +583,27 @@ mod tests {
         let json = serde_json::to_string(&list_views(&pool).await.unwrap()).unwrap();
         assert!(!json.contains("SECRET"), "{json}");
 
-        update(&pool, id, Some("Moodle école"), Some(None), Some(false), None).await.unwrap();
+        update(
+            &pool,
+            id,
+            Some("Moodle école"),
+            Some(None),
+            Some(false),
+            None,
+        )
+        .await
+        .unwrap();
         let v = view(&pool, id).await.unwrap();
-        assert_eq!((v.name.as_str(), v.category, v.enabled), ("Moodle école", None, false));
+        assert_eq!(
+            (v.name.as_str(), v.category, v.enabled),
+            ("Moodle école", None, false)
+        );
 
         let (name, items) = remove(&pool, id).await.unwrap();
         assert_eq!((name.as_str(), items), ("Moodle école", 0));
-        assert!(matches!(remove(&pool, id).await, Err(SourceError::NotFound)));
+        assert!(matches!(
+            remove(&pool, id).await,
+            Err(SourceError::NotFound)
+        ));
     }
 }

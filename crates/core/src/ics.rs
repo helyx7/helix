@@ -58,9 +58,13 @@ impl Raw {
             "RRULE" => self.rrule = Some(value.to_string()),
             "SEQUENCE" => self.sequence = value.trim().parse().ok(),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
-            "RECURRENCE-ID" => self.recurrence_id = Some((value.trim().to_string(), params.clone())),
+            "RECURRENCE-ID" => {
+                self.recurrence_id = Some((value.trim().to_string(), params.clone()))
+            }
             // One line can hold several dates, comma-separated.
-            "EXDATE" => self.exdates.extend(value.split(',').map(|v| (v.to_string(), params.clone()))),
+            "EXDATE" => self
+                .exdates
+                .extend(value.split(',').map(|v| (v.to_string(), params.clone()))),
             _ => {}
         }
     }
@@ -68,7 +72,10 @@ impl Raw {
     fn into_event(self, default_tz: Tz) -> Option<IcsEvent> {
         let (raw_start, start_params) = self.dtstart?;
         let (start, all_day) = parse_dt(&raw_start, &start_params, default_tz)?;
-        let recurrence_is_date = self.recurrence_id.as_ref().is_some_and(|(v, p)| is_date_value(v, p));
+        let recurrence_is_date = self
+            .recurrence_id
+            .as_ref()
+            .is_some_and(|(v, p)| is_date_value(v, p));
         let recurrence_id = match self.recurrence_id {
             Some((v, p)) => Some(parse_dt(&v, &p, default_tz)?.0),
             None => None,
@@ -86,7 +93,9 @@ impl Raw {
                 start.checked_add_signed(duration)
             });
         Some(IcsEvent {
-            uid: self.uid.unwrap_or_else(|| format!("helix-{}", start.timestamp())),
+            uid: self
+                .uid
+                .unwrap_or_else(|| format!("helix-{}", start.timestamp())),
             title: self.summary.unwrap_or_else(|| "(sans titre)".into()),
             description: self.description,
             location: self.location,
@@ -119,10 +128,12 @@ impl Raw {
 pub fn split_moved_uid(uid: &str) -> (&str, Option<DateTime<Utc>>) {
     // The last '#' separates the stamp: a master UID may itself contain '#'.
     match uid.rsplit_once('#') {
-        Some((master, stamp)) if !master.is_empty() => match NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ") {
-            Ok(naive) => (master, Some(Utc.from_utc_datetime(&naive))),
-            Err(_) => (uid, None),
-        },
+        Some((master, stamp)) if !master.is_empty() => {
+            match NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ") {
+                Ok(naive) => (master, Some(Utc.from_utc_datetime(&naive))),
+                Err(_) => (uid, None),
+            }
+        }
         _ => (uid, None),
     }
 }
@@ -138,7 +149,10 @@ fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTi
 fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
     let first = start.with_timezone(&tz).date_naive();
     let last = first.checked_add_signed(Duration::try_days(days)?)?;
-    match tz.from_local_datetime(&last.and_hms_opt(0, 0, 0)?).earliest() {
+    match tz
+        .from_local_datetime(&last.and_hms_opt(0, 0, 0)?)
+        .earliest()
+    {
         Some(local) => Some(local.with_timezone(&Utc)),
         // Midnight does not exist that day (a zone that switches at 00:00): keep the duration instead.
         None => start.checked_add_signed(Duration::try_days(days)?),
@@ -244,12 +258,15 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     // Occurrence overrides. The original slot is deleted from its series; a
     // moved override is then its own event, a cancelled one only deletes.
     // An override without a master in the feed stays a normal event.
-    let (mut events, overrides): (Vec<IcsEvent>, Vec<IcsEvent>) = out.into_iter().partition(|e| e.recurrence_id.is_none());
+    let (mut events, overrides): (Vec<IcsEvent>, Vec<IcsEvent>) =
+        out.into_iter().partition(|e| e.recurrence_id.is_none());
     // Overrides of one occurrence (same series, same original instant) share a
     // slot: the highest SEQUENCE is the current revision, the last one in the feed on a tie.
     let mut slots: Vec<((String, DateTime<Utc>), Vec<IcsEvent>)> = Vec::new();
     for ov in overrides {
-        let Some(original) = ov.recurrence_id else { continue };
+        let Some(original) = ov.recurrence_id else {
+            continue;
+        };
         // shortcut: a date-valued and a timed override of the same occurrence are separate slots (both can show); merge by local day if a real feed ever mixes them.
         let key = (ov.uid.clone(), original);
         match slots.iter_mut().find(|(k, _)| *k == key) {
@@ -266,10 +283,14 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
             continue;
         }
         // The current revision is the highest SEQUENCE, the last one in the feed on a tie.
-        let Some(winner) = group.into_iter().max_by_key(|o| o.sequence) else { continue };
+        let Some(winner) = group.into_iter().max_by_key(|o| o.sequence) else {
+            continue;
+        };
         if let Some(master) = events.iter_mut().find(|m| m.uid == series) {
             if winner.recurrence_is_date {
-                master.exdate_days.push(original.with_timezone(&default_tz).date_naive());
+                master
+                    .exdate_days
+                    .push(original.with_timezone(&default_tz).date_naive());
             } else {
                 master.exdates.push(original);
             }
@@ -281,7 +302,12 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
         moved.uid = format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ"));
         events.push(moved);
     }
-    Parsed { events, rejected_uids, rejected_without_uid, protected_uids }
+    Parsed {
+        events,
+        rejected_uids,
+        rejected_without_uid,
+        protected_uids,
+    }
 }
 
 fn is_date_value(value: &str, params: &[String]) -> bool {
@@ -313,10 +339,10 @@ fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<
         })
         .unwrap_or(default_tz);
     // shortcut: a time inside a DST gap (02:30 on spring day) is read one hour later, upgrade if an exact offset is needed
-    let local = tz
-        .from_local_datetime(&naive)
-        .earliest()
-        .or_else(|| tz.from_local_datetime(&(naive + chrono::Duration::hours(1))).earliest())?;
+    let local = tz.from_local_datetime(&naive).earliest().or_else(|| {
+        tz.from_local_datetime(&(naive + chrono::Duration::hours(1)))
+            .earliest()
+    })?;
     Some((local.with_timezone(&Utc), false))
 }
 
@@ -468,7 +494,9 @@ const WINDOWS_ZONES: &[(&str, &str)] = &[
 ];
 
 fn windows_tz(name: &str) -> Option<Tz> {
-    let (_, iana) = WINDOWS_ZONES.iter().find(|(win, _)| win.eq_ignore_ascii_case(name))?;
+    let (_, iana) = WINDOWS_ZONES
+        .iter()
+        .find(|(win, _)| win.eq_ignore_ascii_case(name))?;
     iana.parse().ok()
 }
 
@@ -518,7 +546,10 @@ fn escape(s: &str) -> String {
 
 /// UID and RRULE are not TEXT values: keep a safe character set only.
 fn sanitize_token(s: &str, allowed: impl Fn(char) -> bool) -> String {
-    s.chars().filter(|c| !c.is_control() && allowed(*c)).take(500).collect()
+    s.chars()
+        .filter(|c| !c.is_control() && allowed(*c))
+        .take(500)
+        .collect()
 }
 
 fn fold(line: &str) -> String {
@@ -549,19 +580,37 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     for e in events {
         s.push_str("BEGIN:VEVENT\r\n");
         let (master, moved_from) = split_moved_uid(&e.uid);
-        let uid = sanitize_token(master, |c| c.is_ascii_graphic() && !matches!(c, ';' | ',' | ':' | '"'));
-        s.push_str(&fold(&format!("UID:{}", if uid.is_empty() { "helix-event".into() } else { uid })));
+        let uid = sanitize_token(master, |c| {
+            c.is_ascii_graphic() && !matches!(c, ';' | ',' | ':' | '"')
+        });
+        s.push_str(&fold(&format!(
+            "UID:{}",
+            if uid.is_empty() {
+                "helix-event".into()
+            } else {
+                uid
+            }
+        )));
         s.push_str(&fold(&format!(
             "DTSTAMP:{}",
             Utc::now().format("%Y%m%dT%H%M%SZ")
         )));
         if e.all_day {
             let start = e.start.with_timezone(&tz);
-            s.push_str(&fold(&format!("DTSTART;VALUE=DATE:{}", start.format("%Y%m%d"))));
-            let end = e.end.map(|d| d.with_timezone(&tz)).unwrap_or(start + chrono::Duration::days(1));
+            s.push_str(&fold(&format!(
+                "DTSTART;VALUE=DATE:{}",
+                start.format("%Y%m%d")
+            )));
+            let end = e
+                .end
+                .map(|d| d.with_timezone(&tz))
+                .unwrap_or(start + chrono::Duration::days(1));
             s.push_str(&fold(&format!("DTEND;VALUE=DATE:{}", end.format("%Y%m%d"))));
         } else {
-            s.push_str(&fold(&format!("DTSTART:{}", e.start.format("%Y%m%dT%H%M%SZ"))));
+            s.push_str(&fold(&format!(
+                "DTSTART:{}",
+                e.start.format("%Y%m%dT%H%M%SZ")
+            )));
             if let Some(end) = e.end {
                 s.push_str(&fold(&format!("DTEND:{}", end.format("%Y%m%dT%H%M%SZ"))));
             }
@@ -575,9 +624,18 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 .find(|m| m.uid == master && !m.all_day && m.exdate_days.contains(&day))
                 .and_then(|m| local_start_on(m.start, day, tz));
             match timed_slot {
-                Some(at) => s.push_str(&fold(&format!("RECURRENCE-ID:{}", at.format("%Y%m%dT%H%M%SZ")))),
-                None if e.all_day => s.push_str(&fold(&format!("RECURRENCE-ID;VALUE=DATE:{}", original.with_timezone(&tz).format("%Y%m%d")))),
-                None => s.push_str(&fold(&format!("RECURRENCE-ID:{}", original.format("%Y%m%dT%H%M%SZ")))),
+                Some(at) => s.push_str(&fold(&format!(
+                    "RECURRENCE-ID:{}",
+                    at.format("%Y%m%dT%H%M%SZ")
+                ))),
+                None if e.all_day => s.push_str(&fold(&format!(
+                    "RECURRENCE-ID;VALUE=DATE:{}",
+                    original.with_timezone(&tz).format("%Y%m%d")
+                ))),
+                None => s.push_str(&fold(&format!(
+                    "RECURRENCE-ID:{}",
+                    original.format("%Y%m%dT%H%M%SZ")
+                ))),
             }
         }
         s.push_str(&fold(&format!("SUMMARY:{}", escape(&e.title))));
@@ -588,14 +646,19 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             s.push_str(&fold(&format!("LOCATION:{}", escape(l))));
         }
         if let Some(r) = &e.rrule {
-            let r = sanitize_token(r.trim_start_matches("RRULE:"), |c| c.is_ascii_alphanumeric() || matches!(c, '=' | ';' | ',' | '-' | '+'));
+            let r = sanitize_token(r.trim_start_matches("RRULE:"), |c| {
+                c.is_ascii_alphanumeric() || matches!(c, '=' | ';' | ',' | '-' | '+')
+            });
             if !r.is_empty() {
                 s.push_str(&fold(&format!("RRULE:{r}")));
             }
         }
         for x in &e.exdates {
             if e.all_day {
-                s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", x.with_timezone(&tz).format("%Y%m%d"))));
+                s.push_str(&fold(&format!(
+                    "EXDATE;VALUE=DATE:{}",
+                    x.with_timezone(&tz).format("%Y%m%d")
+                )));
             } else {
                 s.push_str(&fold(&format!("EXDATE:{}", x.format("%Y%m%dT%H%M%SZ"))));
             }
@@ -621,7 +684,10 @@ mod tests {
     #[test]
     fn export_cannot_inject_properties_and_all_day_uses_local_date() {
         let tz = chrono_tz::Europe::Zurich;
-        let start = tz.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap().with_timezone(&Utc);
+        let start = tz
+            .with_ymd_and_hms(2026, 12, 24, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
         let ev = IcsEvent {
             uid: "x\r\nATTENDEE:evil@x;y".into(),
             title: "Noël\r\nATTENDEE:mailto:evil@example.com\u{7}".into(),
@@ -640,7 +706,10 @@ mod tests {
         };
         let out = calendar("Test", &[ev], tz);
         assert!(!out.lines().any(|l| l.starts_with("ATTENDEE")), "{out}");
-        assert!(out.contains("SUMMARY:Noël\\nATTENDEE:mailto:evil@example.com\r\n"), "{out}");
+        assert!(
+            out.contains("SUMMARY:Noël\\nATTENDEE:mailto:evil@example.com\r\n"),
+            "{out}"
+        );
         assert!(out.contains("DESCRIPTION:ligne 1\\nligne 2"));
         assert!(out.contains("DTSTART;VALUE=DATE:20261224"), "{out}");
         assert!(out.contains("DTEND;VALUE=DATE:20261225"));
@@ -662,7 +731,10 @@ mod tests {
     fn reads_cancelled_status() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSTATUS:CANCELLED\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nSTATUS:CONFIRMED\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
-        assert_eq!(evs.iter().map(|e| e.cancelled).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(
+            evs.iter().map(|e| e.cancelled).collect::<Vec<_>>(),
+            [true, false]
+        );
     }
 
     #[test]
@@ -673,9 +745,15 @@ mod tests {
         // 09:00 Zurich is 08:00Z: the master no longer shows that slot.
         let master = evs.iter().find(|e| e.uid == "s").unwrap();
         assert_eq!(master.rrule.as_deref(), Some("FREQ=WEEKLY"));
-        assert_eq!(master.exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
+        assert_eq!(
+            master.exdates,
+            [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]
+        );
         let moved = evs.iter().find(|e| e.uid == "s#20261202T080000Z").unwrap();
-        assert_eq!(moved.start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
+        assert_eq!(
+            moved.start,
+            Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap()
+        );
         assert_eq!(moved.rrule, None);
     }
 
@@ -683,8 +761,14 @@ mod tests {
     fn highest_sequence_decides_a_cancelled_older_revision_is_overridden() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:1\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:2\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
-        let moved = evs.iter().find(|e| e.uid == "s#20261202T080000Z").expect("the SEQUENCE 2 move is current");
-        assert_eq!(moved.start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
+        let moved = evs
+            .iter()
+            .find(|e| e.uid == "s#20261202T080000Z")
+            .expect("the SEQUENCE 2 move is current");
+        assert_eq!(
+            moved.start,
+            Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap()
+        );
         assert_eq!(evs.len(), 2);
     }
 
@@ -692,8 +776,15 @@ mod tests {
     fn a_cancellation_with_the_highest_sequence_leaves_nothing() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:1\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:2\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
-        assert_eq!(evs.len(), 1, "only the master: the cancellation is the current revision");
-        assert_eq!(evs[0].exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
+        assert_eq!(
+            evs.len(),
+            1,
+            "only the master: the cancellation is the current revision"
+        );
+        assert_eq!(
+            evs[0].exdates,
+            [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]
+        );
     }
 
     #[test]
@@ -703,25 +794,46 @@ mod tests {
         let evs = parse(input, chrono_tz::UTC).events;
         let master = evs.iter().find(|e| e.uid == "s").unwrap();
         assert!(master.exdates.is_empty(), "{:?}", master.exdates);
-        assert_eq!(master.exdate_days, [NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()]);
+        assert_eq!(
+            master.exdate_days,
+            [NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()]
+        );
     }
 
     #[test]
     fn highest_sequence_wins_and_ties_go_to_the_last_in_the_feed() {
-        let slot = |seq: &str, start: &str| format!("BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\n{seq}DTSTART:{start}\r\nSUMMARY:{start}\r\nEND:VEVENT\r\n");
+        let slot = |seq: &str, start: &str| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\n{seq}DTSTART:{start}\r\nSUMMARY:{start}\r\nEND:VEVENT\r\n"
+            )
+        };
         let series = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\n";
         // Sequence 2 comes first in the feed but still wins over sequence 1.
-        let input = format!("BEGIN:VCALENDAR\r\n{series}{}{}END:VCALENDAR\r\n", slot("SEQUENCE:2\r\n", "20261202T100000Z\r\n"), slot("SEQUENCE:1\r\n", "20261202T110000Z\r\n"));
+        let input = format!(
+            "BEGIN:VCALENDAR\r\n{series}{}{}END:VCALENDAR\r\n",
+            slot("SEQUENCE:2\r\n", "20261202T100000Z\r\n"),
+            slot("SEQUENCE:1\r\n", "20261202T110000Z\r\n")
+        );
         let evs = parse(&input, chrono_tz::UTC).events;
         let moved: Vec<_> = evs.iter().filter(|e| e.uid.starts_with("s#")).collect();
         assert_eq!(moved.len(), 1);
-        assert_eq!(moved[0].start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
+        assert_eq!(
+            moved[0].start,
+            Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap()
+        );
         // Same sequence: the last one in the feed wins.
-        let input = format!("BEGIN:VCALENDAR\r\n{series}{}{}END:VCALENDAR\r\n", slot("", "20261202T100000Z\r\n"), slot("", "20261202T110000Z\r\n"));
+        let input = format!(
+            "BEGIN:VCALENDAR\r\n{series}{}{}END:VCALENDAR\r\n",
+            slot("", "20261202T100000Z\r\n"),
+            slot("", "20261202T110000Z\r\n")
+        );
         let evs = parse(&input, chrono_tz::UTC).events;
         let moved: Vec<_> = evs.iter().filter(|e| e.uid.starts_with("s#")).collect();
         assert_eq!(moved.len(), 1);
-        assert_eq!(moved[0].start, Utc.with_ymd_and_hms(2026, 12, 2, 11, 0, 0).unwrap());
+        assert_eq!(
+            moved[0].start,
+            Utc.with_ymd_and_hms(2026, 12, 2, 11, 0, 0).unwrap()
+        );
     }
 
     #[test]
@@ -730,8 +842,14 @@ mod tests {
         let evs = parse(input, chrono_tz::Europe::Zurich).events;
         let master = evs.iter().find(|e| e.uid == "s").unwrap();
         assert!(master.exdates.is_empty());
-        assert_eq!(master.exdate_days, [NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()]);
-        assert!(evs.iter().any(|e| e.start == Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap()));
+        assert_eq!(
+            master.exdate_days,
+            [NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()]
+        );
+        assert!(
+            evs.iter()
+                .any(|e| e.start == Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap())
+        );
     }
 
     #[test]
@@ -739,7 +857,10 @@ mod tests {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1, "no event for the cancelled override");
-        assert_eq!(evs[0].exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
+        assert_eq!(
+            evs[0].exdates,
+            [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]
+        );
     }
 
     #[test]
@@ -747,7 +868,10 @@ mod tests {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1);
-        assert_eq!(evs[0].recurrence_id, Some(Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()));
+        assert_eq!(
+            evs[0].recurrence_id,
+            Some(Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap())
+        );
         // Suffixed even without a master, so it never overwrites a master row.
         assert_eq!(evs[0].uid, "s#20261202T080000Z");
     }
@@ -764,7 +888,8 @@ mod tests {
 
     #[test]
     fn unreadable_block_without_uid_is_counted_apart() {
-        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:nope\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let input =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:nope\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let parsed = parse(input, chrono_tz::UTC);
         assert!(parsed.rejected_uids.is_empty());
         assert_eq!(parsed.rejected_without_uid, 1);
@@ -776,9 +901,16 @@ mod tests {
             EXDATE:20261202T080000Z\r\nEXDATE:20261209T080000Z,20261216T080000Z\r\n\
             EXDATE;TZID=Europe/Zurich:20261223T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
-        let days: Vec<String> = evs[0].exdates.iter().map(|d| d.format("%m-%d %H:%M").to_string()).collect();
+        let days: Vec<String> = evs[0]
+            .exdates
+            .iter()
+            .map(|d| d.format("%m-%d %H:%M").to_string())
+            .collect();
         // 09:00 Zurich in December is 08:00 UTC.
-        assert_eq!(days, ["12-02 08:00", "12-09 08:00", "12-16 08:00", "12-23 08:00"]);
+        assert_eq!(
+            days,
+            ["12-02 08:00", "12-09 08:00", "12-16 08:00", "12-23 08:00"]
+        );
     }
 
     #[test]
@@ -824,7 +956,11 @@ mod tests {
             title: "Journée".into(),
             description: None,
             location: None,
-            start: tz.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).earliest().unwrap().with_timezone(&Utc),
+            start: tz
+                .with_ymd_and_hms(2026, 12, 7, 0, 0, 0)
+                .earliest()
+                .unwrap()
+                .with_timezone(&Utc),
             end: None,
             all_day: true,
             rrule: Some("FREQ=WEEKLY".into()),
@@ -869,8 +1005,14 @@ mod tests {
     fn windows_zone_names_use_their_offset_and_dst() {
         let winter = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:w\r\nDTSTART;TZID=W. Europe Standard Time:20261125T080000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nDTSTART;TZID=W. Europe Standard Time:20260715T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(winter, chrono_tz::UTC).events;
-        assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap());
-        assert_eq!(evs[1].start, Utc.with_ymd_and_hms(2026, 7, 15, 6, 0, 0).unwrap());
+        assert_eq!(
+            evs[0].start,
+            Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap()
+        );
+        assert_eq!(
+            evs[1].start,
+            Utc.with_ymd_and_hms(2026, 7, 15, 6, 0, 0).unwrap()
+        );
     }
 
     #[test]
@@ -884,15 +1026,28 @@ mod tests {
     fn unknown_tzid_keeps_the_default_zone() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nDTSTART;TZID=Nowhere Standard Time:20261125T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::Europe::Zurich).events;
-        assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap());
+        assert_eq!(
+            evs[0].start,
+            Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap()
+        );
     }
 
     #[test]
     fn tzid_name_ignores_quotes_case_and_spaces() {
-        for tzid in ["\"W. Europe Standard Time\"", "w. europe standard time", "W. Europe Standard Time "] {
-            let input = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:n\r\nDTSTART;TZID={tzid}:20261125T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        for tzid in [
+            "\"W. Europe Standard Time\"",
+            "w. europe standard time",
+            "W. Europe Standard Time ",
+        ] {
+            let input = format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:n\r\nDTSTART;TZID={tzid}:20261125T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
             let evs = parse(&input, chrono_tz::UTC).events;
-            assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap(), "{tzid}");
+            assert_eq!(
+                evs[0].start,
+                Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap(),
+                "{tzid}"
+            );
         }
     }
 
@@ -902,12 +1057,17 @@ mod tests {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:g\r\nDTSTART;TZID=Europe/Zurich:20260329T023000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1);
-        assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap());
+        assert_eq!(
+            evs[0].start,
+            Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap()
+        );
     }
 
     /// One event with the given DTSTART/DTEND/DURATION lines, read in UTC.
     fn one_event(lines: &str) -> IcsEvent {
-        let input = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        let input = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
         let mut evs = parse(&input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1, "{lines}");
         evs.remove(0)
@@ -923,7 +1083,10 @@ mod tests {
     fn duration_p1d_on_an_all_day_event() {
         let e = one_event("DTSTART;VALUE=DATE:20261126\r\nDURATION:P1D");
         assert!(e.all_day);
-        assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 27, 0, 0, 0).unwrap()));
+        assert_eq!(
+            e.end,
+            Some(Utc.with_ymd_and_hms(2026, 11, 27, 0, 0, 0).unwrap())
+        );
     }
 
     #[test]
@@ -941,14 +1104,21 @@ mod tests {
     #[test]
     fn dtend_wins_over_duration() {
         let e = one_event("DTSTART:20261125T080000Z\r\nDTEND:20261125T090000Z\r\nDURATION:PT5H");
-        assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 25, 9, 0, 0).unwrap()));
+        assert_eq!(
+            e.end,
+            Some(Utc.with_ymd_and_hms(2026, 11, 25, 9, 0, 0).unwrap())
+        );
     }
 
     #[test]
     fn all_day_end_falls_back_to_the_duration_when_midnight_does_not_exist() {
         // Santiago switches at 24:00 on 2026-09-05: local midnight of 2026-09-06 does not exist.
         let santiago = chrono_tz::America::Santiago;
-        let start = santiago.with_ymd_and_hms(2026, 9, 5, 0, 0, 0).earliest().unwrap().with_timezone(&Utc);
+        let start = santiago
+            .with_ymd_and_hms(2026, 9, 5, 0, 0, 0)
+            .earliest()
+            .unwrap()
+            .with_timezone(&Utc);
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20260905\r\nDURATION:P1D\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let e = parse(input, santiago).events.remove(0);
         assert_eq!(e.start, start);
@@ -991,8 +1161,14 @@ mod tests {
         let back = parse(&out, tz).events;
         let master = back.iter().find(|e| e.uid == "series").expect("master");
         assert_eq!(master.exdates, vec![at(7, 8)]);
-        let moved = back.iter().find(|e| e.uid == "series#20261207T080000Z").expect("moved event");
-        assert_eq!((moved.title.as_str(), moved.start, moved.end), ("Cours déplacé", at(7, 10), Some(at(7, 11))));
+        let moved = back
+            .iter()
+            .find(|e| e.uid == "series#20261207T080000Z")
+            .expect("moved event");
+        assert_eq!(
+            (moved.title.as_str(), moved.start, moved.end),
+            ("Cours déplacé", at(7, 10), Some(at(7, 11)))
+        );
     }
 
     #[test]
@@ -1004,7 +1180,10 @@ mod tests {
             title: "Tôt".into(),
             description: None,
             location: None,
-            start: tz.with_ymd_and_hms(2026, 3, 22, 2, 30, 0).unwrap().with_timezone(&Utc),
+            start: tz
+                .with_ymd_and_hms(2026, 3, 22, 2, 30, 0)
+                .unwrap()
+                .with_timezone(&Utc),
             end: None,
             all_day: false,
             rrule: Some("FREQ=WEEKLY".into()),
@@ -1040,7 +1219,11 @@ mod tests {
             recurrence_is_date: false,
             sequence: 0,
         };
-        let moved = IcsEvent { uid: "abc#x@dom#20261207T080000Z".into(), start: at(7, 10), ..master.clone() };
+        let moved = IcsEvent {
+            uid: "abc#x@dom#20261207T080000Z".into(),
+            start: at(7, 10),
+            ..master.clone()
+        };
         let out = calendar("Test", &[master, moved], tz);
         assert_eq!(out.matches("UID:abc#x@dom\r\n").count(), 2, "{out}");
         assert!(out.contains("RECURRENCE-ID:20261207T080000Z\r\n"), "{out}");
@@ -1062,15 +1245,24 @@ mod tests {
     #[test]
     fn plus_sign_is_accepted_on_a_duration() {
         let e = one_event("DTSTART:20261125T080000Z\r\nDURATION:+PT15M");
-        assert_eq!(e.end, Some(Utc.with_ymd_and_hms(2026, 11, 25, 8, 15, 0).unwrap()));
+        assert_eq!(
+            e.end,
+            Some(Utc.with_ymd_and_hms(2026, 11, 25, 8, 15, 0).unwrap())
+        );
     }
 
     #[test]
     fn all_day_duration_ends_at_local_midnight_across_dst() {
         // 2026-03-29 is the Europe/Zurich switch day (23 h): +24 h would end at 01:00 local, not midnight.
         let zurich = chrono_tz::Europe::Zurich;
-        for (duration, expected) in [("P1D", "2026-03-29T22:00:00Z"), ("P2D", "2026-03-30T22:00:00Z"), ("P1W", "2026-04-04T22:00:00Z")] {
-            let input = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20260329\r\nDURATION:{duration}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        for (duration, expected) in [
+            ("P1D", "2026-03-29T22:00:00Z"),
+            ("P2D", "2026-03-30T22:00:00Z"),
+            ("P1W", "2026-04-04T22:00:00Z"),
+        ] {
+            let input = format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20260329\r\nDURATION:{duration}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
             let e = parse(&input, zurich).events.remove(0);
             assert!(e.all_day);
             assert_eq!(e.end, Some(expected.parse().unwrap()), "{duration}");
@@ -1079,7 +1271,17 @@ mod tests {
 
     #[test]
     fn unreadable_or_negative_duration_keeps_the_event_without_end() {
-        for bad in ["PTxH", "P", "PT", "P1DT", "-PT15M", "PT1H2H", "P2W1D", "garbage", "P99999999999999D"] {
+        for bad in [
+            "PTxH",
+            "P",
+            "PT",
+            "P1DT",
+            "-PT15M",
+            "PT1H2H",
+            "P2W1D",
+            "garbage",
+            "P99999999999999D",
+        ] {
             let e = one_event(&format!("DTSTART:20261125T080000Z\r\nDURATION:{bad}"));
             assert_eq!(e.end, None, "{bad}");
         }

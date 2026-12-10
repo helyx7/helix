@@ -6,10 +6,10 @@
 use anyhow::{Context, Result};
 
 use chrono_tz::Tz;
-use reqwest::header::{ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
 use reqwest::StatusCode;
-use std::net::{IpAddr, SocketAddr};
+use reqwest::header::{ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
 use serde::Deserialize;
+use std::net::{IpAddr, SocketAddr};
 
 use super::{Fetched, IncomingItem, SourceFetcher};
 
@@ -115,9 +115,17 @@ pub fn is_private_hostname(host: &str) -> bool {
     if host.is_empty() || !host.contains('.') {
         return true; // "localhost", "router", "nas"
     }
-    ["localhost", "lan", "local", "internal", "home.arpa", "intranet", "corp"]
-        .iter()
-        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    [
+        "localhost",
+        "lan",
+        "local",
+        "internal",
+        "home.arpa",
+        "intranet",
+        "corp",
+    ]
+    .iter()
+    .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
 /// Refuse a URL whose host is a private IP literal or a local name.
@@ -244,11 +252,22 @@ impl SourceFetcher for IcsFeed {
         if !status.is_success() {
             anyhow::bail!("le flux ICS a répondu {status}");
         }
-        let header = |name| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let header = |name| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
         let etag = header(ETAG);
         let last_modified = header(LAST_MODIFIED);
-        if resp.content_length().is_some_and(|n| n > MAX_ICS_BYTES as u64) {
-            anyhow::bail!("flux ICS trop volumineux (max {} Mo)", MAX_ICS_BYTES / 1_000_000);
+        if resp
+            .content_length()
+            .is_some_and(|n| n > MAX_ICS_BYTES as u64)
+        {
+            anyhow::bail!(
+                "flux ICS trop volumineux (max {} Mo)",
+                MAX_ICS_BYTES / 1_000_000
+            );
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = resp
@@ -258,7 +277,10 @@ impl SourceFetcher for IcsFeed {
         {
             bytes.extend_from_slice(&chunk);
             if bytes.len() > MAX_ICS_BYTES {
-                anyhow::bail!("flux ICS trop volumineux (max {} Mo)", MAX_ICS_BYTES / 1_000_000);
+                anyhow::bail!(
+                    "flux ICS trop volumineux (max {} Mo)",
+                    MAX_ICS_BYTES / 1_000_000
+                );
             }
         }
         let body = String::from_utf8_lossy(&bytes);
@@ -266,7 +288,12 @@ impl SourceFetcher for IcsFeed {
         // Without a UID an unreadable block may hide any event: nothing is removed then.
         let complete = parsed.rejected_without_uid == 0;
         let unreadable = parsed.rejected_uids.len() + parsed.rejected_without_uid;
-        let keep = parsed.rejected_uids.iter().chain(&parsed.protected_uids).cloned().collect();
+        let keep = parsed
+            .rejected_uids
+            .iter()
+            .chain(&parsed.protected_uids)
+            .cloned()
+            .collect();
         let mut out = Vec::with_capacity(parsed.events.len());
         // Cancelled events are left out: the engine then removes them like
         // any future event that vanished from the feed.
@@ -285,12 +312,24 @@ impl SourceFetcher for IcsFeed {
                 .exdates
                 .iter()
                 .map(|d| d.to_rfc3339())
-                .chain(ev.exdate_days.iter().map(|d| d.format("%Y-%m-%d").to_string()))
+                .chain(
+                    ev.exdate_days
+                        .iter()
+                        .map(|d| d.format("%Y-%m-%d").to_string()),
+                )
                 .collect();
-            item.raw = Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
+            item.raw =
+                Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
             out.push(item);
         }
-        Ok(Fetched { items: Some(out), etag, last_modified, complete, keep, unreadable })
+        Ok(Fetched {
+            items: Some(out),
+            etag,
+            last_modified,
+            complete,
+            keep,
+            unreadable,
+        })
     }
 }
 
@@ -327,7 +366,10 @@ mod tests {
             "https://router/x.ics",
         ] {
             assert!(check_public_url(&url(bad), false).is_err(), "{bad}");
-            assert!(check_public_url(&url(bad), true).is_ok(), "{bad} with allow");
+            assert!(
+                check_public_url(&url(bad), true).is_ok(),
+                "{bad} with allow"
+            );
         }
         for good in [
             "https://moodle.example.ch/x",

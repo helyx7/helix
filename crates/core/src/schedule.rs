@@ -1,7 +1,7 @@
 //! Automatic sync schedule: runtime settings (stored in `settings`, key
 //! `sync`, over `config.toml` defaults) and the next-run computation.
 
-use crate::config::{parse_hhmm, SyncConfig};
+use crate::config::{SyncConfig, parse_hhmm};
 use crate::db;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -42,7 +42,9 @@ impl SyncSettings {
     pub fn from_config(cfg: &SyncConfig) -> Self {
         Self {
             mode: SyncMode::Interval,
-            interval_minutes: cfg.interval_minutes.clamp(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
+            interval_minutes: cfg
+                .interval_minutes
+                .clamp(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
             daily_time: "06:00".into(),
         }
     }
@@ -78,7 +80,12 @@ impl SyncSettings {
     ///
     /// Interval: `last + interval` (now if never synced). Daily: today's
     /// `daily_time` unless a full sync already ran since then, else tomorrow's.
-    pub fn next_run(&self, last_full: Option<DateTime<Utc>>, tz: Tz, now: DateTime<Utc>) -> DateTime<Utc> {
+    pub fn next_run(
+        &self,
+        last_full: Option<DateTime<Utc>>,
+        tz: Tz,
+        now: DateTime<Utc>,
+    ) -> DateTime<Utc> {
         match self.mode {
             SyncMode::Interval => match last_full {
                 Some(last) => last + Duration::minutes(self.interval_minutes),
@@ -87,7 +94,9 @@ impl SyncSettings {
             SyncMode::Daily => {
                 let at = parse_hhmm(&self.daily_time).unwrap_or_default();
                 let today = now.with_timezone(&tz).date_naive();
-                let slot = |d: chrono::NaiveDate| crate::recurrence::to_utc(tz, d.and_time(at)).unwrap_or(now);
+                let slot = |d: chrono::NaiveDate| {
+                    crate::recurrence::to_utc(tz, d.and_time(at)).unwrap_or(now)
+                };
                 let today_slot = slot(today);
                 if last_full.is_some_and(|l| l >= today_slot) {
                     slot(today + Duration::days(1))
@@ -136,7 +145,11 @@ pub async fn mark_full_sync(pool: &SqlitePool, at: DateTime<Utc>) -> Result<()> 
 }
 
 /// `(last_full_sync_at, next_sync_at)` for the API.
-pub async fn status(pool: &SqlitePool, cfg: &SyncConfig, tz: Tz) -> Result<(SyncSettings, Option<DateTime<Utc>>, DateTime<Utc>)> {
+pub async fn status(
+    pool: &SqlitePool,
+    cfg: &SyncConfig,
+    tz: Tz,
+) -> Result<(SyncSettings, Option<DateTime<Utc>>, DateTime<Utc>)> {
     let settings = load_settings(pool, cfg).await?;
     let last = last_full_sync(pool).await?;
     let next = settings.next_run(last, tz, Utc::now());
@@ -152,11 +165,19 @@ mod tests {
     const TZ: Tz = chrono_tz::Europe::Zurich;
 
     fn local(s: &str) -> DateTime<Utc> {
-        to_utc(TZ, NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()).unwrap()
+        to_utc(
+            TZ,
+            NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap(),
+        )
+        .unwrap()
     }
 
     fn settings(mode: SyncMode) -> SyncSettings {
-        SyncSettings { mode, interval_minutes: 60, daily_time: "06:00".into() }
+        SyncSettings {
+            mode,
+            interval_minutes: 60,
+            daily_time: "06:00".into(),
+        }
     }
 
     #[test]
@@ -164,28 +185,68 @@ mod tests {
         let s = settings(SyncMode::Interval);
         let now = local("2026-12-01 10:00");
         assert_eq!(s.next_run(None, TZ, now), now);
-        assert_eq!(s.next_run(Some(local("2026-12-01 09:30")), TZ, now), local("2026-12-01 10:30"));
+        assert_eq!(
+            s.next_run(Some(local("2026-12-01 09:30")), TZ, now),
+            local("2026-12-01 10:30")
+        );
     }
 
     #[test]
     fn daily_mode_runs_once_per_day_and_catches_up() {
         let s = settings(SyncMode::Daily);
         // Ran yesterday, it's 10:00: today's 06:00 slot was missed -> due.
-        assert_eq!(s.next_run(Some(local("2026-11-30 06:01")), TZ, local("2026-12-01 10:00")), local("2026-12-01 06:00"));
+        assert_eq!(
+            s.next_run(
+                Some(local("2026-11-30 06:01")),
+                TZ,
+                local("2026-12-01 10:00")
+            ),
+            local("2026-12-01 06:00")
+        );
         // Already ran after today's slot -> tomorrow.
-        assert_eq!(s.next_run(Some(local("2026-12-01 06:02")), TZ, local("2026-12-01 10:00")), local("2026-12-02 06:00"));
+        assert_eq!(
+            s.next_run(
+                Some(local("2026-12-01 06:02")),
+                TZ,
+                local("2026-12-01 10:00")
+            ),
+            local("2026-12-02 06:00")
+        );
         // Before today's slot -> today.
-        assert_eq!(s.next_run(Some(local("2026-11-30 06:01")), TZ, local("2026-12-01 05:00")), local("2026-12-01 06:00"));
+        assert_eq!(
+            s.next_run(
+                Some(local("2026-11-30 06:01")),
+                TZ,
+                local("2026-12-01 05:00")
+            ),
+            local("2026-12-01 06:00")
+        );
     }
 
     #[test]
     fn validation() {
         let s = SyncSettings::from_config(&SyncConfig::default());
         assert_eq!(s.interval_minutes, 15);
-        assert!(s.patched(SyncSettingsPatch { interval_minutes: Some(5), ..Default::default() }).is_err());
-        assert!(s.patched(SyncSettingsPatch { daily_time: Some("25:00".into()), ..Default::default() }).is_err());
+        assert!(
+            s.patched(SyncSettingsPatch {
+                interval_minutes: Some(5),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            s.patched(SyncSettingsPatch {
+                daily_time: Some("25:00".into()),
+                ..Default::default()
+            })
+            .is_err()
+        );
         let d = s
-            .patched(SyncSettingsPatch { mode: Some(SyncMode::Daily), daily_time: Some("07:15".into()), ..Default::default() })
+            .patched(SyncSettingsPatch {
+                mode: Some(SyncMode::Daily),
+                daily_time: Some("07:15".into()),
+                ..Default::default()
+            })
             .unwrap();
         assert_eq!((d.mode, d.daily_time.as_str()), (SyncMode::Daily, "07:15"));
     }

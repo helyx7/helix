@@ -34,11 +34,13 @@ pub const PAST_EVENT_FILTER: &str = "e.rrule IS NULL AND e.hidden = 0 AND e.purg
 pub async fn counts(pool: &SqlitePool) -> Result<(i64, i64)> {
     let now = chrono::Utc::now();
     let since = now - chrono::Duration::days(INBOX_DEFAULT_DAYS);
-    let (past,): (i64,) = sqlx::query_as(&format!("SELECT count(*) FROM events e WHERE {PAST_EVENT_FILTER}"))
-        .bind(now.to_rfc3339())
-        .bind(since.to_rfc3339())
-        .fetch_one(pool)
-        .await?;
+    let (past,): (i64,) = sqlx::query_as(&format!(
+        "SELECT count(*) FROM events e WHERE {PAST_EVENT_FILTER}"
+    ))
+    .bind(now.to_rfc3339())
+    .bind(since.to_rfc3339())
+    .fetch_one(pool)
+    .await?;
     let (trash,): (i64,) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0)
               + (SELECT count(*) FROM events WHERE trashed_at IS NOT NULL AND purged = 0)",
@@ -59,13 +61,19 @@ async fn cancel_pending(pool: &SqlitePool, prefix: &str, id: i64) -> Result<()> 
 /// Delete a task for good: manual rows disappear, source rows keep a tombstone.
 pub async fn delete_task_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
     let Some((origin,)): Option<(String,)> =
-        sqlx::query_as("SELECT origin FROM tasks WHERE id = ?").bind(id).fetch_optional(pool).await?
+        sqlx::query_as("SELECT origin FROM tasks WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
     else {
         return Ok(false);
     };
     cancel_pending(pool, "task", id).await?;
     if origin == "manual" {
-        sqlx::query("DELETE FROM tasks WHERE id = ?").bind(id).execute(pool).await?;
+        sqlx::query("DELETE FROM tasks WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
     } else {
         sqlx::query(
             "UPDATE tasks SET purged = 1, trashed_at = NULL, remind_at = NULL,
@@ -81,14 +89,19 @@ pub async fn delete_task_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
 
 /// Delete an event for good: manual rows disappear, synced rows keep a tombstone.
 pub async fn delete_event_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
-    let Some((manual,)): Option<(i64,)> =
-        sqlx::query_as("SELECT manual FROM events WHERE id = ?").bind(id).fetch_optional(pool).await?
+    let Some((manual,)): Option<(i64,)> = sqlx::query_as("SELECT manual FROM events WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
     else {
         return Ok(false);
     };
     cancel_pending(pool, "event", id).await?;
     if manual != 0 {
-        sqlx::query("DELETE FROM events WHERE id = ?").bind(id).execute(pool).await?;
+        sqlx::query("DELETE FROM events WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
     } else {
         sqlx::query("UPDATE events SET purged = 1, hidden = 1, trashed_at = NULL, archived = 0 WHERE id = ?")
             .bind(id)
@@ -105,22 +118,28 @@ pub async fn empty(pool: &SqlitePool) -> Result<usize> {
 
 /// Worker tick: trash older than [`PURGE_DAYS`] goes for good.
 pub async fn purge_expired(pool: &SqlitePool) -> Result<usize> {
-    purge_older_than(pool, &format!("julianday(trashed_at) < julianday('now', '-{PURGE_DAYS} days')")).await
+    purge_older_than(
+        pool,
+        &format!("julianday(trashed_at) < julianday('now', '-{PURGE_DAYS} days')"),
+    )
+    .await
 }
 
 async fn purge_older_than(pool: &SqlitePool, cond: &str) -> Result<usize> {
     let mut count = 0;
-    let tasks: Vec<(i64,)> =
-        sqlx::query_as(&format!("SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}"))
-            .fetch_all(pool)
-            .await?;
+    let tasks: Vec<(i64,)> = sqlx::query_as(&format!(
+        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}"
+    ))
+    .fetch_all(pool)
+    .await?;
     for (id,) in tasks {
         count += delete_task_for_good(pool, id).await? as usize;
     }
-    let events: Vec<(i64,)> =
-        sqlx::query_as(&format!("SELECT id FROM events WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}"))
-            .fetch_all(pool)
-            .await?;
+    let events: Vec<(i64,)> = sqlx::query_as(&format!(
+        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}"
+    ))
+    .fetch_all(pool)
+    .await?;
     for (id,) in events {
         count += delete_event_for_good(pool, id).await? as usize;
     }
