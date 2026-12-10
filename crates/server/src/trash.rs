@@ -102,6 +102,21 @@ pub async fn delete_one(
     State(state): State<AppState>,
     Path((kind, id)): Path<(String, i64)>,
 ) -> Result<Json<Value>, AppError> {
+    if kind != "task" && kind != "event" {
+        return Err(kind_error());
+    }
+    match trash::can_delete_for_good(&state.pool, &kind, id)
+        .await
+        .map_err(AppError::internal)?
+    {
+        None => return Err(AppError::not_found()),
+        Some(false) => {
+            return Err(AppError::bad(
+                "seul un élément de la corbeille peut être supprimé pour de bon",
+            ));
+        }
+        Some(true) => {}
+    }
     let found = match kind.as_str() {
         "task" => trash::delete_task_for_good(&state.pool, id).await,
         "event" => trash::delete_event_for_good(&state.pool, id).await,
