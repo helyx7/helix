@@ -15,6 +15,8 @@ pub struct IcsEvent {
     pub cancelled: bool,
     /// `RECURRENCE-ID`: this VEVENT overrides one occurrence of the series with this UID.
     pub recurrence_id: Option<String>,
+    /// `EXDATE`: occurrences of the series that were deleted.
+    pub exdates: Vec<DateTime<Utc>>,
 }
 
 #[derive(Default)]
@@ -28,6 +30,7 @@ struct Raw {
     rrule: Option<String>,
     status: Option<String>,
     recurrence_id: Option<String>,
+    exdates: Vec<(String, Vec<String>)>,
 }
 
 impl Raw {
@@ -45,6 +48,8 @@ impl Raw {
             "RRULE" => self.rrule = Some(value.to_string()),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
             "RECURRENCE-ID" => self.recurrence_id = Some(value.trim().to_string()),
+            // One line can hold several dates, comma-separated.
+            "EXDATE" => self.exdates.extend(value.split(',').map(|v| (v.to_string(), params.clone()))),
             _ => {}
         }
     }
@@ -66,6 +71,11 @@ impl Raw {
             rrule: self.rrule,
             cancelled: self.status.as_deref() == Some("CANCELLED"),
             recurrence_id: self.recurrence_id,
+            exdates: self
+                .exdates
+                .iter()
+                .filter_map(|(v, p)| parse_dt(v, p, default_tz).map(|(d, _)| d))
+                .collect(),
         })
     }
 }
@@ -441,6 +451,7 @@ mod tests {
             rrule: Some("FREQ=DAILY\r\nATTENDEE:x".into()),
             cancelled: false,
             recurrence_id: None,
+            exdates: vec![],
         };
         let out = calendar("Test", &[ev], tz);
         assert!(!out.lines().any(|l| l.starts_with("ATTENDEE")), "{out}");
@@ -504,6 +515,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_every_exdate_line_and_value() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\n\
+            EXDATE:20261202T080000Z\r\nEXDATE:20261209T080000Z,20261216T080000Z\r\n\
+            EXDATE;TZID=Europe/Zurich:20261223T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC).events;
+        let days: Vec<String> = evs[0].exdates.iter().map(|d| d.format("%m-%d %H:%M").to_string()).collect();
+        // 09:00 Zurich in December is 08:00 UTC.
+        assert_eq!(days, ["12-02 08:00", "12-09 08:00", "12-16 08:00", "12-23 08:00"]);
+    }
+
+    #[test]
     fn roundtrip() {
         let ev = IcsEvent {
             uid: "x".into(),
@@ -516,6 +538,7 @@ mod tests {
             rrule: None,
             cancelled: false,
             recurrence_id: None,
+            exdates: vec![],
         };
         let out = calendar("Test", &[ev], chrono_tz::Europe::Zurich);
         assert!(out.contains("SUMMARY:Cours\\; test"));
