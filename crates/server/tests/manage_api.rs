@@ -1411,11 +1411,21 @@ async fn task_list_view_all_honours_recent_done() {
     .await
     .unwrap();
 
-    let mut recent = ids(&app.ok("GET", "/api/tasks?view=all&recent_done=true", None).await);
+    let mut recent = ids(&app
+        .ok("GET", "/api/tasks?view=all&recent_done=true", None)
+        .await);
     recent.sort();
-    assert_eq!(recent, vec![900, 902], "old done tasks stay in the Corbeille");
+    assert_eq!(
+        recent,
+        vec![900, 902],
+        "old done tasks stay in the Corbeille"
+    );
 
     let mut everything = ids(&app.ok("GET", "/api/tasks?view=all", None).await);
     everything.sort();
-    assert_eq!(everything, vec![900, 901, 902], "without recent_done nothing changes");
+    assert_eq!(
+        everything,
+        vec![900, 901, 902],
+        "without recent_done nothing changes"
+    );
 }
