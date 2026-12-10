@@ -135,6 +135,15 @@ grep -q "incomplet" "$t/out" || fail "offsite partial: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite partial: restic must not run"
 ok "offsite.sh: incomplete credentials file fails the unit"
 
+# 6d. Symlinked config (or data, or davmail folder): refused, never followed.
+clean
+ln -sfn "$t/config.toml" "$t/conf-link.toml"
+if offsite "$t/restic.env" HELIX_CONFIG="$t/conf-link.toml"; then fail "offsite symlink config: must be refused"; fi
+grep -q "lien symbolique" "$t/out" || fail "offsite symlink config: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite symlink config: restic must not run"
+rm -f "$t/conf-link.toml"
+ok "offsite.sh: symlinked config, data or davmail path refused, not followed"
+
 # 7. restic fails: non-zero exit, no "done" line, so the unit fails and the alert fires.
 clean; touch "$t/fail"
 if offsite "$t/restic.env"; then fail "offsite restic failure: should exit non-zero"; fi
