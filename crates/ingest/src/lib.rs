@@ -530,6 +530,33 @@ impl Engine {
                 .bind(&labels)
                 .execute(&self.pool)
                 .await?;
+                // A ticked line (`- [x]`) finishes the task it made. Only when the
+                // item changed (or is new), so a task reopened in Helix stays open.
+                let open_task: Option<(i64,)> = sqlx::query_as(
+                    "SELECT id FROM tasks
+                     WHERE item_id = ? AND managed_by_source = 1 AND status IN ('open', 'late')
+                     LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+                if let (true, true, Some((task_id,))) = (item.done, changed, open_task) {
+                    sqlx::query(
+                        "DELETE FROM notifications
+                         WHERE status = 'pending' AND dedupe_key LIKE ?",
+                    )
+                    .bind(format!("task:{task_id}:%"))
+                    .execute(&self.pool)
+                    .await?;
+                    sqlx::query(
+                        "UPDATE tasks SET status = 'done', done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+                         WHERE id = ?",
+                    )
+                    .bind(task_id)
+                    .execute(&self.pool)
+                    .await?;
+                }
             } else {
                 // A source may remove a deadline; don't leave a stale due date.
                 let managed_task: Option<(i64,)> = sqlx::query_as(
@@ -643,6 +670,10 @@ fn content_hash(item: &IncomingItem) -> String {
             .unwrap_or_default()
             .as_bytes(),
     );
+    // Only a ticked item hashes differently: existing items keep their hash.
+    if item.done {
+        h.update(b"done");
+    }
     hex::encode(h.finalize())
 }
 
@@ -760,6 +791,50 @@ mod trash_sync_tests {
             .await
             .unwrap();
         assert_eq!(rows, 1);
+    }
+
+    #[tokio::test]
+    async fn ticked_line_completes_its_source_task_once() {
+        let (engine, source) = engine().await;
+        let mut ticked = assignment("Rendu coché");
+        ticked.done = true;
+        engine.upsert(&source, ticked).await.unwrap();
+        let status = |pool: sqlx::SqlitePool| async move {
+            let (s,): (String,) = sqlx::query_as("SELECT status FROM tasks")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            s
+        };
+        assert_eq!(status(engine.pool.clone()).await, "done");
+
+        // The user reopens it in Helix: the same ticked line does not undo that.
+        sqlx::query("UPDATE tasks SET status = 'open', done_at = NULL")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        let mut again = assignment("Rendu coché");
+        again.done = true;
+        engine.upsert(&source, again).await.unwrap();
+        assert_eq!(status(engine.pool.clone()).await, "open");
+    }
+
+    #[tokio::test]
+    async fn ticked_line_leaves_a_manual_task_alone() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, assignment("Mien")).await.unwrap();
+        sqlx::query("UPDATE tasks SET managed_by_source = 0")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        let mut ticked = assignment("Mien");
+        ticked.done = true;
+        engine.upsert(&source, ticked).await.unwrap();
+        let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "open");
     }
 
     async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {
