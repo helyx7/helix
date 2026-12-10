@@ -76,11 +76,11 @@ Mise en place, une fois :
 git config --global gpg.format ssh
 git config --global user.signingkey ~/.ssh/id_ed25519.pub
 # PC : copier la clé publique sur CT 101 (jamais la privée)
-scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/tmp/
+scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/root/helix_deploy.pub
 # CT 101 (root) : la clé publique autorisée, hors du dépôt
 install -d -m755 /etc/helix
-echo "helix-deploy $(cat /tmp/id_ed25519.pub)" > /etc/helix/allowed_signers
-rm /tmp/id_ed25519.pub
+echo "helix-deploy $(cat /root/helix_deploy.pub)" > /etc/helix/allowed_signers
+rm /root/helix_deploy.pub
 # puis réinstaller une fois pour copier le script et la nouvelle unité
 cd /root/helix && ./scripts/install.sh system
 ```
