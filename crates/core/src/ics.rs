@@ -18,6 +18,8 @@ pub struct IcsEvent {
     pub recurrence_id: Option<DateTime<Utc>>,
     /// The RECURRENCE-ID was a date (`VALUE=DATE`): it names a whole day.
     pub recurrence_is_date: bool,
+    /// `SEQUENCE`: revision of the event; the highest one of several overrides wins.
+    pub sequence: i64,
     /// `EXDATE`: occurrences of the series that were deleted.
     pub exdates: Vec<DateTime<Utc>>,
     /// `EXDATE;VALUE=DATE`: deleted days (any occurrence on that day).
@@ -37,6 +39,7 @@ struct Raw {
     status: Option<String>,
     recurrence_id: Option<(String, Vec<String>)>,
     exdates: Vec<(String, Vec<String>)>,
+    sequence: Option<i64>,
 }
 
 impl Raw {
@@ -53,6 +56,7 @@ impl Raw {
             "DTEND" => self.dtend = Some((value.to_string(), params)),
             "DURATION" => self.duration = Some(value.trim().to_string()),
             "RRULE" => self.rrule = Some(value.to_string()),
+            "SEQUENCE" => self.sequence = value.trim().parse().ok(),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
             "RECURRENCE-ID" => self.recurrence_id = Some((value.trim().to_string(), params.clone())),
             // One line can hold several dates, comma-separated.
@@ -93,6 +97,7 @@ impl Raw {
             cancelled: self.status.as_deref() == Some("CANCELLED"),
             recurrence_id,
             recurrence_is_date,
+            sequence: self.sequence.unwrap_or(0),
             exdates: self
                 .exdates
                 .iter()
@@ -235,22 +240,33 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     // moved override is then its own event, a cancelled one only deletes.
     // An override without a master in the feed stays a normal event.
     let (mut events, overrides): (Vec<IcsEvent>, Vec<IcsEvent>) = out.into_iter().partition(|e| e.recurrence_id.is_none());
+    // Overrides of one occurrence (same series, same original instant) share a
+    // slot: a cancellation wins, else the highest SEQUENCE; on a tie the last
+    // one in the feed.
+    let mut slots: Vec<((String, DateTime<Utc>), Vec<IcsEvent>)> = Vec::new();
     for ov in overrides {
         let Some(original) = ov.recurrence_id else { continue };
+        let key = (ov.uid.clone(), original);
+        match slots.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, group)) => group.push(ov),
+            None => slots.push((key, vec![ov])),
+        }
+    }
+    for ((series, original), group) in slots {
         // The uid is always suffixed: a moved row must never overwrite its master's row.
-        let series = ov.uid.clone();
         if let Some(master) = events.iter_mut().find(|m| m.uid == series) {
-            if ov.recurrence_is_date {
+            if group[0].recurrence_is_date {
                 master.exdate_days.push(original.with_timezone(&default_tz).date_naive());
             } else {
                 master.exdates.push(original);
             }
         }
-        if !ov.cancelled {
-            let mut moved = ov;
-            moved.uid = format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ"));
-            events.push(moved);
+        if group.iter().any(|o| o.cancelled) {
+            continue;
         }
+        let Some(mut moved) = group.into_iter().max_by_key(|o| o.sequence) else { continue };
+        moved.uid = format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ"));
+        events.push(moved);
     }
     Parsed { events, rejected_uids, rejected_without_uid }
 }
@@ -599,6 +615,7 @@ mod tests {
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
+            sequence: 0,
             exdates: vec![],
             exdate_days: vec![],
         };
@@ -641,6 +658,33 @@ mod tests {
         let moved = evs.iter().find(|e| e.uid == "s#20261202T080000Z").unwrap();
         assert_eq!(moved.start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
         assert_eq!(moved.rrule, None);
+    }
+
+    #[test]
+    fn one_cancelled_override_cancels_the_slot() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:2\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:1\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC).events;
+        assert_eq!(evs.len(), 1, "the cancellation wins, whatever the sequence");
+        assert_eq!(evs[0].uid, "s");
+        assert_eq!(evs[0].exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
+    }
+
+    #[test]
+    fn highest_sequence_wins_and_ties_go_to_the_last_in_the_feed() {
+        let slot = |seq: &str, start: &str| format!("BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\n{seq}DTSTART:{start}\r\nSUMMARY:{start}\r\nEND:VEVENT\r\n");
+        let series = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\n";
+        // Sequence 2 comes first in the feed but still wins over sequence 1.
+        let input = format!("BEGIN:VCALENDAR\r\n{series}{}{}END:VCALENDAR\r\n", slot("SEQUENCE:2\r\n", "20261202T100000Z\r\n"), slot("SEQUENCE:1\r\n", "20261202T110000Z\r\n"));
+        let evs = parse(&input, chrono_tz::UTC).events;
+        let moved: Vec<_> = evs.iter().filter(|e| e.uid.starts_with("s#")).collect();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
+        // Same sequence: the last one in the feed wins.
+        let input = format!("BEGIN:VCALENDAR\r\n{series}{}{}END:VCALENDAR\r\n", slot("", "20261202T100000Z\r\n"), slot("", "20261202T110000Z\r\n"));
+        let evs = parse(&input, chrono_tz::UTC).events;
+        let moved: Vec<_> = evs.iter().filter(|e| e.uid.starts_with("s#")).collect();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].start, Utc.with_ymd_and_hms(2026, 12, 2, 11, 0, 0).unwrap());
     }
 
     #[test]
@@ -715,6 +759,7 @@ mod tests {
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
+            sequence: 0,
             exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()],
             exdates: vec![
                 Utc.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).unwrap(),
@@ -749,6 +794,7 @@ mod tests {
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
+            sequence: 0,
             exdate_days: vec![NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()],
             exdates: vec![],
         };
@@ -773,6 +819,7 @@ mod tests {
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
+            sequence: 0,
             exdates: vec![],
             exdate_days: vec![],
         };

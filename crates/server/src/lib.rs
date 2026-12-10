@@ -1643,6 +1643,7 @@ async fn calendar_feed(
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
+            sequence: 0,
             exdates: excluded.instants,
             exdate_days: excluded.days,
         });
