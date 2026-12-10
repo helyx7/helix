@@ -435,3 +435,27 @@ async fn trashed_or_purged_tasks_cannot_be_completed_or_reopened() {
     let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = 700").fetch_one(pool).await.unwrap();
     assert_eq!(status, "dismissed");
 }
+
+#[tokio::test]
+async fn restoring_a_synced_event_clears_the_source_validators() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    sqlx::query("INSERT INTO sources (id, kind, name, config, http_etag, http_last_modified) VALUES (7, 'ics', 'S', '{}', 'etag-1', 'lm-1')")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title) VALUES (700, 7, 'ev-700', 'event', 'Synchro')")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, item_id, trashed_at) VALUES (700, 'sync-700', 'Synchro', '2099-01-02T10:00:00Z', 700, '2026-12-01T00:00:00Z')")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    app.ok("POST", "/api/trash/event/700/restore", None).await;
+    let (etag, lm): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 7").fetch_one(pool).await.unwrap();
+    assert_eq!((etag, lm), (None, None));
+}
