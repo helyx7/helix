@@ -18,7 +18,7 @@ pub use reminders::{
     send_digest_now, send_now, test_notice,
 };
 
-pub use sources::{fetcher, IncomingDoc, IncomingItem, SourceFetcher, KINDS};
+pub use sources::{IncomingDoc, IncomingItem, KINDS, SourceFetcher, fetcher};
 
 #[derive(Debug, Default, Clone)]
 pub struct SyncOutcome {
@@ -58,8 +58,19 @@ fn open_lock_file(data_dir: &Path) -> std::io::Result<std::fs::File> {
 }
 
 impl Engine {
-    pub fn new(cfg: Arc<Config>, pool: SqlitePool, notifier: Notifier, tx: broadcast::Sender<String>) -> Self {
-        Self { cfg, pool, notifier, tx, sync_lock: Arc::new(tokio::sync::Mutex::new(())) }
+    pub fn new(
+        cfg: Arc<Config>,
+        pool: SqlitePool,
+        notifier: Notifier,
+        tx: broadcast::Sender<String>,
+    ) -> Self {
+        Self {
+            cfg,
+            pool,
+            notifier,
+            tx,
+            sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
     }
 
     /// True while a sync runs in this process.
@@ -79,7 +90,10 @@ impl Engine {
             }
         };
         match file.try_lock() {
-            Ok(()) => Some(SyncGuard { _mutex: mutex, _file: file }),
+            Ok(()) => Some(SyncGuard {
+                _mutex: mutex,
+                _file: file,
+            }),
             Err(std::fs::TryLockError::WouldBlock) => None,
             Err(std::fs::TryLockError::Error(e)) => {
                 tracing::error!("cannot lock sync lock file: {e}");
@@ -98,7 +112,10 @@ impl Engine {
             Ok(file)
         })
         .await??;
-        Ok(SyncGuard { _mutex: mutex, _file: file })
+        Ok(SyncGuard {
+            _mutex: mutex,
+            _file: file,
+        })
     }
 
     /// Sync one source, waiting for any running sync to finish first.
@@ -107,7 +124,10 @@ impl Engine {
             Ok(g) => g,
             Err(e) => {
                 tracing::error!("sync lock failed: {e}");
-                return SyncOutcome { error: Some("verrou de synchronisation indisponible".into()), ..Default::default() };
+                return SyncOutcome {
+                    error: Some("verrou de synchronisation indisponible".into()),
+                    ..Default::default()
+                };
             }
         };
         self.sync_source_locked(&guard, source).await
@@ -158,27 +178,75 @@ impl Engine {
             Err(e) => return self.fail(run_id, source, e.to_string()).await,
         };
 
-        let items = match fetcher.fetch().await {
-            Ok(i) => i,
+        let fetched = match fetcher.fetch().await {
+            Ok(f) => f,
             Err(e) => return self.fail(run_id, source, e.to_string()).await,
         };
 
+        // 304 Not Modified: the stored items are still the feed. Nothing is
+        // upserted and nothing is removed, so an unchanged feed never deletes events.
         let mut outcome = SyncOutcome::default();
-        for item in items {
-            match self.upsert(source, item).await {
-                Ok((created, changed, _title, _due)) => {
-                    if created {
-                        outcome.new += 1;
-                    } else if changed {
-                        outcome.updated += 1;
-                    } else {
-                        outcome.skipped += 1;
+        let unreadable = fetched.unreadable;
+        let refreshed = fetched.items.is_some();
+        if let Some(items) = fetched.items {
+            // An ICS feed is a full snapshot: remember what it still contains,
+            // and what it could not read (those events are not vanished).
+            let seen: Vec<String> = if source.kind == "ics" {
+                items
+                    .iter()
+                    .map(|i| i.external_id.clone())
+                    .chain(fetched.keep.iter().cloned())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            for item in items {
+                match self.upsert(source, item).await {
+                    Ok((created, changed, _title, _due)) => {
+                        if created {
+                            outcome.new += 1;
+                        } else if changed {
+                            outcome.updated += 1;
+                        } else {
+                            outcome.skipped += 1;
+                        }
+                    }
+                    Err(e) => {
+                        outcome.failed += 1;
+                        tracing::warn!("item failed: {e}");
                     }
                 }
-                Err(e) => {
-                    outcome.failed += 1;
-                    tracing::warn!("item failed: {e}");
+            }
+
+            let mut removal_ok = true;
+            if !fetched.complete {
+                tracing::warn!(
+                    "{}: flux partiellement illisible, aucun événement retiré",
+                    source.name
+                );
+            } else if !seen.is_empty() {
+                match self.remove_vanished_events(source, &seen).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
+                    Err(e) => {
+                        removal_ok = false;
+                        tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name);
+                    }
                 }
+            }
+
+            // Validators only once the items are stored: after a partial failure
+            // the next fetch must not be a 304 that skips the missed items.
+            // Same for a failed removal: left unretried, the next 304 would skip it.
+            if outcome.failed == 0 && removal_ok && fetched.complete {
+                let _ = sqlx::query(
+                    "UPDATE sources SET http_etag = ?, http_last_modified = ? WHERE id = ?",
+                )
+                .bind(&fetched.etag)
+                .bind(&fetched.last_modified)
+                .bind(source.id)
+                .execute(&self.pool)
+                .await;
             }
         }
 
@@ -193,10 +261,14 @@ impl Engine {
             .execute(&self.pool)
             .await;
 
+            // Only a full read (200) renews the notice; a 304 keeps the one from the last full read.
             let _ = sqlx::query(
-                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                 last_status = 'ok', last_error = NULL WHERE id = ?",
+                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_status = 'ok', last_error = NULL,
+                 unreadable_note = CASE WHEN ? THEN ? ELSE unreadable_note END
+                 WHERE id = ?",
             )
+            .bind(refreshed)
+            .bind((unreadable > 0).then(|| format!("{unreadable} événement(s) illisible(s) dans le flux")))
             .bind(source.id)
             .execute(&self.pool)
             .await;
@@ -210,6 +282,30 @@ impl Engine {
             Err(e) => tracing::warn!("dispatch notifications failed: {e}"),
         }
         outcome
+    }
+
+    /// Delete events of `source` the feed no longer lists (deleted or cancelled
+    /// upstream). Future events only: feeds such as Moodle drop past events on
+    /// their own, and those must stay in the agenda, recurring ones included. Events the user
+    /// trashed, archived, hid or wrote a note on are left alone, and so are
+    /// events a task or a note points to. Never called with an empty feed.
+    async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
+        let r = sqlx::query(
+            "DELETE FROM items WHERE source_id = ? AND kind = 'event'
+             AND external_id NOT IN (SELECT value FROM json_each(?))
+             AND id IN (SELECT item_id FROM events
+                        WHERE julianday(start_at) > julianday('now')
+                        AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
+                        AND coalesce(note, '') = '')
+             AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
+        )
+        .bind(source.id)
+        .bind(serde_json::to_string(seen)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected())
     }
 
     async fn fail(&self, run_id: i64, source: &Source, error: String) -> SyncOutcome {
@@ -235,14 +331,24 @@ impl Engine {
         .bind(source.id)
         .execute(&self.pool)
         .await;
-        SyncOutcome { error: Some(error), ..Default::default() }
+        SyncOutcome {
+            error: Some(error),
+            ..Default::default()
+        }
     }
 
-    async fn upsert(&self, source: &Source, item: IncomingItem) -> Result<(bool, bool, String, Option<DateTime<Utc>>)> {
+    async fn upsert(
+        &self,
+        source: &Source,
+        item: IncomingItem,
+    ) -> Result<(bool, bool, String, Option<DateTime<Utc>>)> {
         let hash = content_hash(&item);
         let category = match item.category.clone() {
             Some(c) => Some(c),
-            None => self.classify(&item.title, item.body_md.as_deref(), item.author.as_deref()).await,
+            None => {
+                self.classify(&item.title, item.body_md.as_deref(), item.author.as_deref())
+                    .await
+            }
         };
         let labels = serde_json::to_string(&item.labels).unwrap_or_else(|_| "[]".into());
         let due = item.due_at.map(|d| d.to_rfc3339());
@@ -313,30 +419,45 @@ impl Engine {
             self.store_document(id, doc).await?;
         }
 
-        if let Some(uid) = &item.event_uid {
-            if let Some(start_at) = &start {
-                sqlx::query(
-                    "INSERT INTO events
-                     (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                     ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
-                     description = excluded.description, start_at = excluded.start_at,
-                     end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
-                     category = excluded.category, labels = excluded.labels",
-                )
-                .bind(id)
-                .bind(uid)
-                .bind(&item.title)
-                .bind(&item.body_md)
-                .bind(start_at)
-                .bind(&end)
-                .bind(item.all_day as i64)
-                .bind(&item.location)
-                .bind(&category)
-                .bind(&labels)
-                .execute(&self.pool)
-                .await?;
-            }
+        if let Some(uid) = &item.event_uid
+            && let Some(start_at) = &start
+        {
+            // The ICS source carries RRULE and EXDATE in `raw` (sources never touch SQL).
+            let raw: Option<serde_json::Value> = item
+                .raw
+                .as_deref()
+                .and_then(|r| serde_json::from_str(r).ok());
+            let rrule = raw
+                .as_ref()
+                .and_then(|v| v["rrule"].as_str().map(String::from));
+            let exdates = raw
+                .as_ref()
+                .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
+                .map(|a| serde_json::Value::Array(a.clone()).to_string());
+            sqlx::query(
+                "INSERT INTO events
+                 (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
+                 description = excluded.description, start_at = excluded.start_at,
+                 end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
+                 category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
+                 exdates = excluded.exdates",
+            )
+            .bind(id)
+            .bind(uid)
+            .bind(&item.title)
+            .bind(&item.body_md)
+            .bind(start_at)
+            .bind(&end)
+            .bind(item.all_day as i64)
+            .bind(&item.location)
+            .bind(&category)
+            .bind(&labels)
+            .bind(&rrule)
+            .bind(&exdates)
+            .execute(&self.pool)
+            .await?;
         }
 
         if item.kind != "event" {
@@ -367,16 +488,16 @@ impl Engine {
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
-                if let Some((task_id, old_due)) = managed_task {
-                    if old_due.as_deref() != Some(due_at.as_str()) {
-                        sqlx::query(
-                            "DELETE FROM notifications
-                             WHERE status = 'pending' AND dedupe_key LIKE ?",
-                        )
-                        .bind(format!("task:{task_id}:%"))
-                        .execute(&self.pool)
-                        .await?;
-                    }
+                if let Some((task_id, old_due)) = managed_task
+                    && old_due.as_deref() != Some(due_at.as_str())
+                {
+                    sqlx::query(
+                        "DELETE FROM notifications
+                         WHERE status = 'pending' AND dedupe_key LIKE ?",
+                    )
+                    .bind(format!("task:{task_id}:%"))
+                    .execute(&self.pool)
+                    .await?;
                 }
                 sqlx::query(
                     "UPDATE tasks SET title = ?, due_at = ?, due_all_day = ?, category = ?, labels = ?
@@ -438,13 +559,12 @@ impl Engine {
         if !path.exists() {
             tokio::fs::write(&path, &doc.bytes).await?;
         }
-        let exists: Option<(i64,)> = sqlx::query_as(
-            "SELECT id FROM documents WHERE sha256 = ? AND item_id = ?",
-        )
-        .bind(&sha)
-        .bind(item_id)
-        .fetch_optional(&self.pool)
-        .await?;
+        let exists: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM documents WHERE sha256 = ? AND item_id = ?")
+                .bind(&sha)
+                .bind(item_id)
+                .fetch_optional(&self.pool)
+                .await?;
         if exists.is_none() {
             sqlx::query(
                 "INSERT INTO documents (item_id, title, path, mime, sha256, size)
@@ -462,7 +582,12 @@ impl Engine {
         Ok(())
     }
 
-    async fn classify(&self, title: &str, body: Option<&str>, author: Option<&str>) -> Option<String> {
+    async fn classify(
+        &self,
+        title: &str,
+        body: Option<&str>,
+        author: Option<&str>,
+    ) -> Option<String> {
         let rows: Vec<(String, String)> = sqlx::query_as("SELECT name, rules FROM categories")
             .fetch_all(&self.pool)
             .await
@@ -477,7 +602,10 @@ impl Engine {
             let Ok(list) = serde_json::from_str::<Vec<String>>(&rules) else {
                 continue;
             };
-            if list.iter().any(|k| !k.is_empty() && haystack.contains(&k.to_lowercase())) {
+            if list
+                .iter()
+                .any(|k| !k.is_empty() && haystack.contains(&k.to_lowercase()))
+            {
                 return Some(name);
             }
         }
@@ -490,8 +618,18 @@ fn content_hash(item: &IncomingItem) -> String {
     h.update(item.title.as_bytes());
     h.update(item.summary.as_deref().unwrap_or("").as_bytes());
     h.update(item.body_md.as_deref().unwrap_or("").as_bytes());
-    h.update(item.due_at.map(|d| d.to_rfc3339()).unwrap_or_default().as_bytes());
-    h.update(item.start_at.map(|d| d.to_rfc3339()).unwrap_or_default().as_bytes());
+    h.update(
+        item.due_at
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    h.update(
+        item.start_at
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     hex::encode(h.finalize())
 }
 
@@ -502,7 +640,6 @@ pub fn default_lead_days(cfg: &Config) -> Vec<i64> {
 pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
-
 
 #[cfg(test)]
 mod lock_tests {
@@ -515,7 +652,10 @@ mod lock_tests {
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;
         let cfg = Arc::new(cfg);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new().connect("sqlite::memory:").await.unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
         let (tx, _) = broadcast::channel(4);
         let notifier = Notifier::new(cfg.notifications.clone());
         // Two engines = two processes sharing one data dir (separate mutexes).
@@ -524,7 +664,10 @@ mod lock_tests {
 
         let held = a.try_lock_sync().expect("first lock");
         assert!(a.try_lock_sync().is_none(), "same engine, already held");
-        assert!(b.try_lock_sync().is_none(), "other engine must see the file lock");
+        assert!(
+            b.try_lock_sync().is_none(),
+            "other engine must see the file lock"
+        );
         drop(held);
         assert!(b.try_lock_sync().is_some(), "released on drop");
         let _ = std::fs::remove_dir_all(dir);
@@ -538,13 +681,27 @@ mod trash_sync_tests {
 
     async fn engine() -> (Engine, Source) {
         let mut cfg = Config::default();
-        cfg.paths.data_dir = std::env::temp_dir().join(format!("helix-trash-sync-{}", std::process::id()));
+        cfg.paths.data_dir =
+            std::env::temp_dir().join(format!("helix-trash-sync-{}", std::process::id()));
         cfg.notifications.desktop = false;
         let cfg = Arc::new(cfg);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("../core/migrations").run(&pool).await.unwrap();
-        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'S', '{}')").execute(&pool).await.unwrap();
-        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = 1").fetch_one(&pool).await.unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'S', '{}')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         let (tx, _) = broadcast::channel(4);
         let notifier = Notifier::new(cfg.notifications.clone());
         (Engine::new(cfg, pool, notifier, tx), source)
@@ -564,6 +721,160 @@ mod trash_sync_tests {
         item
     }
 
+    fn at(uid: &str, days: i64) -> IncomingItem {
+        let mut item = IncomingItem::new(uid, "event", uid);
+        item.event_uid = Some(uid.into());
+        item.start_at = Some(Utc::now() + chrono::Duration::days(days));
+        item
+    }
+
+    async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {
+        sqlx::query_as::<_, (String,)>("SELECT uid FROM events ORDER BY uid")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.0)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn moved_occurrence_is_kept_while_its_feed_lists_it() {
+        let (engine, source) = engine().await;
+        engine
+            .upsert(&source, at("s#20261116T090000Z", 3))
+            .await
+            .unwrap();
+        // Still in the feed under its own uid: nothing is removed.
+        let n = engine
+            .remove_vanished_events(&source, &["s".into(), "s#20261116T090000Z".into()])
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+        // Once the feed drops it, it goes like any other event.
+        let n = engine
+            .remove_vanished_events(&source, &["s".into()])
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
+    async fn vanished_event_with_a_task_linked_by_event_id_stays() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, at("linked", 3)).await.unwrap();
+        engine.upsert(&source, at("free", 3)).await.unwrap();
+        sqlx::query("INSERT INTO tasks (title, event_id) VALUES ('Préparer', (SELECT id FROM events WHERE uid = 'linked'))")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+
+        let n = engine
+            .remove_vanished_events(&source, &["other".into()])
+            .await
+            .unwrap();
+        assert_eq!(n, 1, "only the event without a task goes");
+        assert_eq!(uids(&engine.pool).await, vec!["linked"]);
+    }
+
+    #[tokio::test]
+    async fn vanished_future_events_go_past_and_annotated_ones_stay() {
+        let (engine, source) = engine().await;
+        for (uid, days) in [("future", 3), ("past", -3), ("noted", 4), ("kept", 5)] {
+            engine.upsert(&source, at(uid, days)).await.unwrap();
+        }
+        sqlx::query("UPDATE events SET note = 'apporter le PC' WHERE uid = 'noted'")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+
+        let n = engine
+            .remove_vanished_events(&source, &["kept".into()])
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(uids(&engine.pool).await, ["kept", "noted", "past"]);
+        let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(items, 3, "the item row goes with its event");
+    }
+
+    #[tokio::test]
+    async fn vanished_past_recurring_event_stays() {
+        let (engine, source) = engine().await;
+        let mut series = at("series", -3);
+        series.raw = Some(r#"{"rrule":"FREQ=WEEKLY"}"#.into());
+        engine.upsert(&source, series).await.unwrap();
+        engine.upsert(&source, at("kept", 5)).await.unwrap();
+
+        let n = engine
+            .remove_vanished_events(&source, &["kept".into()])
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(uids(&engine.pool).await, ["kept", "series"]);
+    }
+
+    #[tokio::test]
+    async fn vanished_future_event_with_task_or_note_stays() {
+        let (engine, source) = engine().await;
+        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5)] {
+            engine.upsert(&source, at(uid, days)).await.unwrap();
+        }
+        sqlx::query("INSERT INTO tasks (item_id, title) SELECT item_id, 'Préparer' FROM events WHERE uid = 'tasked'")
+            .execute(&engine.pool).await.unwrap();
+        sqlx::query("INSERT INTO notes (item_id, title) SELECT item_id, 'Cours' FROM events WHERE uid = 'noted'")
+            .execute(&engine.pool).await.unwrap();
+
+        let n = engine
+            .remove_vanished_events(&source, &["kept".into()])
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(uids(&engine.pool).await, ["kept", "noted", "tasked"]);
+    }
+
+    #[tokio::test]
+    async fn synced_exdates_are_stored_and_cleared() {
+        let (engine, source) = engine().await;
+        let mut item = event("Cours");
+        item.raw =
+            Some(r#"{"rrule":"FREQ=WEEKLY","exdates":["2026-05-08T08:00:00+00:00"]}"#.into());
+        engine.upsert(&source, item).await.unwrap();
+        let exdates = || {
+            sqlx::query_as::<_, (Option<String>,)>("SELECT exdates FROM events")
+                .fetch_one(&engine.pool)
+        };
+        assert_eq!(
+            exdates().await.unwrap().0.as_deref(),
+            Some(r#"["2026-05-08T08:00:00+00:00"]"#)
+        );
+        // No EXDATE any more: nothing stored.
+        engine.upsert(&source, event("Cours")).await.unwrap();
+        assert_eq!(exdates().await.unwrap().0, None);
+    }
+
+    #[tokio::test]
+    async fn synced_rrule_is_stored_and_cleared() {
+        let (engine, source) = engine().await;
+        let mut item = event("Cours");
+        item.raw = Some(r#"{"rrule":"FREQ=WEEKLY;COUNT=3"}"#.into());
+        engine.upsert(&source, item).await.unwrap();
+        let rrule = || {
+            sqlx::query_as::<_, (Option<String>,)>("SELECT rrule FROM events")
+                .fetch_one(&engine.pool)
+        };
+        assert_eq!(
+            rrule().await.unwrap().0.as_deref(),
+            Some("FREQ=WEEKLY;COUNT=3")
+        );
+        // Rule removed from the feed: the event becomes single again.
+        engine.upsert(&source, event("Cours")).await.unwrap();
+        assert_eq!(rrule().await.unwrap().0, None);
+    }
+
     #[tokio::test]
     async fn sync_keeps_trash_archive_and_decisions_and_never_resurrects() {
         let (engine, source) = engine().await;
@@ -574,30 +885,612 @@ mod trash_sync_tests {
         // The user archived the event and trashed the task.
         sqlx::query("UPDATE events SET archived = 1, decided_at = '2026-05-02T00:00:00Z', trashed_at = '2026-05-03T00:00:00Z', hidden = 1")
             .execute(pool).await.unwrap();
-        sqlx::query("UPDATE tasks SET trashed_at = '2026-05-03T00:00:00Z'").execute(pool).await.unwrap();
+        sqlx::query("UPDATE tasks SET trashed_at = '2026-05-03T00:00:00Z'")
+            .execute(pool)
+            .await
+            .unwrap();
 
         // The source changes both items: the sync updates source fields only.
-        engine.upsert(&source, event("Cours (salle B)")).await.unwrap();
-        engine.upsert(&source, assignment("Devoir 2")).await.unwrap();
+        engine
+            .upsert(&source, event("Cours (salle B)"))
+            .await
+            .unwrap();
+        engine
+            .upsert(&source, assignment("Devoir 2"))
+            .await
+            .unwrap();
 
-        let (title, archived, decided, trashed, hidden): (String, i64, Option<String>, Option<String>, i64) =
-            sqlx::query_as("SELECT title, archived, decided_at, trashed_at, hidden FROM events").fetch_one(pool).await.unwrap();
-        assert_eq!((title.as_str(), archived, hidden), ("Cours (salle B)", 1, 1));
+        let (title, archived, decided, trashed, hidden): (
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+            i64,
+        ) = sqlx::query_as("SELECT title, archived, decided_at, trashed_at, hidden FROM events")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            (title.as_str(), archived, hidden),
+            ("Cours (salle B)", 1, 1)
+        );
         assert!(decided.is_some() && trashed.is_some());
-        let tasks: Vec<(String, Option<String>)> = sqlx::query_as("SELECT title, trashed_at FROM tasks").fetch_all(pool).await.unwrap();
-        assert_eq!(tasks.len(), 1, "no second task is created for a trashed one");
+        let tasks: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT title, trashed_at FROM tasks")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            tasks.len(),
+            1,
+            "no second task is created for a trashed one"
+        );
         assert!(tasks[0].1.is_some());
 
         // Deleted for good: tombstones stay, so the next sync cannot bring them back.
-        let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events").fetch_one(pool).await.unwrap();
-        let (task_id,): (i64,) = sqlx::query_as("SELECT id FROM tasks").fetch_one(pool).await.unwrap();
-        assert!(helix_core::trash::delete_event_for_good(pool, event_id).await.unwrap());
-        assert!(helix_core::trash::delete_task_for_good(pool, task_id).await.unwrap());
+        let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let (task_id,): (i64,) = sqlx::query_as("SELECT id FROM tasks")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert!(
+            helix_core::trash::delete_event_for_good(pool, event_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            helix_core::trash::delete_task_for_good(pool, task_id)
+                .await
+                .unwrap()
+        );
         engine.upsert(&source, event("Cours")).await.unwrap();
         engine.upsert(&source, assignment("Devoir")).await.unwrap();
-        let (events, purged_events): (i64, i64) = sqlx::query_as("SELECT count(*), sum(purged) FROM events").fetch_one(pool).await.unwrap();
+        let (events, purged_events): (i64, i64) =
+            sqlx::query_as("SELECT count(*), sum(purged) FROM events")
+                .fetch_one(pool)
+                .await
+                .unwrap();
         let (tasks, purged_tasks, status): (i64, i64, String) =
-            sqlx::query_as("SELECT count(*), sum(purged), max(status) FROM tasks").fetch_one(pool).await.unwrap();
-        assert_eq!((events, purged_events, tasks, purged_tasks, status.as_str()), (1, 1, 1, 1, "dismissed"));
+            sqlx::query_as("SELECT count(*), sum(purged), max(status) FROM tasks")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            (events, purged_events, tasks, purged_tasks, status.as_str()),
+            (1, 1, 1, 1, "dismissed")
+        );
+    }
+}
+
+#[cfg(test)]
+mod http_cache_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    const FEED_TWO: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:cours-2\r\nSUMMARY:Suite\r\n\
+        DTSTART:20990502T080000Z\r\nDTEND:20990502T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    const FEED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /// Local feed: 200 with validators, then 304 when `If-None-Match` comes back.
+    /// Returns the port and the raw requests seen (lower-cased).
+    fn feed_server() -> (u16, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let reply = if request.contains("if-none-match: \"v1\"") {
+                    "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nLast-Modified: Mon, 01 Jun 2026 08:00:00 GMT\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{FEED}",
+                        FEED.len()
+                    )
+                };
+                log.lock().unwrap().push(request);
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        (port, seen)
+    }
+
+    /// First request: 200 with an ETag and `body`; then 304 for `If-None-Match: "v1"`.
+    fn cached_feed_server(body: String) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let not_modified = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = not_modified.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let reply = if request.contains("if-none-match: \"v1\"") {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        (port, not_modified)
+    }
+
+    /// Serves whatever `body` holds at each connection (200 with an ETag, never 304).
+    fn body_server(body: Arc<Mutex<String>>) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let text = body.lock().unwrap().clone();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nETag: \"v\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn unreadable_entry_in_the_feed_removes_nothing() {
+        let body = Arc::new(Mutex::new(FEED_TWO.to_string()));
+        let port = body_server(body.clone());
+        let mut cfg = Config::default();
+        cfg.paths.data_dir =
+            std::env::temp_dir().join(format!("helix-incomplete-{}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+            .bind(
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") })
+                    .to_string(),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let engine = Engine::new(Arc::new(cfg), pool.clone(), notifier, tx);
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+
+        let first = engine.sync_source(&reload().await.unwrap()).await;
+        assert_eq!(first.new, 2, "{first:?}");
+
+        // cours-2 now has a DTSTART that cannot be read: it is not a vanished event.
+        *body.lock().unwrap() =
+            FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            events, 2,
+            "an incomplete feed must not remove a future event"
+        );
+    }
+
+    const FEED_THREE: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:cours-1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nDTEND:20990501T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:cours-2\r\nSUMMARY:Suite\r\n\
+        DTSTART:20990502T080000Z\r\nDTEND:20990502T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:cours-3\r\nSUMMARY:Fin\r\n\
+        DTSTART:20990503T080000Z\r\nDTEND:20990503T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    #[tokio::test]
+    async fn unreadable_entry_with_uid_protects_only_its_own_event() {
+        let body = Arc::new(Mutex::new(FEED_THREE.to_string()));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        assert_eq!(engine.sync_source(&reload().await.unwrap()).await.new, 3);
+
+        // cours-2 becomes unreadable (it has a UID, so it is protected) and cours-3 leaves the feed.
+        *body.lock().unwrap() =
+            FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        let uids: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events ORDER BY uid")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            uids,
+            vec![("cours-1".to_string(),), ("cours-2".to_string(),)]
+        );
+        let (err,): (Option<String>,) =
+            sqlx::query_as("SELECT unreadable_note FROM sources WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            err.as_deref(),
+            Some("1 événement(s) illisible(s) dans le flux")
+        );
+    }
+
+    #[tokio::test]
+    async fn unreadable_entry_without_uid_removes_nothing() {
+        let body = Arc::new(Mutex::new(FEED_THREE.to_string()));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        assert_eq!(engine.sync_source(&reload().await.unwrap()).await.new, 3);
+
+        // cours-3 leaves the feed, but a block without UID is unreadable: nothing can be trusted.
+        *body.lock().unwrap() = FEED_TWO.replace(
+            "END:VCALENDAR",
+            "BEGIN:VEVENT\r\nDTSTART:n-importe-quoi\r\nEND:VEVENT\r\nEND:VCALENDAR",
+        );
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(events, 3);
+    }
+
+    /// Engine and pool on a feed served by `body_server`, one source (id 1).
+    async fn feed_engine(port: u16) -> (Engine, SqlitePool) {
+        let mut cfg = Config::default();
+        cfg.paths.data_dir =
+            std::env::temp_dir().join(format!("helix-validators-{}-{port}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+            .bind(
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") })
+                    .to_string(),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        (Engine::new(Arc::new(cfg), pool.clone(), notifier, tx), pool)
+    }
+
+    async fn etag_of(pool: &SqlitePool) -> Option<String> {
+        sqlx::query_as::<_, (Option<String>,)>("SELECT http_etag FROM sources WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            .0
+    }
+
+    #[tokio::test]
+    async fn unreadable_master_keeps_its_moved_rows() {
+        let master = "BEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20990501T080000Z\r\nEND:VEVENT\r\n";
+        let slot = "BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20990508T080000Z\r\nDTSTART:20990508T100000Z\r\nEND:VEVENT\r\n";
+        let body = Arc::new(Mutex::new(format!(
+            "BEGIN:VCALENDAR\r\n{master}{slot}END:VCALENDAR\r\n"
+        )));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        engine.sync_source(&reload().await.unwrap()).await;
+        // Sync 2: the master's DTSTART is unreadable, its override still is.
+        let broken = master.replace("DTSTART:20990501T080000Z", "DTSTART:n-importe-quoi");
+        *body.lock().unwrap() = format!("BEGIN:VCALENDAR\r\n{broken}{slot}END:VCALENDAR\r\n");
+        let outcome = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        let (rules,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM events WHERE uid = 's' AND rrule = 'FREQ=WEEKLY'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rules, 1, "the master row is untouched");
+        let (moved,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM events WHERE uid = 's#20990508T080000Z'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(moved, 1, "the moved row is kept, not removed as vanished");
+    }
+
+    #[tokio::test]
+    async fn override_alone_never_overwrites_its_master_row() {
+        let body = Arc::new(Mutex::new(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20990501T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20990508T080000Z\r\nDTSTART:20990508T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".to_string(),
+        ));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        engine.sync_source(&reload().await.unwrap()).await;
+        // Sync 2: the master is gone from the feed, only the override remains.
+        *body.lock().unwrap() = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20990508T080000Z\r\nDTSTART:20990508T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".to_string();
+        engine.sync_source(&reload().await.unwrap()).await;
+        let (moved,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM events WHERE uid = 's#20990508T080000Z'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(moved, 1, "the moved row is kept");
+        // Whatever still has the master's uid must not have lost its rule.
+        let (rules,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM events WHERE uid = 's' AND rrule IS NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rules, 0);
+    }
+
+    #[tokio::test]
+    async fn validators_are_not_stored_after_a_failed_item() {
+        let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
+        let (engine, pool) = feed_engine(port).await;
+        sqlx::query("CREATE TRIGGER refuse_cours1 BEFORE INSERT ON events WHEN NEW.uid = 'cours-1' BEGIN SELECT RAISE(ABORT, 'refus'); END")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let outcome = engine
+            .sync_source(
+                &sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(outcome.failed, 1, "{outcome:?}");
+        assert_eq!(
+            etag_of(&pool).await,
+            None,
+            "a 304 would skip the item that failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn validators_are_not_stored_after_a_failed_removal() {
+        let body = Arc::new(Mutex::new(FEED_TWO.to_string()));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        engine.sync_source(&reload().await.unwrap()).await;
+        // Known state: no validators. Cours-2 leaves the feed and its removal fails.
+        sqlx::query("UPDATE sources SET http_etag = NULL WHERE id = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TRIGGER refuse_delete BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refus'); END")
+            .execute(&pool)
+            .await
+            .unwrap();
+        *body.lock().unwrap() = FEED_TWO
+            .split("BEGIN:VEVENT\r\nUID:cours-2")
+            .next()
+            .unwrap()
+            .to_string()
+            + "END:VCALENDAR\r\n";
+        let outcome = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        assert_eq!(
+            etag_of(&pool).await,
+            None,
+            "the removal must be retried, not skipped by a 304"
+        );
+    }
+
+    #[tokio::test]
+    async fn category_change_forgets_the_validators() {
+        let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
+        let (_engine, pool) = feed_engine(port).await;
+        sqlx::query("UPDATE sources SET http_etag = 'v', http_last_modified = 'lm' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::manage::update(&pool, 1, None, Some(Some("Cours")), None, None)
+            .await
+            .unwrap();
+        let (etag, last_modified): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((etag, last_modified), (None, None));
+    }
+
+    #[tokio::test]
+    async fn not_modified_keeps_events_and_validators_are_sent_back() {
+        let (port, requests) = feed_server();
+        let mut cfg = Config::default();
+        cfg.paths.data_dir =
+            std::env::temp_dir().join(format!("helix-http-cache-{}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        let url = format!("http://127.0.0.1:{port}/cal.ics");
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+            .bind(serde_json::json!({ "url": url }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let engine = Engine::new(Arc::new(cfg), pool.clone(), notifier, tx);
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+
+        // First sync: full download, validators stored.
+        let first = engine.sync_source(&reload().await.unwrap()).await;
+        assert_eq!(first.new, 1, "{first:?}");
+        let (etag, last_modified): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(etag.as_deref(), Some("\"v1\""));
+        assert_eq!(
+            last_modified.as_deref(),
+            Some("Mon, 01 Jun 2026 08:00:00 GMT")
+        );
+
+        // An event the feed does not list (and that would be removed on a full sync).
+        engine
+            .upsert(&reload().await.unwrap(), {
+                let mut item = IncomingItem::new("gone", "event", "Retiré");
+                item.event_uid = Some("gone".into());
+                item.start_at = Some(Utc::now() + chrono::Duration::days(3));
+                item
+            })
+            .await
+            .unwrap();
+
+        // Second sync: the server answers 304, the feed is not parsed.
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        assert_eq!(second.new + second.updated + second.skipped, 0);
+        let sent = requests.lock().unwrap().clone();
+        assert!(
+            !sent[0].contains("if-none-match"),
+            "first request is unconditional"
+        );
+        assert!(sent[1].contains("if-none-match: \"v1\""), "{}", sent[1]);
+        assert!(
+            sent[1].contains("if-modified-since: mon, 01 jun 2026 08:00:00 gmt"),
+            "{}",
+            sent[1]
+        );
+
+        let (events,): (i64,) = sqlx::query_as("SELECT count(*) FROM items WHERE source_id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(events, 2, "a 304 must not remove anything");
+        let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 2, "the events row must survive too");
+        let (status, last_sync): (String, Option<String>) =
+            sqlx::query_as("SELECT last_status, last_sync_at FROM sources WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "ok");
+        assert!(last_sync.is_some());
+    }
+
+    #[tokio::test]
+    async fn unreadable_notice_survives_an_error_and_a_304() {
+        // cours-2 keeps its UID but its DTSTART is unreadable: one unreadable event.
+        let broken = FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
+        let (port, not_modified) = cached_feed_server(broken);
+        let (engine, pool) = feed_engine(port).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        let state = |pool: sqlx::SqlitePool| async move {
+            let (status, error, note): (String, Option<String>, Option<String>) = sqlx::query_as(
+                "SELECT last_status, last_error, unreadable_note FROM sources WHERE id = 1",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            (status, error, note)
+        };
+        let notice = Some("1 événement(s) illisible(s) dans le flux".to_string());
+
+        // 200: the notice is written.
+        let first = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(first.error.is_none(), "{first:?}");
+        assert_eq!(
+            state(pool.clone()).await,
+            ("ok".into(), None, notice.clone())
+        );
+
+        // Network error: an error, and the notice from the last full read stays.
+        let dead = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        sqlx::query("UPDATE sources SET config = ? WHERE id = 1")
+            .bind(
+                serde_json::json!({ "url": format!("http://127.0.0.1:{dead}/cal.ics") })
+                    .to_string(),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        let failed = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(failed.error.is_some(), "{failed:?}");
+        assert_eq!(state(pool.clone()).await.0, "error");
+        assert_eq!(state(pool.clone()).await.2, notice);
+
+        // Back online: 304 with the stored validators. The broken event is still there, so the notice stays.
+        sqlx::query("UPDATE sources SET config = ? WHERE id = 1")
+            .bind(
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") })
+                    .to_string(),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        let second = engine.sync_source(&reload().await.unwrap()).await;
+        assert!(second.error.is_none(), "{second:?}");
+        assert_eq!(
+            not_modified.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the last sync must be the 304"
+        );
+        assert_eq!(state(pool.clone()).await, ("ok".into(), None, notice));
     }
 }

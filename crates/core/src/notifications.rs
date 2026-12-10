@@ -11,7 +11,10 @@ use sqlx::SqlitePool;
 
 /// Effective settings: `config.toml` defaults overlaid by the saved runtime
 /// settings. A corrupt or invalid saved value is ignored (and logged).
-pub async fn load_settings(pool: &SqlitePool, cfg: &NotificationsConfig) -> Result<NotificationSettings> {
+pub async fn load_settings(
+    pool: &SqlitePool,
+    cfg: &NotificationsConfig,
+) -> Result<NotificationSettings> {
     let defaults = NotificationSettings::from_config(cfg);
     let Some(raw) = db::get_setting(pool, NotificationSettings::KEY).await? else {
         return Ok(defaults);
@@ -26,7 +29,12 @@ pub async fn load_settings(pool: &SqlitePool, cfg: &NotificationsConfig) -> Resu
 }
 
 pub async fn save_settings(pool: &SqlitePool, settings: &NotificationSettings) -> Result<()> {
-    db::set_setting(pool, NotificationSettings::KEY, &serde_json::to_string(settings)?).await
+    db::set_setting(
+        pool,
+        NotificationSettings::KEY,
+        &serde_json::to_string(settings)?,
+    )
+    .await
 }
 
 /// Actions a push button may perform on a task.
@@ -85,11 +93,13 @@ pub async fn redeem_action_token(pool: &SqlitePool, token: &str) -> Result<Optio
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((task_id, _)) = &row {
-        sqlx::query("UPDATE notification_actions SET used_at = ? WHERE task_id = ? AND used_at IS NULL")
-            .bind(&now)
-            .bind(task_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE notification_actions SET used_at = ? WHERE task_id = ? AND used_at IS NULL",
+        )
+        .bind(&now)
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(row)
@@ -145,8 +155,12 @@ mod tests {
     #[tokio::test]
     async fn action_token_is_single_use_and_burns_siblings() {
         let pool = pool().await;
-        let done = create_action_token(&pool, 1, ACTION_COMPLETE).await.unwrap();
-        let later = create_action_token(&pool, 1, ACTION_POSTPONE).await.unwrap();
+        let done = create_action_token(&pool, 1, ACTION_COMPLETE)
+            .await
+            .unwrap();
+        let later = create_action_token(&pool, 1, ACTION_POSTPONE)
+            .await
+            .unwrap();
         assert_eq!(
             redeem_action_token(&pool, &done).await.unwrap(),
             Some((1, ACTION_COMPLETE.to_string()))
@@ -167,14 +181,31 @@ mod tests {
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .busy_timeout(std::time::Duration::from_secs(10));
-        let pool = SqlitePoolOptions::new().max_connections(4).connect_with(opts).await.unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(opts)
+            .await
+            .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        sqlx::query("INSERT INTO tasks (id, title) VALUES (1, 'T')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO tasks (id, title) VALUES (1, 'T')")
+            .execute(&pool)
+            .await
+            .unwrap();
         for _ in 0..20 {
-            let done = create_action_token(&pool, 1, ACTION_COMPLETE).await.unwrap();
-            let later = create_action_token(&pool, 1, ACTION_POSTPONE).await.unwrap();
-            let (a, b) = tokio::join!(redeem_action_token(&pool, &done), redeem_action_token(&pool, &later));
-            let wins = [a.unwrap(), b.unwrap()].iter().filter(|r| r.is_some()).count();
+            let done = create_action_token(&pool, 1, ACTION_COMPLETE)
+                .await
+                .unwrap();
+            let later = create_action_token(&pool, 1, ACTION_POSTPONE)
+                .await
+                .unwrap();
+            let (a, b) = tokio::join!(
+                redeem_action_token(&pool, &done),
+                redeem_action_token(&pool, &later)
+            );
+            let wins = [a.unwrap(), b.unwrap()]
+                .iter()
+                .filter(|r| r.is_some())
+                .count();
             assert_eq!(wins, 1);
         }
         pool.close().await;
@@ -199,7 +230,14 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(rows[0], ("claimed".into(), "failed".into(), Some("interrompu avant envoi".into())));
+        assert_eq!(
+            rows[0],
+            (
+                "claimed".into(),
+                "failed".into(),
+                Some("interrompu avant envoi".into())
+            )
+        );
         assert_eq!(rows[1].1, "pending");
         assert_eq!(rows[2].1, "sent");
         assert_eq!(fail_interrupted_sends(&pool).await.unwrap(), 0);
@@ -208,7 +246,9 @@ mod tests {
     #[tokio::test]
     async fn expired_token_is_refused() {
         let pool = pool().await;
-        let token = create_action_token(&pool, 1, ACTION_COMPLETE).await.unwrap();
+        let token = create_action_token(&pool, 1, ACTION_COMPLETE)
+            .await
+            .unwrap();
         sqlx::query("UPDATE notification_actions SET expires_at = '2000-01-01T00:00:00Z'")
             .execute(&pool)
             .await
@@ -225,6 +265,9 @@ mod tests {
         assert_eq!(s.digest_time, "07:30");
         s.digest_time = "06:00".into();
         save_settings(&pool, &s).await.unwrap();
-        assert_eq!(load_settings(&pool, &cfg).await.unwrap().digest_time, "06:00");
+        assert_eq!(
+            load_settings(&pool, &cfg).await.unwrap().digest_time,
+            "06:00"
+        );
     }
 }

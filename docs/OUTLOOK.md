@@ -4,8 +4,8 @@ Deux comptes sont concernés :
 
 | Compte | Adresse | Usage |
 |---|---|---|
-| École | `pb04lxi@eduvaud.ch` | Outlook, Teams, SharePoint du cours |
-| Travail | `aidan.genoud@jobtrek.ch` | Outlook, Teams, SharePoint jobtrek |
+| École | `<adresse école>` | Outlook, Teams, SharePoint du cours |
+| Travail | `<adresse travail>` | Outlook, Teams, SharePoint travail |
 
 Deux chemins, à choisir par compte. Le premier marche tout de suite ; le second
 donne les mails, Teams et fichiers, mais dépend du consentement Entra.
@@ -24,7 +24,7 @@ Donne les événements Outlook dans Helix, sans autorisation spéciale.
 
 ```bash
 helix source add-ics "Outlook école" "<lien ICS>" --category École
-helix source add-ics "Outlook jobtrek" "<lien ICS>" --category Travail
+helix source add-ics "Outlook travail" "<lien ICS>" --category Travail
 helix sync
 ```
 
@@ -44,10 +44,10 @@ Dans ce cas, **ne bloque pas** : garde les calendriers ICS et récupère les
 fichiers autrement.
 
 - **SharePoint / OneDrive** : dans le navigateur, ouvre la bibliothèque
-  `jobtrek`, bouton **Synchroniser** → le dossier apparaît dans l'explorateur
+  `travail`, bouton **Synchroniser** → le dossier apparaît dans l'explorateur
   Windows/Files. Puis :
   ```bash
-  helix source add-local "SharePoint jobtrek" "$HOME/OneDrive - jobtrek/..." --category Travail
+  helix source add-local "SharePoint travail" "$HOME/OneDrive - travail/..." --category Travail
   helix sync
   ```
   Les PDF, Word et notes sont ingérés avec leur format d'origine.
@@ -105,7 +105,7 @@ jamais dans Git.
 
 ## Ce qui est déjà fait
 
-- Moodle EPSIC 1251 : flux ICS connecté (4 événements, vacances et rendus).
+- Moodle école 1251 : flux ICS connecté (4 événements, vacances et rendus).
 - Adresses Outlook : connues, en attente du choix A ou B.
 
 ## Rappel de sécurité
@@ -117,6 +117,6 @@ remplace la source :
 
 ```bash
 helix source remove 6
-helix source add-ics "Moodle EPSIC 1251" "<nouveau lien>" --category École
+helix source add-ics "Moodle école 1251" "<nouveau lien>" --category École
 helix sync
 ```

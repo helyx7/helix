@@ -838,7 +838,7 @@
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour");
-    const [dashboard, tasks, events, sources, notices, notifyStatus, pastEvents] = await Promise.all([
+    const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
@@ -847,8 +847,10 @@
       loadNotifyStatus(),
       optionalApi("/api/events/past"),
     ]);
+    pruneCalendars(sources);
+    const events = visibleEvents(allEvents);
     state.events = events;
-    setPastEvents(pastEvents);
+    const pastEvents = setPastEvents(allPastEvents);
     setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
     const now = new Date();
     const todayStart = startOfLocalDay(now);
@@ -876,6 +878,8 @@
       .filter((event) => !event.hidden && new Date(occEnd(event) || occStart(event)).getTime() >= now.getTime())
       .sort((a, b) => String(occStart(a)).localeCompare(String(occStart(b))))[0];
     const sourceErrors = sources.filter((source) => source.enabled && source.last_status === "error");
+    // Sync succeeded but some events could not be read: a quiet warning, never an error.
+    const sourceWarnings = sources.filter((source) => source.enabled && source.unreadable_note);
     const sourceSummary = sourceErrors.length
       ? `${sourceErrors.length} source${sourceErrors.length === 1 ? "" : "s"} à vérifier`
       : `${sources.filter((source) => source.enabled).length} source${sources.filter((source) => source.enabled).length === 1 ? "" : "s"} connectée${sources.filter((source) => source.enabled).length === 1 ? "" : "s"}`;
@@ -940,13 +944,15 @@
 
         <aside class="today-secondary">
           ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
+          ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
-              <span class="status-pill ${sourceErrors.length ? "is-error" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : "À jour"}</span>
+              <span class="status-pill ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : sourceWarnings.length ? "Avertissement" : "À jour"}</span>
             </header>
             ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
             ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
+            ${sourceWarnings.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-warn">${esc(source.unreadable_note)}</span></span></div>`).join("")}
           </section>
 
           ${notificationsPanel(notices || [], notifyStatus, { limit: 4, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}
@@ -979,6 +985,7 @@
   function setPastEvents(list) {
     state.pastEvents = Array.isArray(list) ? list : null;
     state.pastEventIds = new Set((state.pastEvents || []).map((event) => Number(event.id)));
+    return state.pastEvents;
   }
 
   function pastEventsBlock(list) {
@@ -2269,8 +2276,81 @@
     return Math.round(h * 60 + 360) % 360;
   }
 
+  // DESIGN.md data palette: one hue per calendar (source), manual events keep their category hue.
+  const CALENDAR_HUES = [350, 22, 42, 285, 205, 150];
+  // The calendar's chosen colour (Réglages) wins over its automatic one; a manual event colour wins over both.
   function eventHue(event) {
-    return hexHue(event.color) ?? categoryHue(event.category);
+    if (event.source_id == null) return hexHue(event.color) ?? categoryHue(event.category);
+    return hexHue(event.color) ?? event.source_color ?? CALENDAR_HUES[Number(event.source_id) % CALENDAR_HUES.length];
+  }
+
+  function calendarHue(key, color = null) {
+    if (key === "manual") return categoryHue(null);
+    return color ?? CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
+  }
+
+  function calendarNames() {
+    try { return JSON.parse(readPref("calendar-names", "{}")) || {}; } catch { return {}; }
+  }
+
+  // Calendars: one per source, manual events (no source) under "Manuels". Hidden ones are kept locally.
+  function calendarKey(event) {
+    return event.source_id == null ? "manual" : String(event.source_id);
+  }
+
+  function hiddenCalendars() {
+    try { return new Set(JSON.parse(readPref("hidden-calendars", "[]"))); } catch { return new Set(); }
+  }
+
+  function visibleEvents(list) {
+    const hidden = hiddenCalendars();
+    return list.filter((event) => !hidden.has(calendarKey(event)));
+  }
+
+  function calendarFilters(events) {
+    const names = calendarNames();
+    const seen = new Map(); // key -> { name, color } from this week's events
+    for (const event of events) {
+      const key = calendarKey(event);
+      if (!seen.has(key)) seen.set(key, { name: event.source_name || null, color: event.source_color ?? null });
+    }
+    for (const [key, info] of seen) {
+      if (key !== "manual") names[key] = { name: info.name || names[key]?.name || null, color: info.color };
+    }
+    writePref("calendar-names", JSON.stringify(names));
+    const keys = new Set([...seen.keys(), ...hiddenCalendars()]);
+    const calendars = [...keys].map((key) => {
+      if (key === "manual") return { key, name: "Manuels", hue: calendarHue(key) };
+      const known = names[key] || {};
+      return { key, name: known.name || `Agenda ${key}`, hue: calendarHue(key, known.color ?? null) };
+    });
+    return calendars.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }
+
+  // Forget hidden calendars whose source was deleted. Only called with the complete source list.
+  function pruneCalendars(sourceList) {
+    const known = new Set(sourceList.map((source) => String(source.id)));
+    const hidden = hiddenCalendars();
+    const kept = [...hidden].filter((key) => key === "manual" || known.has(key));
+    if (kept.length !== hidden.size) writePref("hidden-calendars", JSON.stringify(kept));
+  }
+
+  function calendarFilterBar(calendars) {
+    if (!calendars.length) return "";
+    const hidden = hiddenCalendars();
+    return `<fieldset class="calendar-filters"><legend class="visually-hidden">Agendas affichés</legend>
+      <div class="calendar-filter-list"><span class="agenda-tasks-label" aria-hidden="true">Agendas</span>${calendars.map((calendar) => `<label class="calendar-filter" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelixUI.toggleCalendar(this)"><span class="category-dot" aria-hidden="true"></span><span>${esc(calendar.name)}</span></label>`).join("")}</div>
+    </fieldset>`;
+  }
+
+  // Saves the choice, redraws the agenda and puts focus back on the same checkbox.
+  async function toggleCalendar(input) {
+    const hidden = hiddenCalendars();
+    if (input.checked) hidden.delete(input.value);
+    else hidden.add(input.value);
+    writePref("hidden-calendars", JSON.stringify([...hidden]));
+    await refresh({ quiet: true });
+    document.querySelector(`.calendar-filter input[value="${CSS.escape(input.value)}"]`)?.focus();
   }
 
   const occStart = (event) => event.occurrence_start || event.start_at;
@@ -2359,7 +2439,7 @@
     const linkedItems = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const showHidden = state.agendaShowHidden;
     const inWeek = (value) => { const time = new Date(value).getTime(); return time >= weekStart.getTime() && time < weekEnd.getTime(); };
-    const weekEvents = events.filter((event) => !event.archived && (showHidden || !event.hidden))
+    const weekEvents = visibleEvents(events).filter((event) => !event.archived && (showHidden || !event.hidden))
       .sort((a, b) => (Number(b.all_day) - Number(a.all_day)) || String(occStart(a)).localeCompare(String(occStart(b))));
     const hiddenCount = events.filter((event) => event.hidden && inWeek(occStart(event))).length;
     const weekTasks = tasks.filter((task) => (task.status === "open" || task.status === "late" || task.status === "done") && task.due_at && inWeek(task.due_at));
@@ -2401,6 +2481,7 @@
         <h2 class="agenda-title">${esc(title)}</h2>
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
+      ${calendarFilterBar(calendarFilters(events))}
       <div class="agenda agenda-${mode}">${body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
     if (state.focusEvent) {
       const id = state.focusEvent;
@@ -2897,7 +2978,7 @@
 
     page.innerHTML = `${pageHeader(
       "Documents",
-      "Tes fichiers, notes et cours — avec une description tirée de ton vault Obsidian et du dossier Epsic.",
+      "Tes fichiers, notes et cours — avec une description tirée de ton vault Obsidian et du dossier école.",
       '<span class="docs-count" id="documentCount"></span>',
     )}
       <section class="docs-stats" aria-label="Résumé des documents">
@@ -3588,14 +3669,16 @@
       ? `${Number(source.events || 0)} événement${source.events === 1 ? "" : "s"}`
       : `${Number(source.items || 0)} fichier${source.items === 1 ? "" : "s"}`;
     const synced = `${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"}${source.enabled && source.next_sync_at ? ` · prochaine ${formatDate(source.next_sync_at)}` : ""}`;
-    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : "";
+    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : source.unreadable_note ? "is-warn" : "";
     return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
       <span class="source-dot ${dot}" aria-hidden="true"></span>
       <span class="settings-source-copy">
-        <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
+        <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-warn" ? "Avertissement" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
         <span class="settings-source-detail" title="${esc(source.location || "")}">${esc(source.kind_label || source.kind)} · ${esc(String(source.location || "").split("/").filter(Boolean).pop() || source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
         ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
+        ${source.unreadable_note ? `<span class="settings-error is-warn">${esc(source.unreadable_note)}</span>` : ""}
+        ${calendarColorPicker(source)}
       </span>
       <span class="source-admin-actions">
         <label class="switch" title="Inclure dans la synchro automatique"><input type="checkbox" role="switch" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
@@ -3603,6 +3686,27 @@
         <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.removeSource(${Number(source.id)})">Retirer</button>
       </span>
     </div>`;
+  }
+
+  // Colour of one calendar: a palette swatch, or "Auto" for the automatic hue.
+  const CALENDAR_LABELS = { 350: "rose", 22: "orange", 42: "ambre", 285: "violet", 205: "bleu", 150: "vert" };
+  function calendarColorPicker(source) {
+    const id = Number(source.id);
+    const current = source.color ?? null;
+    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? 350}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelixUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
+    return `<span class="calendar-colors" role="group" aria-label="Couleur de l’agenda ${esc(source.name)}">${swatch(null, "Automatique", "Auto")}${CALENDAR_HUES.map((hue) => swatch(hue, `Couleur ${CALENDAR_LABELS[hue]}`, "")).join("")}</span>`;
+  }
+
+  async function setSourceColor(id, hue, button) {
+    if (button) button.disabled = true;
+    try {
+      await api(`/api/sources/${id}`, { method: "PATCH", body: JSON.stringify({ color: hue }) });
+      await refresh({ quiet: true });
+      document.querySelector(`[data-source-id="${id}"] .calendar-swatch[data-color="${hue ?? "auto"}"]`)?.focus();
+    } catch (failure) {
+      if (button) button.disabled = false;
+      toast(failure.message);
+    }
   }
 
   function sourcesEmptyState() {
@@ -3638,7 +3742,7 @@
         <label><input type="radio" name="kind" value="local"><span><strong>Dossier</strong><small>Notes, PDF du serveur</small></span></label>
       </fieldset>
       <div class="form-grid">
-        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle EPSIC" autocomplete="off"></label>
+        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle école" autocomplete="off"></label>
         <label class="form-field">Catégorie (facultative)<input name="category" maxlength="40" list="sourceCategories" placeholder="Ex. École" autocomplete="off"></label>
       </div>
       <datalist id="sourceCategories">${(categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
@@ -3876,6 +3980,8 @@
     copyNtfyUrl,
     copyCalendarUrl,
     archiveAllPastEvents,
+    toggleCalendar,
+    setSourceColor,
     createTaskFromEvent,
     createTaskFromItem,
     createTaskFromPastEvent,

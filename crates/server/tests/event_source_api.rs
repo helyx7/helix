@@ -1,0 +1,227 @@
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode, header};
+use helix_core::{auth, config::Config};
+use helix_server::{AppState, build_state, router};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tower::ServiceExt;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("helix-event-source-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn call(
+    app: &axum::Router,
+    cookie: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, cookie)
+        .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+        .unwrap();
+    let r: Response<Body> = app.clone().oneshot(req).await.unwrap();
+    let status = r.status();
+    let bytes = to_bytes(r.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn events_say_which_source_they_come_from() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    let state: AppState = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let login = Request::builder()
+        .method("POST")
+        .uri("/api/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"username":"u","password":"test-password-123"}).to_string(),
+        ))
+        .unwrap();
+    let r = app.clone().oneshot(login).await.unwrap();
+    let cookie = r.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // A synced event (item of source "Moodle") and a manual one.
+    sqlx::query("INSERT INTO sources (id, kind, name, config, color) VALUES (1, 'ics', 'Moodle', '{}', '205')").execute(&state.pool).await.unwrap();
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title) VALUES (1, 1, 'cours-1', 'event', 'Cours')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, item_id, uid, title, start_at, end_at) VALUES (1, 1, 'cours-1', 'Cours', '2099-01-05T08:00:00Z', '2099-01-05T10:00:00Z')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (status, manual) = call(
+        &app,
+        &cookie,
+        "POST",
+        "/api/events",
+        Some(json!({"title":"Perso","start_at":"2099-01-06T10:00:00Z"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{manual}");
+    let manual_id = manual["id"].as_i64().unwrap();
+
+    let (_, list) = call(
+        &app,
+        &cookie,
+        "GET",
+        "/api/events?from=2099-01-01&to=2099-02-01",
+        None,
+    )
+    .await;
+    let synced = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == 1)
+        .unwrap();
+    assert_eq!(synced["source_id"], 1);
+    assert_eq!(synced["source_name"], "Moodle");
+    assert_eq!(synced["source_color"], 205);
+    let manual = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == manual_id)
+        .unwrap();
+    assert!(
+        manual["source_id"].is_null() && manual["source_name"].is_null(),
+        "{manual}"
+    );
+    assert!(manual["source_color"].is_null(), "{manual}");
+
+    let (_, one) = call(&app, &cookie, "GET", "/api/events/1", None).await;
+    assert_eq!(one["source_name"], "Moodle");
+    let (_, one) = call(
+        &app,
+        &cookie,
+        "GET",
+        &format!("/api/events/{manual_id}"),
+        None,
+    )
+    .await;
+    assert!(one["source_id"].is_null(), "{one}");
+}
+
+#[tokio::test]
+async fn feed_puts_a_moved_slot_on_the_series_time() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "feed-token".into();
+    let state: AppState = build_state(cfg).await.unwrap();
+    let pool = state.pool.clone();
+    let app = router(state);
+    // 08:00 Zurich weekly; 7 Dec is excluded and its occurrence moved to 10:00.
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule, exdates) VALUES (1, 'series', 'Cours', '2026-11-30T07:00:00Z', '2026-11-30T08:00:00Z', 'FREQ=WEEKLY', '[\"2026-12-07\"]')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at) VALUES (2, 'series#20261206T230000Z', 'Déplacé', '2026-12-07T10:00:00Z', '2026-12-07T11:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = app
+        .oneshot(
+            Request::builder()
+                .uri("/cal/feed-token/helix.ics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let out =
+        String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert!(out.contains("RECURRENCE-ID:20261207T070000Z\r\n"), "{out}");
+    assert!(!out.contains("RECURRENCE-ID:20261206T230000Z"), "{out}");
+}
+
+#[tokio::test]
+async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token = "feed-token".into();
+    let state: AppState = build_state(cfg).await.unwrap();
+    let pool = state.pool.clone();
+    let app = router(state);
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule) VALUES (1, 'series', 'Cours', '2099-01-05T08:00:00Z', '2099-01-05T09:00:00Z', 'FREQ=WEEKLY')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at) VALUES (2, 'series#20990112T080000Z', 'Déplacé', '2099-01-12T10:00:00Z', '2099-01-12T11:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let feed = |app: axum::Router| async move {
+        let r = app
+            .oneshot(
+                Request::builder()
+                    .uri("/cal/feed-token/helix.ics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
+    };
+
+    // Live series: the master and its moved occurrence are both exported.
+    let live = feed(app.clone()).await;
+    assert_eq!(live.matches("UID:series\r\n").count(), 2, "{live}");
+    assert_eq!(live.matches("BEGIN:VEVENT").count(), 2, "{live}");
+
+    // Trash the master: the moved occurrence must not stand alone in the feed.
+    sqlx::query("UPDATE events SET trashed_at = '2099-01-01T00:00:00Z' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gone = feed(app).await;
+    assert_eq!(gone.matches("BEGIN:VEVENT").count(), 0, "{gone}");
+    assert!(!gone.contains("series"), "{gone}");
+}

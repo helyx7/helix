@@ -10,7 +10,7 @@ commit ou un fichier non protégé.**
 |---|---|---|---|---|
 | 1 | **Helix** (local) | `helix user add` | ouvrir l'interface | à faire (1 commande) |
 | 2 | **GitHub** `helyx7` | `gh auth login` | dépôt privé, CI | ✓ fait |
-| 3 | **Moodle EPSIC** | navigateur | cours, échéances via ICS | à faire |
+| 3 | **Moodle école** | navigateur | cours, échéances via ICS | à faire |
 | 4 | **Microsoft 365** (×2) | navigateur + Entra | Outlook, Teams, SharePoint | à faire |
 | 5 | **Tailscale** | tailscale.com | HTTPS mobile, accès distant | à faire |
 | 6 | **ntfy** | ntfy.sh | notifications Android | aucun compte, juste un sujet |
@@ -21,7 +21,7 @@ commit ou un fichier non protégé.**
 ## 1. Helix — le compte local
 
 ```bash
-~/.local/bin/helix user add aidan
+~/.local/bin/helix user add admin
 ```
 
 Le mot de passe est demandé **deux fois, sans l'afficher**. Huit caractères
@@ -38,17 +38,17 @@ Compte `helyx7`, dépôt privé <https://github.com/helyx7/helix>, scope
 gh auth status
 ```
 
-## 3. Moodle EPSIC — export du calendrier
+## 3. Moodle école — export du calendrier
 
-1. Connecte-toi à <https://moodle.epsic.ch> dans ton navigateur.
+1. Connecte-toi à <https://moodle.example.ch> dans ton navigateur.
 2. **Calendrier** → **Exporter** (ou « Exporter le calendrier »).
 3. Choisis **tous les événements**, puis **Obtenir l'URL du calendrier**.
-4. Copie l'URL (`https://moodle.epsic.ch/calendar/export_execute.php?...`).
+4. Copie l'URL (`https://moodle.example.ch/calendar/export_execute.php?...`).
 
 Puis :
 
 ```bash
-~/.local/bin/helix source add-ics "Moodle EPSIC 1251" "<URL>" --category École
+~/.local/bin/helix source add-ics "Moodle école 1251" "<URL>" --category École
 ~/.local/bin/helix sync
 ```
 
@@ -138,7 +138,7 @@ Aujourd'hui l'ingestion traite chaque fichier comme un document. Le kind
 
 - UDP **51820** → IP locale du Pi ;
 - réserver l'IP du Pi en DHCP ;
-- noter l'IPv4 publique (déjà connue : `188.62.246.196`).
+- noter l'IPv4 publique (hors du dépôt).
 
 Si le routeur refuse, Tailscale suffit et le VPS reste inutile.
 
@@ -152,7 +152,7 @@ n'est pas nécessaire. `helix doctor` le confirme.
 
 ```bash
 # 1. le compte et l'interface
-helix user add aidan
+helix user add admin
 # 2. une première source qui marche tout de suite
 helix source add-local "Obsidian" "$HOME/chemin/du/vault" --category Notes
 helix sync

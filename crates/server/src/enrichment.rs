@@ -1,8 +1,8 @@
 //! Enrichit les documents et les événements avec le vault Obsidian et le
-//! dossier Epsic.
+//! dossier école.
 //!
 //! Le but n'est pas de modifier les sources : on ajoute seulement une
-//! description lisible et des références (« note liée », « fichier Epsic »)
+//! description lisible et des références (« note liée », « fichier école »)
 //! au moment de la lecture. L'index est reconstruit au plus une fois par
 //! minute pour suivre les notes sans redémarrer le serveur.
 
@@ -22,29 +22,136 @@ const MAX_RELATED_EXCERPT: usize = 180;
 const KNOWN_CODES: &[&str] = &["122", "162", "231", "293", "431"];
 
 const STOPWORDS: &[&str] = &[
-    "les", "des", "une", "pour", "avec", "dans", "sur", "aux", "est", "que", "qui", "pas",
-    "plus", "par", "son", "ses", "cette", "sont", "comme", "mais", "tout", "leur", "nous",
-    "vous", "ils", "elle", "the", "and", "for", "with", "from", "this", "that", "pdf", "md",
-    "docx", "png", "jpg", "jpeg", "xlsx", "pptx", "txt", "html", "json", "xml", "csv", "zip",
-    "resume", "summary", "guide", "cheat", "sheet", "notes", "note", "cours", "course",
-    "module", "document", "fichier", "file", "projet", "project", "support", "cahier",
-    "charges", "instructions", "objectifs", "presentation", "introduction", "partie", "page",
-    "pages", "jour", "date", "related", "moc", "index", "readme", "doit", "etre", "une",
-    "dun", "dune", "ces", "cet", "leur", "leurs", "peut", "faire", "aussi", "entre", "chez",
-    "gestion", "temps", "travail", "rapport", "place", "structure", "methode", "atelier",
-    "emploi", "revision", "annee", "correction", "petite", "generale", "general",
+    "les",
+    "des",
+    "une",
+    "pour",
+    "avec",
+    "dans",
+    "sur",
+    "aux",
+    "est",
+    "que",
+    "qui",
+    "pas",
+    "plus",
+    "par",
+    "son",
+    "ses",
+    "cette",
+    "sont",
+    "comme",
+    "mais",
+    "tout",
+    "leur",
+    "nous",
+    "vous",
+    "ils",
+    "elle",
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "this",
+    "that",
+    "pdf",
+    "md",
+    "docx",
+    "png",
+    "jpg",
+    "jpeg",
+    "xlsx",
+    "pptx",
+    "txt",
+    "html",
+    "json",
+    "xml",
+    "csv",
+    "zip",
+    "resume",
+    "summary",
+    "guide",
+    "cheat",
+    "sheet",
+    "notes",
+    "note",
+    "cours",
+    "course",
+    "module",
+    "document",
+    "fichier",
+    "file",
+    "projet",
+    "project",
+    "support",
+    "cahier",
+    "charges",
+    "instructions",
+    "objectifs",
+    "presentation",
+    "introduction",
+    "partie",
+    "page",
+    "pages",
+    "jour",
+    "date",
+    "related",
+    "moc",
+    "index",
+    "readme",
+    "doit",
+    "etre",
+    "une",
+    "dun",
+    "dune",
+    "ces",
+    "cet",
+    "leur",
+    "leurs",
+    "peut",
+    "faire",
+    "aussi",
+    "entre",
+    "chez",
+    "gestion",
+    "temps",
+    "travail",
+    "rapport",
+    "place",
+    "structure",
+    "methode",
+    "atelier",
+    "emploi",
+    "revision",
+    "annee",
+    "correction",
+    "petite",
+    "generale",
+    "general",
 ];
 
 const DEADLINE_HINTS: &[&str] = &[
-    "rendu", "rendus", "pds", "remise", "echeance", "echeances", "deadline", "deadlines",
-    "depot", "depots", "delai", "delais", "final",
+    "rendu",
+    "rendus",
+    "pds",
+    "remise",
+    "echeance",
+    "echeances",
+    "deadline",
+    "deadlines",
+    "depot",
+    "depots",
+    "delai",
+    "delais",
+    "final",
 ];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RelatedNote {
     pub title: String,
     pub excerpt: String,
-    /// `note` pour une note Obsidian, `fichier` pour un fichier Epsic.
+    /// `note` pour une note Obsidian, `fichier` pour un fichier école.
     pub kind: &'static str,
 }
 
@@ -79,7 +186,7 @@ struct Note {
 }
 
 #[derive(Debug, Clone)]
-struct EpsicFile {
+struct SchoolFile {
     name: String,
     rel_path: String,
     file_key: String,
@@ -91,14 +198,14 @@ struct EpsicFile {
 #[derive(Debug, Clone, Default)]
 pub struct Library {
     notes: Vec<Note>,
-    files: Vec<EpsicFile>,
+    files: Vec<SchoolFile>,
     modules: BTreeMap<String, String>,
 }
 
 /// Index paresseux, partagé par les handlers axum.
 pub struct Enrichment {
     vault: Option<PathBuf>,
-    epsic: Option<PathBuf>,
+    school: Option<PathBuf>,
     cache: Mutex<Option<(Instant, Arc<Library>)>>,
 }
 
@@ -106,7 +213,7 @@ impl Enrichment {
     pub fn new(cfg: &Config) -> Self {
         Self {
             vault: cfg.enrichment.vault_path.clone(),
-            epsic: cfg.enrichment.epsic_path.clone(),
+            school: cfg.enrichment.school_path.clone(),
             cache: Mutex::new(None),
         }
     }
@@ -116,25 +223,25 @@ impl Enrichment {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some((loaded_at, library)) = guard.as_ref() {
-            if loaded_at.elapsed() < CACHE_TTL {
-                return library.clone();
-            }
+        if let Some((loaded_at, library)) = guard.as_ref()
+            && loaded_at.elapsed() < CACHE_TTL
+        {
+            return library.clone();
         }
-        let library = Arc::new(Library::load(self.vault.as_deref(), self.epsic.as_deref()));
+        let library = Arc::new(Library::load(self.vault.as_deref(), self.school.as_deref()));
         *guard = Some((Instant::now(), library.clone()));
         library
     }
 }
 
 impl Library {
-    fn load(vault: Option<&Path>, epsic: Option<&Path>) -> Self {
+    fn load(vault: Option<&Path>, school: Option<&Path>) -> Self {
         let mut library = Self::default();
         if let Some(root) = vault {
             library.scan_modules(root);
             library.scan_notes(root);
         }
-        if let Some(root) = epsic {
+        if let Some(root) = school {
             library.scan_modules(root);
             library.scan_files(root);
         }
@@ -200,24 +307,36 @@ impl Library {
                 continue;
             };
             let (body, tags) = split_frontmatter(&raw);
-            let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let file_name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             let title = first_heading(body).unwrap_or_else(|| {
-                path.file_stem().unwrap_or_default().to_string_lossy().to_string()
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
             });
             let module = tags
                 .iter()
                 .find_map(|tag| tag.strip_prefix("module/").map(str::to_string))
-                .or_else(|| path.components().find_map(|c| module_code(&c.as_os_str().to_string_lossy())))
+                .or_else(|| {
+                    path.components()
+                        .find_map(|c| module_code(&c.as_os_str().to_string_lossy()))
+                })
                 .or_else(|| detect_module_in(&title, &self.modules));
             let excerpt = extract_excerpt(body);
             let links = extract_links(body);
             let sample: String = body.chars().take(4_000).collect();
             let tokens = tokenize(&format!("{title} {sample}"));
-            let is_deadline = tags.iter().any(|tag| tag == "deadlines" || tag == "deadline")
+            let is_deadline = tags
+                .iter()
+                .any(|tag| tag == "deadlines" || tag == "deadline")
                 || normalize_key(&format!("{title} {sample}")).contains("rendu final")
                 || normalize_key(&format!("{title} {sample}")).contains("echeance");
-            let low_quality = tags.iter().any(|tag| tag == "moc")
-                || normalize_key(&title).contains("related");
+            let low_quality =
+                tags.iter().any(|tag| tag == "moc") || normalize_key(&title).contains("related");
             let file_key = normalize_key(&file_name);
             self.notes.push(Note {
                 codes: codes_in(&format!("{title} {file_name}")),
@@ -264,7 +383,11 @@ impl Library {
             ) {
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             let rel_path = path
                 .strip_prefix(root)
                 .unwrap_or(path)
@@ -277,7 +400,7 @@ impl Library {
                 .or_else(|| detect_module_in(&name, &self.modules));
             let file_key = normalize_key(&name);
             let tokens = tokenize(&rel_path);
-            self.files.push(EpsicFile {
+            self.files.push(SchoolFile {
                 stem_key: strip_extension_key(&file_key),
                 file_key,
                 name,
@@ -295,9 +418,9 @@ impl Library {
         let tokens = tokenize(title);
         let mut module = detect_module_in(title, &self.modules);
 
-        let epsic = self.best_file(&key, &stem, &tokens);
+        let school = self.best_file(&key, &stem, &tokens);
         if module.is_none() {
-            module = epsic.as_ref().and_then(|file| file.module.clone());
+            module = school.as_ref().and_then(|file| file.module.clone());
         }
         let note = self.best_note(&key, &stem, &tokens, module.as_deref(), 15);
         if module.is_none() {
@@ -307,10 +430,10 @@ impl Library {
         let mut parts = Vec::new();
         let mut related = Vec::new();
 
-        if let Some(code) = module.as_deref() {
-            if let Some(label) = self.module_label(code) {
-                parts.push(format!("Module {code} · {label}."));
-            }
+        if let Some(code) = module.as_deref()
+            && let Some(label) = self.module_label(code)
+        {
+            parts.push(format!("Module {code} · {label}."));
         }
 
         if let Some(note) = note.as_ref() {
@@ -329,15 +452,15 @@ impl Library {
             });
         }
 
-        if let Some(file) = epsic.as_ref() {
+        if let Some(file) = school.as_ref() {
             if parts.is_empty() {
-                parts.push(format!("Fichier du dossier Epsic : {}.", file.rel_path));
+                parts.push(format!("Fichier du dossier école : {}.", file.rel_path));
             } else {
-                parts.push(format!("Aussi dans Epsic : {}.", file.rel_path));
+                parts.push(format!("Aussi dans le dossier école : {}.", file.rel_path));
             }
             related.push(RelatedNote {
                 title: file.name.clone(),
-                excerpt: format!("Dossier Epsic · {}", file.rel_path),
+                excerpt: format!("Dossier école · {}", file.rel_path),
                 kind: "fichier",
             });
         }
@@ -370,7 +493,9 @@ impl Library {
             let module_match = module.is_some() && note.module.as_deref() == module.as_deref();
             let code_match = !event_codes.is_empty() && !event_codes.is_disjoint(&note.codes);
             let deadline = note.is_deadline
-                && tokens.iter().any(|token| DEADLINE_HINTS.contains(&token.as_str()));
+                && tokens
+                    .iter()
+                    .any(|token| DEADLINE_HINTS.contains(&token.as_str()));
             let note_stem = strip_extension_key(&note.stem_key);
             let title_contains = !note_stem.is_empty()
                 && note_stem.chars().count() >= 4
@@ -465,8 +590,8 @@ impl Library {
             .map(|(note, _)| note)
     }
 
-    fn best_file(&self, key: &str, stem: &str, tokens: &BTreeSet<String>) -> Option<&EpsicFile> {
-        let mut best: Option<(&EpsicFile, i32)> = None;
+    fn best_file(&self, key: &str, stem: &str, tokens: &BTreeSet<String>) -> Option<&SchoolFile> {
+        let mut best: Option<(&SchoolFile, i32)> = None;
         for file in &self.files {
             let mut score = 0;
             if file.file_key == key {
@@ -479,8 +604,7 @@ impl Library {
                 best = Some((file, score));
             }
         }
-        best.filter(|(_, score)| *score >= 15)
-            .map(|(file, _)| file)
+        best.filter(|(_, score)| *score >= 15).map(|(file, _)| file)
     }
 
     fn module_label(&self, code: &str) -> Option<String> {
@@ -762,13 +886,13 @@ pub(crate) fn normalize_key(input: &str) -> String {
 
 fn strip_extension_key(key: &str) -> String {
     let mut parts: Vec<&str> = key.split_whitespace().collect();
-    if let Some(last) = parts.last() {
-        if matches!(
+    if let Some(last) = parts.last()
+        && matches!(
             *last,
             "pdf" | "md" | "docx" | "png" | "jpg" | "jpeg" | "xlsx" | "pptx" | "txt" | "html"
-        ) {
-            parts.pop();
-        }
+        )
+    {
+        parts.pop();
     }
     parts.join(" ")
 }
@@ -776,7 +900,9 @@ fn strip_extension_key(key: &str) -> String {
 fn codes_in(input: &str) -> BTreeSet<String> {
     normalize_key(input)
         .split_whitespace()
-        .filter(|token| token.len() == 3 && token.chars().all(|character| character.is_ascii_digit()))
+        .filter(|token| {
+            token.len() == 3 && token.chars().all(|character| character.is_ascii_digit())
+        })
         .map(str::to_string)
         .collect()
 }
@@ -802,10 +928,8 @@ mod tests {
     impl TempTree {
         fn new() -> Self {
             let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "helix-enrichment-{}-{n}",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("helix-enrichment-{}-{n}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp tree");
             Self(path)
         }
@@ -829,22 +953,34 @@ mod tests {
     fn fixture() -> TempTree {
         let tree = TempTree::new();
         tree.write(
-            "20 - Epsic/162 - Modélisation des données/Échéances projet Europa-Park.md",
-            "---\ntags:\n  - epsic\n  - module/162\n  - deadlines\n---\n# ⏰ Échéances — Projet Europa-Park (162)\n\n> [!warning] État Moodle\n> - **PDS du 22.11.2026 22:00** → en retard\n> - **Rendu final du 29.11.2026 22:00** → à déposer\n\n## Document source\n- [[162 - Projet Europa-Park - Cahier des charges.pdf]]\n",
+            "20 - École/162 - Modélisation des données/Échéances projet Exemple.md",
+            "---\ntags:\n  - school\n  - module/162\n  - deadlines\n---\n# ⏰ Échéances — Projet Exemple (162)\n\n> [!warning] État Moodle\n> - **PDS du 22.11.2026 22:00** → en retard\n> - **Rendu final du 29.11.2026 22:00** → à déposer\n\n## Document source\n- [[162 - Projet Exemple - Cahier des charges.pdf]]\n",
         );
         tree.write(
-            "20 - Epsic/122 - Scripting/122 - Présentation du module.md",
-            "---\ntags:\n  - epsic\n  - module/122\n---\n# Module 122 — Introduction au scripting\n\n**Enseignants :** Julien Lagona & Yannick Widmer\n**Type :** cours + labo + examens écrits\n",
+            "20 - École/122 - Scripting/122 - Présentation du module.md",
+            "---\ntags:\n  - school\n  - module/122\n---\n# Module 122 — Introduction au scripting\n\n**Enseignants :** Enseignant A & Enseignant B\n**Type :** cours + labo + examens écrits\n",
         );
-        tree.write("162/project/doc/Projet - Instructions.pdf", "not a real pdf");
+        tree.write(
+            "162/project/doc/Projet - Instructions.pdf",
+            "not a real pdf",
+        );
         tree
     }
 
     #[test]
     fn normalizes_accents_and_keeps_module_codes() {
-        assert_eq!(normalize_key("Échéances — Projet Europa-Park.pdf"), "echeances projet europa park pdf");
-        assert_eq!(detect_module_in("122_ICT.pdf", &BTreeMap::new()).as_deref(), Some("122"));
-        assert_eq!(detect_module_in("ECG - Droit", &BTreeMap::new()).as_deref(), Some("ECG"));
+        assert_eq!(
+            normalize_key("Échéances — Projet Exemple.pdf"),
+            "echeances projet exemple pdf"
+        );
+        assert_eq!(
+            detect_module_in("122_ICT.pdf", &BTreeMap::new()).as_deref(),
+            Some("122")
+        );
+        assert_eq!(
+            detect_module_in("ECG - Droit", &BTreeMap::new()).as_deref(),
+            Some("ECG")
+        );
         assert_eq!(detect_module_in("2026 - rapport", &BTreeMap::new()), None);
     }
 
@@ -852,22 +988,33 @@ mod tests {
     fn links_a_pdf_to_the_note_that_mentions_it() {
         let tree = fixture();
         let library = Library::load(Some(&tree.0), Some(&tree.0));
-        let enrichment = library.document("162 - Projet Europa-Park - Cahier des charges.pdf", Some("application/pdf"));
+        let enrichment = library.document(
+            "162 - Projet Exemple - Cahier des charges.pdf",
+            Some("application/pdf"),
+        );
         assert_eq!(enrichment.module.as_deref(), Some("162"));
-        assert_eq!(enrichment.module_label.as_deref(), Some("Modélisation des données"));
+        assert_eq!(
+            enrichment.module_label.as_deref(),
+            Some("Modélisation des données")
+        );
         let description = enrichment.description.expect("description");
         assert!(description.contains("Échéances"), "{description}");
         assert!(description.contains("Rendu final"), "{description}");
-        assert!(enrichment.related.iter().any(|related| related.kind == "note"));
+        assert!(
+            enrichment
+                .related
+                .iter()
+                .any(|related| related.kind == "note")
+        );
     }
 
     #[test]
-    fn finds_a_file_in_the_epsic_tree() {
+    fn finds_a_file_in_the_school_tree() {
         let tree = fixture();
         let library = Library::load(Some(&tree.0), Some(&tree.0));
         let enrichment = library.document("Projet - Instructions.pdf", Some("application/pdf"));
         let description = enrichment.description.expect("description");
-        assert!(description.contains("Epsic"), "{description}");
+        assert!(description.contains("école"), "{description}");
         assert!(description.contains("162/project/doc"), "{description}");
         assert_eq!(enrichment.module.as_deref(), Some("162"));
     }
@@ -877,7 +1024,17 @@ mod tests {
         let tree = fixture();
         let library = Library::load(Some(&tree.0), Some(&tree.0));
         let enrichment = library.event("RENDU FINAL - 29.11.26 22h doit être rendu", None);
-        assert!(enrichment.note_title.as_deref().is_some_and(|title| title.contains("Échéances")));
-        assert!(enrichment.note_excerpt.as_deref().is_some_and(|excerpt| excerpt.contains("Rendu final")));
+        assert!(
+            enrichment
+                .note_title
+                .as_deref()
+                .is_some_and(|title| title.contains("Échéances"))
+        );
+        assert!(
+            enrichment
+                .note_excerpt
+                .as_deref()
+                .is_some_and(|excerpt| excerpt.contains("Rendu final"))
+        );
     }
 }
