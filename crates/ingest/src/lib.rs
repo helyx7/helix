@@ -1059,7 +1059,8 @@ mod http_cache_tests {
 
     #[tokio::test]
     async fn unreadable_notice_survives_a_304() {
-        let broken = FEED_TWO.replace("END:VCALENDAR", "BEGIN:VEVENT\r\nDTSTART:n-importe-quoi\r\nEND:VEVENT\r\nEND:VCALENDAR");
+        // cours-2 keeps its UID but its DTSTART is unreadable: one unreadable event.
+        let broken = FEED_TWO.replace("DTSTART:20990502T080000Z", "DTSTART:n-importe-quoi");
         let port = cached_feed_server(broken);
         let (engine, pool) = feed_engine(port).await;
         let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
