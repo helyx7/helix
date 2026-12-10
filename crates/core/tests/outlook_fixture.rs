@@ -122,7 +122,9 @@ fn duration_sets_the_end() {
 }
 
 #[test]
-#[ignore = "#36: EXDATE n'est ni lu ni appliqué : 9 et 23 Nov doivent disparaître de la série"]
 fn exdate_removes_two_occurrences() {
-    panic!("EXDATE: pas encore exposé par IcsEvent ; écrire ce test avec le champ exdates");
+    // 9 and 23 Nov, 10:00 Berlin (CET) = 09:00Z.
+    let evs = events();
+    let series = one(&evs, SERIES);
+    assert_eq!(series.exdates, vec![utc(2026, 11, 9, 9, 0), utc(2026, 11, 23, 9, 0)]);
 }
