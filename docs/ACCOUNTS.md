@@ -138,7 +138,7 @@ Aujourd'hui l'ingestion traite chaque fichier comme un document. Le kind
 
 - UDP **51820** → IP locale du Pi ;
 - réserver l'IP du Pi en DHCP ;
-- noter l'IPv4 publique (déjà connue : `188.62.246.196`).
+- noter l'IPv4 publique (hors du dépôt).
 
 Si le routeur refuse, Tailscale suffit et le VPS reste inutile.
 
