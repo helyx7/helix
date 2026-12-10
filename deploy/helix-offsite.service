@@ -1,5 +1,5 @@
 [Unit]
-OnFailure=helix-alert@%n.service
+OnFailure=helix-alert@%N.service
 Description=Helix : copie hors site chiffrée (restic), lancée après la sauvegarde locale
 Documentation=https://github.com/helyx7/helix
 Wants=network-online.target
