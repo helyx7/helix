@@ -1,9 +1,9 @@
 [Unit]
 OnFailure=helix-alert@%n.service
-Description=Helix : sauvegarde locale (SQLite + blobs) et copie hors site (restic)
+# Only after a good local copy: the off-site copy runs as root (helix-offsite.service).
+OnSuccess=helix-offsite.service
+Description=Helix : sauvegarde locale (SQLite + blobs)
 Documentation=https://github.com/helyx7/helix
-Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=oneshot
@@ -11,17 +11,11 @@ User=helix
 Group=helix
 Environment=HELIX_CONFIG=/srv/helix/config.toml
 Environment=HELIX_DATA_DIR=/srv/helix/data
-# Off-site copy (#38): RESTIC_REPOSITORY, RESTIC_PASSWORD. Optional: without it the
-# backup stays local and says so. Read by systemd as root, before the user switch.
-EnvironmentFile=-/srv/helix/secrets/restic.env
-# restic cache under /var/cache/helix-backup (HOME is read-only here).
-Environment=RESTIC_CACHE_DIR=/var/cache/helix-backup
-CacheDirectory=helix-backup
 # Fichiers créés en 600/700 : la base et les blobs ne sont pas lisibles par les autres.
 UMask=0077
 ExecStart=/bin/bash /usr/local/lib/helix/backup.sh
 # Runs after success and failure: records the result for the health check.
-ExecStopPost=+/bin/bash /usr/local/lib/helix/backup-status.sh
+ExecStopPost=+/bin/bash /usr/local/lib/helix/backup-status.sh local
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only

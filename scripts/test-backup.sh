@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Runs backup.sh and backup-status.sh in a sandbox: fake sqlite3 and restic on PATH,
-# no real repository, no real secrets. Checks the off-site copy (#38).
+# Checks the backup split (#38) in a sandbox: fake sqlite3 and restic on PATH, no real
+# repository, no real secrets.
+#   - backup.sh: local copy only. It never runs restic and never reads restic.env.
+#   - offsite.sh: run by helix-offsite.service (root). The env file is loaded the way
+#     systemd loads it (EnvironmentFile), then offsite.sh runs.
+#   - backup-status.sh: one result file per kind (local, offsite).
+#   - unit files: only the root unit may reference restic.env.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
+repo_root=$(cd "$src/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/stub" "$t/data" "$t/extra/davmail" "$t/state"
 echo 'model = 1' > "$t/config.toml"
@@ -20,61 +26,133 @@ exit 0
 STUB
 chmod +x "$t/stub/"*
 secret='s3cret-test-value'; repo='/fake/repo-test'
-printf 'RESTIC_REPOSITORY=%s\nRESTIC_PASSWORD=%s\n' "$repo" "$secret" > "$t/restic.env"
+# The env file touches a marker if it is ever sourced by a script that should not load it.
+printf 'touch "%s/env-sourced"\nRESTIC_REPOSITORY=%s\nRESTIC_PASSWORD=%s\n' "$t" "$repo" "$secret" > "$t/restic.env"
 chmod 600 "$t/restic.env"
 
-# Runs backup.sh with an empty environment (no ambient RESTIC_* variables).
-backup() {
+ok() { echo "ok  $1"; }
+fail() { echo "FAIL $1"; [ -f "$t/out" ] && cat "$t/out"; exit 1; }
+nothing_secret() {
+  ! grep -q "$secret\|$repo" "$t/out" 2>/dev/null && ! grep -q "$secret" "$t/state"/*.json 2>/dev/null
+}
+clean() { rm -f "$t/restic.log" "$t/env-sourced" "$t/out"; }
+
+# Runs backup.sh with an empty environment: no RESTIC_* variables, no env file loaded.
+local_backup() {
+  env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
+    HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" \
+    bash "$src/backup.sh" >"$t/out" 2>&1
+}
+
+# Runs offsite.sh the way systemd does: EnvironmentFile loaded, then the script.
+# $1 = env file to load (may be absent), extra variables follow.
+offsite() {
+  local envfile="$1"; shift
   env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
     HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" HELIX_OFFSITE_EXTRA="$t/extra/davmail" \
-    HELIX_RESTIC_ENV="$1" bash "$src/backup.sh" >"$t/out" 2>&1
+    "$@" bash -c 'if [ -f "$1" ]; then set -a; . "$1"; set +a; fi; exec bash "$2"' _ "$envfile" "$src/offsite.sh" \
+    >"$t/out" 2>&1
 }
-ok() { echo "ok  $1"; }
-fail() { echo "FAIL $1"; cat "$t/out"; exit 1; }
-nothing_secret() { ! grep -q "$secret\|$repo" "$t/out" && ! grep -q "$secret" "$t/state/status.json" 2>/dev/null; }
 
-# 1. No restic.env: notice, exit 0, local copy still made, restic not called.
-rm -f "$t/restic.log"
-backup "$t/absent.env" || fail "absent env: should exit 0"
-grep -q "copie hors site non configurée" "$t/out" || fail "absent env: notice missing"
-[ ! -e "$t/restic.log" ] || fail "absent env: restic must not run"
-ls "$t/data/backups"/helix-*.db >/dev/null || fail "absent env: local copy missing"
-nothing_secret || fail "absent env: secret printed"
-ok "no restic.env: notice, exit 0, local copy kept"
+# --- backup.sh: local only -------------------------------------------------------
+# 1. Local copy is made; restic is never run.
+clean
+local_backup || fail "local: should exit 0"
+ls "$t/data/backups"/helix-*.db >/dev/null || fail "local: local copy missing"
+[ ! -e "$t/restic.log" ] || fail "local: restic must not run from backup.sh"
+grep -q 'restic' "$src/backup.sh" && fail "local: backup.sh must not mention restic"
+ok "backup.sh: local copy only, no restic"
 
-# 2. restic.env present: backup of the right paths, then forget with the retention.
-rm -f "$t/restic.log"
-backup "$t/restic.env" || fail "env present: should exit 0"
+# 2. restic.env present next to the data: backup.sh must not source it or print it.
+clean
+env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
+  HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" HELIX_RESTIC_ENV="$t/restic.env" \
+  bash "$src/backup.sh" >"$t/out" 2>&1 || fail "local+env: should exit 0"
+[ ! -e "$t/env-sourced" ] || fail "local+env: backup.sh sourced restic.env"
+[ ! -e "$t/restic.log" ] || fail "local+env: restic must not run"
+nothing_secret || fail "local+env: secret printed"
+ok "backup.sh: never loads restic.env, even when it exists"
+
+# --- offsite.sh: root unit, restic credentials ---------------------------------------
+# 3. No env file: notice, exit 0, restic not called.
+clean
+offsite "$t/absent.env" || fail "offsite absent: should exit 0"
+grep -q "copie hors site non configurée" "$t/out" || fail "offsite absent: notice missing"
+[ ! -e "$t/restic.log" ] || fail "offsite absent: restic must not run"
+nothing_secret || fail "offsite absent: secret printed"
+ok "offsite.sh: no restic.env, notice, exit 0, nothing sent"
+
+# 4. Env file present: backup of the right paths, then forget with the retention.
+clean
+offsite "$t/restic.env" || fail "offsite env: should exit 0"
+[ -e "$t/env-sourced" ] || fail "offsite env: env file not loaded by the unit"
 [ "$(sed -n 1p "$t/restic.log")" = "restic backup $t/data/backups $t/config.toml $t/extra/davmail" ] \
-  || fail "env present: wrong backup paths: $(cat "$t/restic.log")"
+  || fail "offsite env: wrong backup paths: $(cat "$t/restic.log")"
 [ "$(sed -n 2p "$t/restic.log")" = "restic forget --keep-daily 7 --keep-weekly 4 --prune" ] \
-  || fail "env present: wrong forget line"
-nothing_secret || fail "env present: secret or repository printed"
-ok "restic.env: backup of dir + config + davmail, then forget 7d/4w with prune"
+  || fail "offsite env: wrong forget line"
+grep -q "==> done: hors site" "$t/out" || fail "offsite env: done line missing"
+nothing_secret || fail "offsite env: secret or repository printed"
+ok "offsite.sh: backup of dir + config + davmail, then forget 7d/4w with prune"
 
-# 3. Optional davmail folder absent: not in the backup paths.
-rm -f "$t/restic.log"; rmdir "$t/extra/davmail"
-backup "$t/restic.env" || fail "no davmail: should exit 0"
-grep -q "^restic backup $t/data/backups $t/config.toml$" "$t/restic.log" || fail "no davmail: path list wrong"
-mkdir "$t/extra/davmail"; ok "davmail folder included only when present"
+# 5. Optional davmail folder absent: not in the backup paths.
+clean; rmdir "$t/extra/davmail"
+offsite "$t/restic.env" || fail "offsite no davmail: should exit 0"
+grep -q "^restic backup $t/data/backups $t/config.toml$" "$t/restic.log" || fail "offsite no davmail: path list wrong"
+mkdir "$t/extra/davmail"; ok "offsite.sh: davmail folder included only when present"
 
-# 4. restic fails: non-zero exit, no "done" line, so the unit fails and the alert fires.
-touch "$t/fail"
-if backup "$t/restic.env"; then fail "restic failure: should exit non-zero"; fi
-grep -q "==> done" "$t/out" && fail "restic failure: must not report done"
-rm -f "$t/fail"; ok "restic failure: non-zero exit"
+# 6. Append-only target: HELIX_OFFSITE_PRUNE=no skips forget entirely.
+clean
+offsite "$t/restic.env" HELIX_OFFSITE_PRUNE=no || fail "offsite no-prune: should exit 0"
+grep -q "^restic backup " "$t/restic.log" || fail "offsite no-prune: backup missing"
+grep -q "restic forget" "$t/restic.log" && fail "offsite no-prune: forget must not run"
+ok "offsite.sh: HELIX_OFFSITE_PRUNE=no keeps the append-only writer from deleting"
 
-# 5. Status file: written in its own dir, root-style mode, no secret, no leftover temp file.
+# 7. restic fails: non-zero exit, no "done" line, so the unit fails and the alert fires.
+clean; touch "$t/fail"
+if offsite "$t/restic.env"; then fail "offsite restic failure: should exit non-zero"; fi
+grep -q "==> done" "$t/out" && fail "offsite restic failure: must not report done"
+rm -f "$t/fail"; ok "offsite.sh: restic failure, non-zero exit"
+
+# --- backup-status.sh: one file per kind ----------------------------------------------
+# 8. Local and offsite results go to separate files and do not overwrite each other.
+rm -f "$t/state"/*.json
 HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/restic.env" SERVICE_RESULT=success EXIT_STATUS=0 \
-  bash "$src/backup-status.sh"
-grep -q '"result":"success"' "$t/state/status.json" || fail "status: result missing"
-grep -q '"offsite_configured":true' "$t/state/status.json" || fail "status: offsite flag missing"
-[ "$(stat -c %a "$t/state/status.json")" = 644 ] || fail "status: mode must be 644"
-[ -z "$(ls -A "$t/state" | grep '^\.status' || true)" ] || fail "status: temp file left behind"
+  bash "$src/backup-status.sh" local
 HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/absent.env" SERVICE_RESULT=exit-code EXIT_STATUS=1 \
-  bash "$src/backup-status.sh"
-grep -q '"offsite_configured":false' "$t/state/status.json" || fail "status: absent env must say offsite false"
-grep -q '"result":"exit-code"' "$t/state/status.json" || fail "status: failure not recorded"
+  bash "$src/backup-status.sh" offsite
+[ -f "$t/state/status.json" ] || fail "status: local file missing"
+[ -f "$t/state/offsite.json" ] || fail "status: offsite file missing"
+grep -q '"result":"success"' "$t/state/status.json" || fail "status: local result overwritten"
+grep -q '"result":"exit-code"' "$t/state/offsite.json" || fail "status: offsite failure not recorded"
+grep -q '"offsite_configured":true' "$t/state/status.json" || fail "status: local offsite flag wrong"
+grep -q '"offsite_configured":false' "$t/state/offsite.json" || fail "status: offsite flag wrong"
+[ "$(stat -c %a "$t/state/status.json")" = 644 ] || fail "status: mode must be 644"
+[ -z "$(ls -A "$t/state" | grep '^\.' || true)" ] || fail "status: temp file left behind"
 nothing_secret || fail "status: secret written"
-ok "status file: result recorded, offsite flag, no secret, no temp file"
+ok "backup-status.sh: local and offsite results kept apart, no secret, no temp file"
+
+# 9. Unknown kind is refused and writes nothing.
+rm -f "$t/state"/*.json
+if HELIX_BACKUP_STATE="$t/state" bash "$src/backup-status.sh" both 2>/dev/null; then
+  fail "status: unknown kind must fail"
+fi
+[ -z "$(ls -A "$t/state")" ] || fail "status: unknown kind wrote a file"
+ok "backup-status.sh: unknown kind refused"
+
+# --- units: only the root unit may see the restic credentials -------------------------
+d="$repo_root/deploy"
+grep -q '^OnSuccess=helix-offsite.service$' "$d/helix-backup.service" || fail "units: local unit must start offsite on success"
+grep -q 'OnFailure=helix-alert@%n.service' "$d/helix-offsite.service" || fail "units: offsite unit needs failure alert"
+grep -q '^User=root$' "$d/helix-offsite.service" || fail "units: offsite unit must run as root"
+grep -q '^EnvironmentFile=-/srv/helix/secrets/restic.env$' "$d/helix-offsite.service" || fail "units: offsite unit must load restic.env"
+grep -q '^ExecStart=/bin/bash /usr/local/lib/helix/offsite.sh$' "$d/helix-offsite.service" || fail "units: offsite ExecStart wrong"
+grep -q '^User=helix$' "$d/helix-backup.service" || fail "units: local unit must run as helix"
+grep -q 'restic' "$d/helix-backup.service" && fail "units: local unit must not mention restic"
+[ "$(grep -l 'restic.env' "$d"/*.service | wc -l)" = 1 ] || fail "units: only helix-offsite.service may reference restic.env"
+grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
+grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
+ok "units: restic.env only in the root unit; local unit runs as helix and starts offsite on success"
+
+bash -n "$src/backup.sh" "$src/offsite.sh" "$src/backup-status.sh" "$src/test-backup.sh"
+ok "bash -n: syntax ok"
 echo "all backup checks passed"

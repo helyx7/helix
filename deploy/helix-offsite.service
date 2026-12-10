@@ -1,0 +1,29 @@
+[Unit]
+OnFailure=helix-alert@%n.service
+Description=Helix : copie hors site chiffrée (restic), lancée après la sauvegarde locale
+Documentation=https://github.com/helyx7/helix
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Root, on purpose: restic credentials are readable only by root. The hub
+# (User=helix) never sees them, so it cannot delete off-site snapshots.
+User=root
+Group=root
+Environment=HELIX_CONFIG=/srv/helix/config.toml
+Environment=HELIX_DATA_DIR=/srv/helix/data
+# RESTIC_REPOSITORY, RESTIC_PASSWORD. Optional: without it the unit says so and exits 0.
+EnvironmentFile=-/srv/helix/secrets/restic.env
+Environment=RESTIC_CACHE_DIR=/var/cache/helix-offsite
+CacheDirectory=helix-offsite
+ExecStart=/bin/bash /usr/local/lib/helix/offsite.sh
+ExecStopPost=+/bin/bash /usr/local/lib/helix/backup-status.sh offsite
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+# Read-only view of the hub data and config: this unit can read the backups but
+# cannot change them.
+ReadOnlyPaths=/srv/helix
+ReadWritePaths=-/var/lib/helix-backup
+PrivateTmp=true
