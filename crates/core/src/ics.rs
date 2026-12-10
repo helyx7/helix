@@ -105,6 +105,12 @@ impl Raw {
     }
 }
 
+/// The series' local start time on `day`, in UTC (`None` if that local time does not exist).
+fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTime<Utc>> {
+    let time = start.with_timezone(&tz).time();
+    tz.from_local_datetime(&day.and_time(time)).earliest().map(|d| d.with_timezone(&Utc))
+}
+
 /// End of an all-day event lasting `days` local days: local midnight of the day after, in UTC.
 fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
     let first = start.with_timezone(&tz).date_naive();
@@ -535,7 +541,12 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             }
         }
         for d in &e.exdate_days {
-            s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
+            if e.all_day {
+                s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
+            } else if let Some(at) = local_start_on(e.start, *d, tz) {
+                // RFC 5545: the EXDATE value type matches DTSTART, so a timed series excludes the day at its start time.
+                s.push_str(&fold(&format!("EXDATE:{}", at.format("%Y%m%dT%H%M%SZ"))));
+            }
         }
         s.push_str("END:VEVENT\r\n");
     }
@@ -674,10 +685,14 @@ mod tests {
         let out = calendar("Test", &[ev.clone()], tz);
         assert!(out.contains("EXDATE:20261207T080000Z\r\n"), "{out}");
         assert!(out.contains("EXDATE:20261221T080000Z\r\n"), "{out}");
-        assert!(out.contains("EXDATE;VALUE=DATE:20261214\r\n"), "{out}");
+        assert!(out.contains("EXDATE:20261214T080000Z\r\n"), "{out}");
+        assert!(!out.contains("EXDATE;VALUE=DATE:20261214"), "{out}");
         let back = &parse(&out, tz).events[0];
-        assert_eq!(back.exdates, ev.exdates);
-        assert_eq!(back.exdate_days, ev.exdate_days);
+        // The day comes back as its occurrence at the series' start time.
+        let mut expected = ev.exdates.clone();
+        expected.push(Utc.with_ymd_and_hms(2026, 12, 14, 8, 0, 0).unwrap());
+        assert_eq!(back.exdates, expected);
+        assert!(back.exdate_days.is_empty());
     }
 
     #[test]
