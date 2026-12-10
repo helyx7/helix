@@ -70,11 +70,19 @@ impl Raw {
     }
 }
 
+/// Result of [`parse`].
+pub struct Parsed {
+    pub events: Vec<IcsEvent>,
+    /// VEVENT blocks that could not be read (bad or unsupported DTSTART…).
+    /// Cancelled events and overrides left out on purpose are not counted.
+    pub rejected: usize,
+}
+
 /// Events of a feed. An occurrence override (`RECURRENCE-ID`) is left out when
 /// its series master (same UID, no `RECURRENCE-ID`) is in the same feed: the
 /// master's RRULE already shows the series, and the override would duplicate
 /// it. Without a master the override is kept as a normal event.
-pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
+pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     let unfolded = input
         .replace("\r\n ", "")
         .replace("\r\n\t", "")
@@ -84,6 +92,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
 
     let mut out = Vec::new();
     let mut masters = std::collections::HashSet::new();
+    let mut rejected = 0;
     let mut cur: Option<Raw> = None;
     for line in unfolded.lines() {
         let line = line.trim_end_matches('\r');
@@ -95,8 +104,9 @@ pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
                 if raw.recurrence_id.is_none() {
                     masters.extend(raw.uid.clone());
                 }
-                if let Some(ev) = raw.into_event(default_tz) {
-                    out.push(ev);
+                match raw.into_event(default_tz) {
+                    Some(ev) => out.push(ev),
+                    None => rejected += 1,
                 }
             }
         } else if let Some(raw) = cur.as_mut() {
@@ -106,7 +116,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Vec<IcsEvent> {
         }
     }
     out.retain(|e| e.recurrence_id.is_none() || !masters.contains(&e.uid));
-    out
+    Parsed { events: out, rejected }
 }
 
 fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<Utc>, bool)> {
@@ -279,7 +289,7 @@ mod tests {
     #[test]
     fn parses_tzid_and_all_day() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Test\r\nDTSTART;TZID=Europe/Zurich:20261125T080000\r\nDTEND;TZID=Europe/Zurich:20261125T090000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nSUMMARY:Jour\r\nDTSTART;VALUE=DATE:20261126\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let evs = parse(input, chrono_tz::Europe::Zurich);
+        let evs = parse(input, chrono_tz::Europe::Zurich).events;
         assert_eq!(evs.len(), 2);
         assert!(!evs[0].all_day);
         assert_eq!(evs[0].start.format("%H:%M").to_string(), "07:00");
@@ -289,14 +299,14 @@ mod tests {
     #[test]
     fn reads_cancelled_status() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSTATUS:CANCELLED\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nSTATUS:CONFIRMED\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let evs = parse(input, chrono_tz::UTC);
+        let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.iter().map(|e| e.cancelled).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]
     fn reads_recurrence_override_apart_from_master() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let evs = parse(input, chrono_tz::UTC);
+        let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1, "the override is dropped, the master keeps its RRULE");
         assert_eq!(evs[0].rrule.as_deref(), Some("FREQ=WEEKLY"));
         assert_eq!(evs[0].recurrence_id, None);
@@ -305,9 +315,17 @@ mod tests {
     #[test]
     fn override_without_master_is_kept_as_an_event() {
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Zurich:20261202T090000\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let evs = parse(input, chrono_tz::UTC);
+        let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].recurrence_id.as_deref(), Some("20261202T090000"));
+    }
+
+    #[test]
+    fn counts_unreadable_blocks_but_not_dropped_overrides() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:nope\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T090000Z\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let parsed = parse(input, chrono_tz::UTC);
+        assert_eq!(parsed.rejected, 1);
+        assert_eq!(parsed.events.len(), 1);
     }
 
     #[test]

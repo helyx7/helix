@@ -107,7 +107,7 @@ impl SourceFetcher for LocalFolder {
             });
             out.push(item);
         }
-        Ok(Fetched { items: Some(out), etag: None, last_modified: None })
+        Ok(Fetched { items: Some(out), etag: None, last_modified: None, complete: true })
     }
 }
 

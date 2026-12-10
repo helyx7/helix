@@ -262,11 +262,12 @@ impl SourceFetcher for IcsFeed {
             }
         }
         let body = String::from_utf8_lossy(&bytes);
-        let events = helix_core::ics::parse(&body, self.tz);
-        let mut out = Vec::with_capacity(events.len());
+        let parsed = helix_core::ics::parse(&body, self.tz);
+        let complete = parsed.rejected == 0;
+        let mut out = Vec::with_capacity(parsed.events.len());
         // Cancelled events are left out: the engine then removes them like
         // any future event that vanished from the feed.
-        for ev in events.into_iter().filter(|e| !e.cancelled) {
+        for ev in parsed.events.into_iter().filter(|e| !e.cancelled) {
             let mut item = IncomingItem::new(ev.uid.clone(), "event", ev.title);
             item.body_md = ev.description;
             item.start_at = Some(ev.start);
@@ -279,7 +280,7 @@ impl SourceFetcher for IcsFeed {
             item.raw = Some(serde_json::json!({ "rrule": ev.rrule }).to_string());
             out.push(item);
         }
-        Ok(Fetched { items: Some(out), etag, last_modified })
+        Ok(Fetched { items: Some(out), etag, last_modified, complete })
     }
 }
 
