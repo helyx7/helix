@@ -143,7 +143,11 @@ fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<
             name.parse::<Tz>().ok().or_else(|| windows_tz(name))
         })
         .unwrap_or(default_tz);
-    let local = tz.from_local_datetime(&naive).earliest()?;
+    // shortcut: a time inside a DST gap (02:30 on spring day) is read one hour later, upgrade if an exact offset is needed
+    let local = tz
+        .from_local_datetime(&naive)
+        .earliest()
+        .or_else(|| tz.from_local_datetime(&(naive + chrono::Duration::hours(1))).earliest())?;
     Some((local.with_timezone(&Utc), false))
 }
 
@@ -531,5 +535,14 @@ mod tests {
             let evs = parse(&input, chrono_tz::UTC).events;
             assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 11, 25, 7, 0, 0).unwrap(), "{tzid}");
         }
+    }
+
+    #[test]
+    fn time_in_a_dst_gap_is_kept_one_hour_later() {
+        // 2026-03-29: Zurich clocks jump from 02:00 to 03:00, so 02:30 does not exist.
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:g\r\nDTSTART;TZID=Europe/Zurich:20260329T023000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC).events;
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].start, Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap());
     }
 }
