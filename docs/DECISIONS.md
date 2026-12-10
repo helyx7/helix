@@ -185,8 +185,11 @@ provoque pas de mise à jour — à garder en tête quand on ajoute un champ.
 ## ADR-013 — Bibliothèque iCalendar : icalendar avec `recurrence`
 
 **Contexte** : le parseur maison `crates/core/src/ics.rs` saute `RECURRENCE-ID`
-(occurrences déplacées), ignore `EXDATE` (occurrences supprimées), ne convertit
-pas les fuseaux Windows (`W. Europe Standard Time`) et ignore `DURATION`.
+(occurrences déplacées), ignore `EXDATE` (occurrences supprimées) et ignore
+`DURATION`. Les fuseaux Windows (`W. Europe Standard Time`) sont convertis depuis
+la table CLDR (commit « fix(ics): understand Windows time-zone names from Outlook »),
+avec ou sans guillemets, en casse différente ou avec espaces ; un créneau tombant
+dans un trou de changement d'heure est décalé d'une heure au lieu d'être perdu.
 Suite de #34, issue #36.
 
 **Comparatif** (vérifié le 2026-12-10) :
@@ -194,7 +197,7 @@ Suite de #34, issue #36.
 | | icalendar 0.17.17 | ical 0.11.0 | rrule 0.14.0 |
 |---|---|---|---|
 | Rôle | parse et écrit ; option `recurrence` | parseur générique iCal/vCard | RRULE et `RRuleSet` (RDATE, EXDATE) |
-| Licence | MIT/Apache-2.0 | Apache-2.0 (champ `license` absent : à vérifier) | MIT OR Apache-2.0 |
+| Licence | MIT/Apache-2.0 | non-standard (non-SPDX) sur crates.io, dépôt GitHub Apache-2.0 | MIT OR Apache-2.0 |
 | Dernière version | 2026-10-26 | 2024-03-13 | 2025-04-20 |
 | Dépôt | push 2026-12-02, 13 issues | **archivé**, dernier push 2024-08-17 | push 2025-04-20, 36 issues |
 | MSRV | 1.88 | non déclarée (à vérifier) | 1.74 |
@@ -216,15 +219,16 @@ départ.
 **Rejeté** : ical (archivé), rrule seul (pas de parseur).
 
 **Conséquence** : 35 dépendances au lieu de 24 (rrule seul). À écrire nous-mêmes
-quel que soit le choix : fusion des overrides, table Windows → IANA (CLDR
-`windowsZones.xml` : `W. Europe Standard Time` → `Europe/Berlin`), masquage de
-l'occurrence remplacée. `recurrence.rs` des tâches n'est pas touché.
+quel que soit le choix : fusion des overrides, masquage de l'occurrence remplacée.
+La table Windows → IANA (CLDR `windowsZones.xml` : `W. Europe Standard Time` →
+`Europe/Berlin`) est déjà faite, voir étape 2. `recurrence.rs` des tâches n'est pas touché.
 
 **Plan de migration** :
 
 1. Tests d'abord : export Outlook anonymisé (`crates/core/tests/fixtures/outlook-serie.ics`,
    sans adresse ni jeton). Les tests attendus échouent sur le code actuel.
-2. Table Windows → IANA depuis CLDR, un test par nom utilisé.
+2. **Fait** : table Windows → IANA depuis CLDR (142 noms, territoire 001) et tests
+   de conversion, de normalisation du nom et de trou de changement d'heure.
 3. `ics::parse` sur icalendar, même signature, sortie `IcsEvent` ; ajouter
    `exdates`. Garder les tests actuels.
 4. Migration SQL append-only : EXDATE stockés. Une occurrence remplacée devient
@@ -234,7 +238,7 @@ l'occurrence remplacée. `recurrence.rs` des tâches n'est pas touché.
 6. Supprimer le parseur maison ; vérifier `cargo tree` et la MSRV (icalendar 1.88,
    Helix 1.89).
 
-**À vérifier** : licence du crate ical, MSRV d'ical, numéros RFC 5545 pour
+**À vérifier** : MSRV d'ical, numéros RFC 5545 pour
 EXDATE, RDATE et VTIMEZONE, accès à DURATION dans icalendar.
 
 **Sources** : crates.io API
