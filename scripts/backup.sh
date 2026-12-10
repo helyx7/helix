@@ -10,6 +10,7 @@
 set -euo pipefail
 
 DATA="${HELIX_DATA_DIR:-$HOME/.local/share/helix}"
+CONF="${HELIX_CONFIG:-$HOME/.config/helix/config.toml}"
 DEST="${1:-$DATA/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
@@ -28,9 +29,16 @@ if [ -d "$DATA/blobs" ]; then
   tar -C "$DATA" -czf "$DEST/blobs-$STAMP.tar.gz" blobs
 fi
 
+# config.toml holds source URLs and tokens: needed for a full restore.
+if [ -f "$CONF" ]; then
+  echo "==> config"
+  install -m600 "$CONF" "$DEST/config-$STAMP.toml"
+fi
+
 # Keep the last 7 database snapshots and 3 blob archives.
-ls -1t "$DEST"/helix-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f
-ls -1t "$DEST"/blobs-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
+ls -1t "$DEST"/helix-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+ls -1t "$DEST"/blobs-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
+ls -1t "$DEST"/config-*.toml 2>/dev/null | tail -n +8 | xargs -r rm -f || true
 
 echo "==> done: $DEST"
 du -sh "$DEST" 2>/dev/null || true
