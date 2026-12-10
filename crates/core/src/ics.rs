@@ -207,7 +207,6 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
         .replace("\n\t", "");
 
     let mut out = Vec::new();
-    let mut masters = std::collections::HashSet::new();
     let mut rejected_uids = Vec::new();
     let mut rejected_without_uid = 0;
     let mut cur: Option<Raw> = None;
@@ -217,10 +216,6 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
             cur = Some(Raw::default());
         } else if line.eq_ignore_ascii_case("END:VEVENT") {
             if let Some(raw) = cur.take() {
-                // Recorded even if the master itself is unreadable: its series still exists.
-                if raw.recurrence_id.is_none() {
-                    masters.extend(raw.uid.clone());
-                }
                 let uid = raw.uid.clone();
                 match raw.into_event(default_tz) {
                     Some(ev) => out.push(ev),
@@ -242,11 +237,9 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     let (mut events, overrides): (Vec<IcsEvent>, Vec<IcsEvent>) = out.into_iter().partition(|e| e.recurrence_id.is_none());
     for ov in overrides {
         let Some(original) = ov.recurrence_id else { continue };
-        if !masters.contains(&ov.uid) {
-            events.push(ov);
-            continue;
-        }
-        if let Some(master) = events.iter_mut().find(|m| m.uid == ov.uid) {
+        // The uid is always suffixed: a moved row must never overwrite its master's row.
+        let series = ov.uid.clone();
+        if let Some(master) = events.iter_mut().find(|m| m.uid == series) {
             if ov.recurrence_is_date {
                 master.exdate_days.push(original.with_timezone(&default_tz).date_naive());
             } else {
@@ -255,7 +248,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
         }
         if !ov.cancelled {
             let mut moved = ov;
-            moved.uid = format!("{}#{}", moved.uid, original.format("%Y%m%dT%H%M%SZ"));
+            moved.uid = format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ"));
             events.push(moved);
         }
     }
@@ -674,6 +667,8 @@ mod tests {
         let evs = parse(input, chrono_tz::UTC).events;
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].recurrence_id, Some(Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()));
+        // Suffixed even without a master, so it never overwrites a master row.
+        assert_eq!(evs[0].uid, "s#20261202T080000Z");
     }
 
     #[test]

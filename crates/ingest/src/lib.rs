@@ -975,6 +975,25 @@ mod http_cache_tests {
     }
 
     #[tokio::test]
+    async fn override_alone_never_overwrites_its_master_row() {
+        let body = Arc::new(Mutex::new(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20990501T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20990508T080000Z\r\nDTSTART:20990508T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".to_string(),
+        ));
+        let port = body_server(body.clone());
+        let (engine, pool) = feed_engine(port).await;
+        let reload = || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        engine.sync_source(&reload().await.unwrap()).await;
+        // Sync 2: the master is gone from the feed, only the override remains.
+        *body.lock().unwrap() = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20990508T080000Z\r\nDTSTART:20990508T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".to_string();
+        engine.sync_source(&reload().await.unwrap()).await;
+        let (moved,): (i64,) = sqlx::query_as("SELECT count(*) FROM events WHERE uid = 's#20990508T080000Z'").fetch_one(&pool).await.unwrap();
+        assert_eq!(moved, 1, "the moved row is kept");
+        // Whatever still has the master's uid must not have lost its rule.
+        let (rules,): (i64,) = sqlx::query_as("SELECT count(*) FROM events WHERE uid = 's' AND rrule IS NULL").fetch_one(&pool).await.unwrap();
+        assert_eq!(rules, 0);
+    }
+
+    #[tokio::test]
     async fn validators_are_not_stored_after_a_failed_item() {
         let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
         let (engine, pool) = feed_engine(port).await;
