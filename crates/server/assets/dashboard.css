@@ -290,8 +290,8 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   line-height: 1.2;
   text-wrap: balance;
 }
-/* One muted line under the title; the full text stays in the DOM for screen readers. */
-.page-subtitle, .today-intro p { max-width: 80ch; margin: 2px 0 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A short muted line under the title; it wraps, never truncates. */
+.page-subtitle, .today-intro p { max-width: 80ch; margin: 2px 0 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; text-wrap: pretty; }
 .page-head > div, .today-intro-copy { min-width: 0; }
 .today-intro .today-date { color: var(--rose); font-weight: 620; }
 .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
