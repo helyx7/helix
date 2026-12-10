@@ -25,7 +25,8 @@ fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
 #[test]
 fn every_vevent_is_read_and_none_is_rejected() {
     let parsed = parse(FIXTURE, chrono_tz::Europe::Berlin);
-    assert_eq!(parsed.rejected, 0);
+    assert!(parsed.rejected_uids.is_empty());
+    assert_eq!(parsed.rejected_without_uid, 0);
     for uid in [SERIES, "annule@example.com", "duree@example.com", "journee@example.com", "utc@example.com"] {
         one(&parsed.events, uid);
     }
