@@ -196,14 +196,14 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .nav-link svg { flex: 0 0 18px; width: 18px; height: 18px; color: var(--faint); transition: color var(--dur) var(--ease); }
 .nav-link:hover { background: var(--surface-hover); color: var(--text); }
 .nav-link:hover svg { color: var(--text-soft); }
-.nav-link[aria-current="page"] { border-color: rgba(141, 55, 72, .75); background: var(--surface-active); color: #fff2f4; }
+.nav-link[aria-current="page"] { border-color: transparent; background: var(--accent-soft); color: #fff2f4; }
 .nav-link[aria-current="page"]::before {
   content: "";
   position: absolute;
-  inset-block: 10px;
-  inset-inline-start: -1px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
   background: var(--accent);
 }
 .nav-link[aria-current="page"] svg { color: var(--accent); }
@@ -1659,4 +1659,13 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .task-card-meta { gap: 4px; padding-inline-start: 28px; }
   .task-card-meta .tag, .task-card-due { font-size: 11px; min-height: 18px; padding-block: 0; padding-inline: 6px; }
   .task-card-due { padding: 0; }
+}
+
+/* Sidebar footer: one row (avatar, name, icon button for « Se déconnecter ») on desktop. */
+@media (min-width: 801px) {
+  .sidebar-foot { padding-top: var(--space-3); }
+  .account-line .account-copy { flex: 1 1 auto; }
+  .account-line .logout-button { width: 32px; min-width: 32px; min-height: 32px; flex: 0 0 auto; padding: 0; display: grid; place-items: center; }
+  .account-line .logout-button svg { width: 16px; height: 16px; }
+  .account-name { font-size: var(--fs-xs); }
 }
