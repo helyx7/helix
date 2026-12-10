@@ -6,7 +6,7 @@
 //! across restarts.
 
 use anyhow::Result;
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
 use helix_core::config::parse_hhmm;
 use helix_core::notifications::{
@@ -284,6 +284,53 @@ pub async fn enqueue_due_reminders_at(
         .bind(tag)
         .bind(&click)
         .bind(format!("task:{task_id}:{}:{days}", due.date_naive()))
+        .execute(pool)
+        .await?;
+        created += result.rows_affected() as usize;
+    }
+    Ok(created)
+}
+
+/// A task the sync just created: its pushes that already passed at creation
+/// are stored as `skipped`, so the first import does not flood the phone.
+/// That is the overdue push when the deadline is past, and the all-day day-0
+/// reminder when it is due today but the 07:00 slot is over. The keys are the
+/// ones `enqueue_due_reminders_at` builds, so it never queues them.
+pub async fn skip_new_task_reminders(
+    pool: &SqlitePool,
+    tz: Tz,
+    item_id: Option<i64>,
+    task_id: i64,
+    due: DateTime<Utc>,
+    all_day: bool,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    let today = now.with_timezone(&tz).date_naive();
+    let days = (due.with_timezone(&tz).date_naive() - today).num_days();
+    let mut missed: Vec<(&str, String)> = Vec::new();
+    if due < now {
+        missed.push(("overdue", overdue_key(task_id, due)));
+    } else if all_day
+        && days == 0
+        && now.with_timezone(&tz).hour() >= ALL_DAY_REMINDER_HOUR
+    {
+        missed.push((
+            "reminder",
+            format!("task:{task_id}:{}:0", due.date_naive()),
+        ));
+    }
+    let mut created = 0usize;
+    for (kind, key) in missed {
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO notifications
+             (item_id, task_id, kind, title, channel, priority, status, error, dedupe_key)
+             VALUES (?, ?, ?, 'Échéance déjà passée à la première synchro', 'ntfy', 3, 'skipped',
+                     'non envoyé : créée par la synchro après l’échéance', ?)",
+        )
+        .bind(item_id)
+        .bind(task_id)
+        .bind(kind)
+        .bind(key)
         .execute(pool)
         .await?;
         created += result.rows_affected() as usize;
@@ -1202,6 +1249,79 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .starts_with("En retard")
+        );
+    }
+
+    async fn new_sync_task(
+        pool: &SqlitePool,
+        notifier: &Notifier,
+        title: &str,
+        due: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> usize {
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO tasks (title, due_at, due_all_day, status, origin, managed_by_source)
+             VALUES (?, ?, 1, 'open', 'source', 1) RETURNING id",
+        )
+        .bind(title)
+        .bind(due.to_rfc3339())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        skip_new_task_reminders(pool, notifier.timezone(), None, id, due, true, now)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn first_import_sends_no_overdue_or_missed_morning_push() {
+        use chrono::TimeZone;
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        let at = |d: u32, h: u32, mi: u32| {
+            tz.with_ymd_and_hms(2026, 12, d, h, mi, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        // Clock: 10 Dec 2026, 10:00 local (after the 07:00 morning reminder).
+        let now = at(10, 10, 0);
+
+        // Deadlines of the last week or today, created now: already-passed ones get no push.
+        assert_eq!(new_sync_task(&pool, &notifier, "Hier", at(9, 23, 59), now).await, 1);
+        assert_eq!(new_sync_task(&pool, &notifier, "Ce matin", at(10, 23, 59), now).await, 1);
+        assert_eq!(
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            0,
+            "no overdue or missed 07:00 push"
+        );
+        // A deadline tomorrow is still announced (control).
+        assert_eq!(new_sync_task(&pool, &notifier, "Demain", at(11, 23, 59), now).await, 0);
+        assert_eq!(
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn all_day_task_due_today_still_reminds_before_0700() {
+        use chrono::TimeZone;
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        let now = tz
+            .with_ymd_and_hms(2026, 12, 10, 6, 30, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let due = tz
+            .with_ymd_and_hms(2026, 12, 10, 23, 59, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(new_sync_task(&pool, &notifier, "Ce soir", due, now).await, 0);
+        assert_eq!(
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now).await.unwrap(),
+            1,
+            "06:30: the morning reminder is not missed yet"
         );
     }
 
