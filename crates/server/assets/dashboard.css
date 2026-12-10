@@ -1712,3 +1712,9 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .board-column { border-color: transparent; }
 .task-board.is-dragging .board-column:not([data-column="overdue"]) { border-color: var(--line-strong); }
 .board-column-head { padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+
+/* Board cards: labels never wrap; long ones are cut with an ellipsis. */
+.task-card-labels { display: flex; gap: var(--space-1); min-width: 0; padding-inline-start: 32px; overflow: hidden; }
+.task-card-labels .tag { display: block; min-width: 0; min-height: 18px; padding: 0 6px; overflow: hidden; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.task-card-labels .tag.is-more { flex: 0 0 auto; }
+@media (min-width: 801px) { .task-card-labels { padding-inline-start: 28px; } }

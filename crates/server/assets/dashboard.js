@@ -1324,6 +1324,16 @@
     return true;
   }
 
+  // One line of labels on a board card: the first two, then "+N" (its tooltip lists them all).
+  function cardLabels(task) {
+    const labels = [...(task.category ? [task.category] : []), ...taskTags(task).map((tag) => `#${tag}`)];
+    if (!labels.length) return "";
+    const rest = labels.length - 2;
+    const chips = labels.slice(0, 2).map((label) => `<span class="tag" title="${esc(label)}">${esc(label)}</span>`).join("");
+    const more = rest > 0 ? `<span class="tag is-more" title="${esc(labels.join(", "))}">+${rest}<span class="visually-hidden"> : ${esc(labels.slice(2).join(", "))}</span></span>` : "";
+    return `<div class="task-card-labels">${chips}${more}</div>`;
+  }
+
   function taskCard(task) {
     const id = Number(task.id);
     const bucket = taskBucket(task);
@@ -1339,7 +1349,8 @@
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
-      <div class="task-card-meta">${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${task.category ? `<span class="tag">${esc(task.category)}</span>` : ""}${taskTags(task).map((tag) => `<span class="tag is-label">#${esc(tag)}</span>`).join("")}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
+      <div class="task-card-meta">${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
+      ${cardLabels(task)}
       ${done ? "" : `<details class="move-menu">
         <summary title="Déplacer">${icons.more}<span class="visually-hidden">Déplacer « ${esc(task.title)} »</span></summary>
         <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelixUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
