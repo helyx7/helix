@@ -410,7 +410,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         },
     ));
 
-    checks.push(offsite_backup_check(&backup_state_dir()));
+    checks.push(offsite_backup_check(
+        &backup_state_dir(),
+        &restic_env_path(),
+    ));
 
     let service = cmd_ok("systemctl", &["--user", "is-active", "--quiet", "helix"])
         || cmd_ok("systemctl", &["is-active", "--quiet", "helix"]);
@@ -792,12 +795,19 @@ fn backup_state_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/helix-backup"))
 }
 
+/// Where the restic credentials file is expected (root-owned, see scripts/restic-env.sh).
+fn restic_env_path() -> std::path::PathBuf {
+    std::env::var_os("HELIX_RESTIC_ENV")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/etc/helix/restic.env"))
+}
+
 /// Off-site copy health, from `offsite.json` written by helix-offsite.service.
-fn offsite_backup_check(state_dir: &Path) -> Check {
+fn offsite_backup_check(state_dir: &Path, env_file: &Path) -> Check {
     let status = std::fs::read_to_string(state_dir.join("offsite.json"))
         .ok()
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
-    offsite_check_from(status.as_ref())
+    offsite_check_from(status.as_ref(), env_file.exists())
 }
 
 /// A copy older than this many days is a warning: the timer runs every day.
@@ -806,7 +816,9 @@ const OFFSITE_SETUP: &str =
     "sudo nano /etc/helix/restic.env (voir docs/SERVER.md, « Sauvegarde hors site »)";
 const OFFSITE_LOGS: &str = "journalctl -u helix-offsite -n 40 --no-pager";
 
-fn offsite_check_from(status: Option<&serde_json::Value>) -> Check {
+/// `env_file_present`: the credentials file exists. With no status yet, that means the
+/// copy is set up but has not run, not that it was never configured.
+fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool) -> Check {
     let not_configured = || {
         Check::new(
             "offsite",
@@ -817,7 +829,17 @@ fn offsite_check_from(status: Option<&serde_json::Value>) -> Check {
         )
     };
     let Some(status) = status else {
-        return not_configured();
+        return if env_file_present {
+            Check::new(
+                "offsite",
+                "Copie hors site",
+                Status::Warn,
+                "copie hors site configurée, pas encore lancée",
+                Some("systemctl start helix-offsite.service"),
+            )
+        } else {
+            not_configured()
+        };
     };
     if status["offsite_configured"].as_bool() != Some(true) {
         return not_configured();
@@ -904,36 +926,48 @@ mod tests {
 
     #[test]
     fn offsite_missing_status_warns_not_configured() {
-        let c = offsite_check_from(None);
+        let c = offsite_check_from(None, false);
         assert_eq!(c.status, Status::Warn);
         assert!(c.detail.contains("non configurée"));
         assert!(c.action.is_some());
     }
 
     #[test]
+    fn offsite_missing_status_with_env_file_is_not_run_yet() {
+        let c = offsite_check_from(None, true);
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("pas encore lancée"));
+        assert!(!c.detail.contains("non configurée"));
+        assert_eq!(
+            c.action.as_deref(),
+            Some("systemctl start helix-offsite.service")
+        );
+    }
+
+    #[test]
     fn offsite_not_configured_warns() {
-        let c = offsite_check_from(Some(&offsite_status(false, "success", 0)));
+        let c = offsite_check_from(Some(&offsite_status(false, "success", 0)), false);
         assert_eq!(c.status, Status::Warn);
         assert!(c.detail.contains("non configurée"));
     }
 
     #[test]
     fn offsite_recent_success_is_ok() {
-        let c = offsite_check_from(Some(&offsite_status(true, "success", 1)));
+        let c = offsite_check_from(Some(&offsite_status(true, "success", 1)), false);
         assert_eq!(c.status, Status::Ok);
         assert!(c.action.is_none());
     }
 
     #[test]
     fn offsite_failed_run_warns_with_result() {
-        let c = offsite_check_from(Some(&offsite_status(true, "exit-code", 0)));
+        let c = offsite_check_from(Some(&offsite_status(true, "exit-code", 0)), false);
         assert_eq!(c.status, Status::Warn);
         assert!(c.detail.contains("exit-code"));
     }
 
     #[test]
     fn offsite_older_than_eight_days_warns() {
-        let c = offsite_check_from(Some(&offsite_status(true, "success", 9)));
+        let c = offsite_check_from(Some(&offsite_status(true, "success", 9)), false);
         assert_eq!(c.status, Status::Warn);
         assert!(c.detail.contains("il y a"));
     }
@@ -941,7 +975,7 @@ mod tests {
     #[test]
     fn offsite_unreadable_date_warns() {
         let v = serde_json::json!({"at": "pas une date", "result": "success", "offsite_configured": true});
-        let c = offsite_check_from(Some(&v));
+        let c = offsite_check_from(Some(&v), false);
         assert_eq!(c.status, Status::Warn);
     }
 
@@ -954,10 +988,11 @@ mod tests {
             offsite_status(true, "success", 0).to_string(),
         )
         .unwrap();
-        assert_eq!(offsite_backup_check(&dir).status, Status::Ok);
+        let env = dir.join("restic.env");
+        assert_eq!(offsite_backup_check(&dir, &env).status, Status::Ok);
         std::fs::remove_dir_all(&dir).unwrap();
         // Directory with no file at all: not configured.
-        assert_eq!(offsite_backup_check(&dir).status, Status::Warn);
+        assert_eq!(offsite_backup_check(&dir, &env).status, Status::Warn);
     }
 
     #[test]
