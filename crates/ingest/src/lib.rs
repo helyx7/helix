@@ -229,8 +229,8 @@ impl Engine {
     /// Delete events of `source` the feed no longer lists (deleted or cancelled
     /// upstream). Only future or recurring ones: feeds such as Moodle drop past
     /// events on their own, and those must stay in the agenda. Events the user
-    /// trashed, archived, hid or wrote a note on are left alone. Never called
-    /// with an empty feed.
+    /// trashed, archived, hid or wrote a note on are left alone, and so are
+    /// events a task or a note points to. Never called with an empty feed.
     async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
         let r = sqlx::query(
             "DELETE FROM items WHERE source_id = ? AND kind = 'event'
@@ -238,7 +238,9 @@ impl Engine {
              AND id IN (SELECT item_id FROM events
                         WHERE (julianday(start_at) > julianday('now') OR rrule IS NOT NULL)
                         AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
-                        AND coalesce(note, '') = '')",
+                        AND coalesce(note, '') = '')
+             AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)",
         )
         .bind(source.id)
         .bind(serde_json::to_string(seen)?)
@@ -636,6 +638,22 @@ mod trash_sync_tests {
         assert_eq!(uids(&engine.pool).await, ["kept", "noted", "past"]);
         let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items").fetch_one(&engine.pool).await.unwrap();
         assert_eq!(items, 3, "the item row goes with its event");
+    }
+
+    #[tokio::test]
+    async fn vanished_future_event_with_task_or_note_stays() {
+        let (engine, source) = engine().await;
+        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5)] {
+            engine.upsert(&source, at(uid, days)).await.unwrap();
+        }
+        sqlx::query("INSERT INTO tasks (item_id, title) SELECT item_id, 'Préparer' FROM events WHERE uid = 'tasked'")
+            .execute(&engine.pool).await.unwrap();
+        sqlx::query("INSERT INTO notes (item_id, title) SELECT item_id, 'Cours' FROM events WHERE uid = 'noted'")
+            .execute(&engine.pool).await.unwrap();
+
+        let n = engine.remove_vanished_events(&source, &["kept".into()]).await.unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(uids(&engine.pool).await, ["kept", "noted", "tasked"]);
     }
 
     #[tokio::test]
