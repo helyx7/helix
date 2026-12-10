@@ -107,7 +107,7 @@ impl SourceFetcher for LocalFolder {
             });
             out.push(item);
         }
-        Ok(Fetched { items: Some(out), etag: None, last_modified: None, complete: true })
+        Ok(Fetched { items: Some(out), etag: None, last_modified: None, complete: true, keep: Vec::new(), unreadable: 0 })
     }
 }
 
