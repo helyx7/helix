@@ -148,13 +148,11 @@ pub fn render_markdown(source: &str) -> String {
 /// Drop a leading `---` YAML frontmatter block (Obsidian properties).
 fn strip_frontmatter(source: &str) -> &str {
     let trimmed = source.trim_start_matches('\u{feff}');
-    if let Some(rest) = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n")) {
-        if let Some(end) = rest.find("\n---") {
-            let after = &rest[end + 4..];
-            return after.trim_start_matches(['\r', '\n']);
-        }
+    let rest = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n"));
+    match rest.and_then(|rest| rest.find("\n---").map(|end| &rest[end + 4..])) {
+        Some(after) => after.trim_start_matches(['\r', '\n']),
+        None => trimmed,
     }
-    trimmed
 }
 
 /// `a [[Note|alias]] b` becomes escaped text with a link-looking span.
