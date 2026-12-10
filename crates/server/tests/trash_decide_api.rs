@@ -459,3 +459,37 @@ async fn restoring_a_synced_event_clears_the_source_validators() {
         sqlx::query_as("SELECT http_etag, http_last_modified FROM sources WHERE id = 7").fetch_one(pool).await.unwrap();
     assert_eq!((etag, lm), (None, None));
 }
+
+#[tokio::test]
+async fn trashing_a_series_hides_its_moved_occurrences() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let start = ago(Duration::days(-3));
+    let end = ago(Duration::days(-3) - Duration::hours(-1));
+    for (id, uid, title) in [(1, "s", "Cours"), (2, "s#20990508T080000Z", "Déplacé"), (3, "autre", "Autre")] {
+        sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(id)
+            .bind(uid)
+            .bind(title)
+            .bind(&start)
+            .bind(&end)
+            .bind(if id == 1 { Some("FREQ=WEEKLY") } else { None })
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+    }
+    app.ok("DELETE", "/api/events/1", None).await;
+    let trashed = |id: i64| {
+        let pool = app.state.pool.clone();
+        async move {
+            let (t,): (Option<String>,) = sqlx::query_as("SELECT trashed_at FROM events WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap();
+            t.is_some()
+        }
+    };
+    assert!(trashed(1).await && trashed(2).await, "the series and its moved row");
+    assert!(!trashed(3).await, "another event is untouched");
+    // Restoring the series brings its moved row back too.
+    app.ok("POST", "/api/trash/event/1/restore", None).await;
+    assert!(!trashed(2).await);
+}
+
