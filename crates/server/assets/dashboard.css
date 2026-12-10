@@ -1632,8 +1632,8 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 /* Controls on desktop (mouse): 36px buttons, 32px small buttons, 36px fields at 14px; flat primary; ghost secondary. */
 @media (min-width: 801px) and (not (pointer: coarse)) {
   .btn { min-height: 36px; padding: 7px var(--space-3); font-size: var(--fs-xs); font-weight: 600; }
-  .btn:not(.btn-primary) { background: transparent; }
-  .btn:not(.btn-primary):hover { background: var(--surface-hover); }
+  .btn:not(.btn-primary, .btn-danger, .btn-complete) { background: transparent; }
+  .btn:not(.btn-primary, .btn-danger, .btn-complete):hover { background: var(--surface-hover); }
   .btn-small { min-height: 32px; padding: 5px var(--space-2); font-size: var(--fs-2xs); }
   .btn-primary { box-shadow: none; }
   input, textarea, select { min-height: 36px; padding: 8px var(--space-3); font-size: 14px; }
