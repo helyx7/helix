@@ -426,6 +426,13 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 s.push_str(&fold(&format!("RRULE:{r}")));
             }
         }
+        for x in &e.exdates {
+            if e.all_day {
+                s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", x.with_timezone(&tz).format("%Y%m%d"))));
+            } else {
+                s.push_str(&fold(&format!("EXDATE:{}", x.format("%Y%m%dT%H%M%SZ"))));
+            }
+        }
         s.push_str("END:VEVENT\r\n");
     }
     s.push_str("END:VCALENDAR\r\n");
@@ -523,6 +530,31 @@ mod tests {
         let days: Vec<String> = evs[0].exdates.iter().map(|d| d.format("%m-%d %H:%M").to_string()).collect();
         // 09:00 Zurich in December is 08:00 UTC.
         assert_eq!(days, ["12-02 08:00", "12-09 08:00", "12-16 08:00", "12-23 08:00"]);
+    }
+
+    #[test]
+    fn exdates_survive_export_and_reparse() {
+        let tz = chrono_tz::Europe::Zurich;
+        let ev = IcsEvent {
+            uid: "series".into(),
+            title: "Cours".into(),
+            description: None,
+            location: None,
+            start: Utc.with_ymd_and_hms(2026, 11, 30, 8, 0, 0).unwrap(),
+            end: None,
+            all_day: false,
+            rrule: Some("FREQ=WEEKLY".into()),
+            cancelled: false,
+            recurrence_id: None,
+            exdates: vec![
+                Utc.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 12, 21, 8, 0, 0).unwrap(),
+            ],
+        };
+        let out = calendar("Test", &[ev.clone()], tz);
+        assert!(out.contains("EXDATE:20261207T080000Z\r\n"), "{out}");
+        assert!(out.contains("EXDATE:20261221T080000Z\r\n"), "{out}");
+        assert_eq!(parse(&out, tz).events[0].exdates, ev.exdates);
     }
 
     #[test]
