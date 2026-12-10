@@ -1,0 +1,156 @@
+//! Editable defaults (#54): how long retired tasks, done tasks and past
+//! events stay visible, and how long the trash keeps them. `config.toml` gives
+//! the defaults; values saved in the database (`settings`, key `cleanup`) win.
+
+use crate::db;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sqlx::SqlitePool;
+
+pub const KEY: &str = "cleanup";
+/// Keys a client may set, in display order.
+pub const KEYS: [&str; 4] = [
+    "retired_task_days",
+    "done_task_days",
+    "past_event_days",
+    "trash_days",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupSettings {
+    /// Days a retired task stays in the lists before the Corbeille (1 to 30).
+    pub retired_task_days: i64,
+    /// Days a done task stays struck through in the lists (1 to 30).
+    pub done_task_days: i64,
+    /// Days a past event stays in the agenda before it is archived (1 to 30).
+    pub past_event_days: i64,
+    /// Days trashed items wait before they are deleted for good (1 to 365).
+    pub trash_days: i64,
+}
+
+impl Default for CleanupSettings {
+    fn default() -> Self {
+        Self {
+            retired_task_days: 1,
+            done_task_days: 1,
+            past_event_days: 2,
+            trash_days: 30,
+        }
+    }
+}
+
+impl CleanupSettings {
+    /// Check one value. Errors are French, user-facing.
+    pub fn check(key: &str, value: i64) -> Result<(), String> {
+        match key {
+            "trash_days" if (1..=365).contains(&value) => Ok(()),
+            "trash_days" => Err("corbeille : entre 1 et 365 jours".into()),
+            "retired_task_days" | "done_task_days" | "past_event_days" if (1..=30).contains(&value) => {
+                Ok(())
+            }
+            "retired_task_days" | "done_task_days" | "past_event_days" => {
+                Err("délai : entre 1 et 30 jours".into())
+            }
+            other => Err(format!("réglage inconnu : {other}")),
+        }
+    }
+
+    fn get(&self, key: &str) -> i64 {
+        match key {
+            "retired_task_days" => self.retired_task_days,
+            "done_task_days" => self.done_task_days,
+            "past_event_days" => self.past_event_days,
+            _ => self.trash_days,
+        }
+    }
+
+    fn set(&mut self, key: &str, value: i64) {
+        match key {
+            "retired_task_days" => self.retired_task_days = value,
+            "done_task_days" => self.done_task_days = value,
+            "past_event_days" => self.past_event_days = value,
+            _ => self.trash_days = value,
+        }
+    }
+
+    /// The effective value of every key, as a JSON object.
+    pub fn to_json(&self) -> Value {
+        Value::Object(KEYS.iter().map(|k| (k.to_string(), Value::from(self.get(k)))).collect())
+    }
+}
+
+/// Saved overrides (a JSON object holding any subset of [`KEYS`]).
+pub async fn overrides(pool: &SqlitePool) -> Result<Map<String, Value>> {
+    let raw = db::get_setting(pool, KEY).await?;
+    Ok(raw
+        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+        .and_then(|v| match v {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default())
+}
+
+/// Effective settings: `defaults` (from config.toml) overlaid by the valid saved overrides.
+pub async fn load(pool: &SqlitePool, defaults: &CleanupSettings) -> Result<CleanupSettings> {
+    let mut out = defaults.clone();
+    for (key, value) in overrides(pool).await? {
+        if let Some(n) = value.as_i64()
+            && CleanupSettings::check(&key, n).is_ok()
+        {
+            out.set(&key, n);
+        }
+    }
+    Ok(out)
+}
+
+pub async fn save_overrides(pool: &SqlitePool, map: &Map<String, Value>) -> Result<()> {
+    db::set_setting(pool, KEY, &serde_json::to_string(map)?).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    #[test]
+    fn bounds_are_checked_per_key() {
+        assert!(CleanupSettings::check("retired_task_days", 1).is_ok());
+        assert!(CleanupSettings::check("done_task_days", 30).is_ok());
+        assert!(CleanupSettings::check("past_event_days", 31).is_err());
+        assert!(CleanupSettings::check("past_event_days", 0).is_err());
+        assert!(CleanupSettings::check("trash_days", 365).is_ok());
+        assert!(CleanupSettings::check("trash_days", 366).is_err());
+        assert!(CleanupSettings::check("nope", 1).is_err());
+    }
+
+    #[tokio::test]
+    async fn saved_overrides_win_and_bad_ones_are_ignored() {
+        let pool = pool().await;
+        let defaults = CleanupSettings {
+            trash_days: 14,
+            ..CleanupSettings::default()
+        };
+        assert_eq!(load(&pool, &defaults).await.unwrap(), defaults);
+
+        let mut map = Map::new();
+        map.insert("done_task_days".into(), Value::from(7));
+        map.insert("past_event_days".into(), Value::from(99)); // out of bounds: ignored
+        save_overrides(&pool, &map).await.unwrap();
+        let effective = load(&pool, &defaults).await.unwrap();
+        assert_eq!(effective.done_task_days, 7);
+        assert_eq!(effective.past_event_days, 2, "invalid saved value falls back");
+        assert_eq!(effective.trash_days, 14, "config default still applies");
+    }
+}

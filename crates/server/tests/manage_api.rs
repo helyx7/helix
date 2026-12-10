@@ -1319,3 +1319,37 @@ async fn monthly_anchor_follows_due_changes_and_old_rows_are_backfilled() {
         "the 31st comes back after February"
     );
 }
+
+#[tokio::test]
+async fn cleanup_delays_and_morning_hour_are_editable_with_bounds() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let d = app.ok("GET", "/api/defaults", None).await;
+    assert_eq!(
+        (d["trash_days"].clone(), d["done_task_days"].clone(), d["retired_task_days"].clone(), d["past_event_days"].clone()),
+        (json!(30), json!(1), json!(1), json!(2))
+    );
+    app.ok("PUT", "/api/defaults", Some(json!({"trash_days": 45, "done_task_days": 7}))).await;
+    let d = app.ok("GET", "/api/defaults", None).await;
+    assert_eq!((d["trash_days"].clone(), d["done_task_days"].clone()), (json!(45), json!(7)));
+    assert_eq!(d["defaults"]["trash_days"], 30, "config.toml default is still reported");
+
+    app.bad("PUT", "/api/defaults", json!({"past_event_days": 0})).await;
+    app.bad("PUT", "/api/defaults", json!({"trash_days": 366})).await;
+    app.bad("PUT", "/api/defaults", json!({"trash_days": "x"})).await;
+    app.bad("PUT", "/api/defaults", json!({"nope": 1})).await;
+    // A refused request writes nothing.
+    assert_eq!(app.ok("GET", "/api/defaults", None).await["trash_days"], 45);
+
+    // null gives the value back to config.toml.
+    app.ok("PUT", "/api/defaults", Some(json!({"trash_days": null}))).await;
+    assert_eq!(app.ok("GET", "/api/defaults", None).await["trash_days"], 30);
+
+    // The 07:00 reminder hour is one of the notification settings.
+    app.ok("PUT", "/api/notifications/settings", Some(json!({"morning_hour": 8}))).await;
+    assert_eq!(
+        app.ok("GET", "/api/notifications/settings", None).await["settings"]["morning_hour"],
+        8
+    );
+    app.bad("PUT", "/api/notifications/settings", json!({"morning_hour": 24})).await;
+}

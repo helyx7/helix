@@ -273,6 +273,7 @@ pub fn router(state: AppState) -> Router {
             get(get_notification_settings).put(put_notification_settings),
         )
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/defaults", get(get_defaults).put(put_defaults))
         .route("/api/stream", get(stream))
         .layer(middleware::from_fn_with_state(state.clone(), auth_mw));
 
@@ -1685,6 +1686,50 @@ async fn notification_action(
     Ok(Json(
         json!({ "ok": true, "task_id": task_id, "message": message }),
     ))
+}
+
+/// Cleanup delays (#54): effective values, plus the config.toml defaults.
+async fn defaults_json(state: &AppState) -> Result<Value, AppError> {
+    let effective = helix_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+        .await
+        .map_err(AppError::internal)?;
+    let mut out = effective.to_json();
+    out["defaults"] = serde_json::to_value(&state.cfg.cleanup).map_err(AppError::internal)?;
+    Ok(out)
+}
+
+async fn get_defaults(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    Ok(Json(defaults_json(&state).await?))
+}
+
+/// Set some cleanup delays. `null` gives a key back to its config.toml default.
+/// Every key is checked before anything is written.
+async fn put_defaults(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Map<String, Value>>,
+) -> Result<Json<Value>, AppError> {
+    let mut overrides = helix_core::cleanup::overrides(&state.pool)
+        .await
+        .map_err(AppError::internal)?;
+    for (key, value) in body {
+        if !helix_core::cleanup::KEYS.contains(&key.as_str()) {
+            return Err(AppError::bad(format!("réglage inconnu : {key}")));
+        }
+        if value.is_null() {
+            overrides.remove(&key);
+            continue;
+        }
+        let days = value
+            .as_i64()
+            .ok_or_else(|| AppError::bad("le délai doit être un nombre entier de jours"))?;
+        helix_core::cleanup::CleanupSettings::check(&key, days).map_err(AppError::bad)?;
+        overrides.insert(key, json!(days));
+    }
+    helix_core::cleanup::save_overrides(&state.pool, &overrides)
+        .await
+        .map_err(AppError::internal)?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(defaults_json(&state).await?))
 }
 
 async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
