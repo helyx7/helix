@@ -27,6 +27,13 @@ if ! restic_env_complete; then
 fi
 
 echo "==> copie hors site (restic)"
+# Refuse symlinks instead of following them: a link could point outside the data.
+for p in "$DATA/backups" "$CONF" "$EXTRA"; do
+  if [ -L "$p" ]; then
+    echo "!! $p : lien symbolique refusé (rien n'est envoyé)" >&2
+    exit 1
+  fi
+done
 paths=("$DATA/backups")
 [ -f "$CONF" ] && paths+=("$CONF")
 [ -e "$EXTRA" ] && paths+=("$EXTRA")
