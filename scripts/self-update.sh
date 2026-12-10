@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Mise à jour automatique du serveur (root, CT 101) : installe ce qui est fusionné
-# dans origin/main, et revient à l'ancienne version si le service ne répond plus.
+# Mise à jour automatique du serveur (root, CT 101) : installe le dernier tag v*
+# signé par une clé de /etc/helix/allowed_signers, et revient à l'ancienne
+# version si le service ne répond plus. Rien n'est compilé ni exécuté avant que
+# la signature soit vérifiée. Installé hors du dépôt (/usr/local/lib/helix/).
 set -euo pipefail
 
 repo=/root/helix
@@ -8,18 +10,22 @@ bin=/usr/local/bin/helix
 db=/srv/helix/data/helix.db
 state=/var/lib/helix-update
 unit=/etc/systemd/system/helix.service
+signers=/etc/helix/allowed_signers
 export PATH="$HOME/.cargo/bin:$PATH"
 
 cd "$repo"
-git fetch -q origin main
-git checkout -q main                 # le serveur ne suit que main
-git merge -q --ff-only origin/main   # jamais de retour en arrière ni de fusion
-head=$(git rev-parse HEAD)
-[ "$head" = "$(git rev-parse origin/main)" ] || { echo "!! main local diffère de origin/main" >&2; exit 1; }
+[ -s "$signers" ] || { echo "!! $signers absent : aucune mise à jour sans clé de confiance" >&2; exit 1; }
+git fetch -q --force --tags origin
+tag=$(git tag -l 'v*' --sort=-v:refname | head -1)
+[ -n "$tag" ] || { echo "aucun tag v* : rien à installer"; exit 0; }
+git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$tag" >/dev/null 2>&1 \
+  || { echo "!! $tag : signature absente ou inconnue, mise à jour refusée" >&2; exit 1; }
+head=$(git rev-parse "$tag^{commit}")
 [ "$(cat "$state/deployed" 2>/dev/null || true)" = "$head" ] && exit 0
 # Une version qui a déjà échoué n'est pas retentée ; supprimer $state/failed pour forcer.
 [ "$(cat "$state/failed" 2>/dev/null || true)" = "$head" ] && exit 0
 
+git checkout -q --detach "$head"
 # Compiler avant de toucher au service : un échec ici ne change rien.
 cargo build --release -p helix-cli
 
@@ -40,7 +46,7 @@ healthy() {
 
 if ./scripts/install.sh system && healthy; then
   echo "$head" > "$state/deployed"
-  echo "helix mis à jour : $head"
+  echo "helix mis à jour : $tag ($head)"
   exit 0
 fi
 
