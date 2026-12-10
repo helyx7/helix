@@ -244,8 +244,7 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
     // An override without a master in the feed stays a normal event.
     let (mut events, overrides): (Vec<IcsEvent>, Vec<IcsEvent>) = out.into_iter().partition(|e| e.recurrence_id.is_none());
     // Overrides of one occurrence (same series, same original instant) share a
-    // slot: a cancellation wins, else the highest SEQUENCE; on a tie the last
-    // one in the feed.
+    // slot: the highest SEQUENCE is the current revision, the last one in the feed on a tie.
     let mut slots: Vec<((String, DateTime<Utc>), Vec<IcsEvent>)> = Vec::new();
     for ov in overrides {
         let Some(original) = ov.recurrence_id else { continue };
@@ -263,17 +262,19 @@ pub fn parse(input: &str, default_tz: Tz) -> Parsed {
             protected_uids.push(format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ")));
             continue;
         }
+        // The current revision is the highest SEQUENCE, the last one in the feed on a tie.
+        let Some(winner) = group.into_iter().max_by_key(|o| o.sequence) else { continue };
         if let Some(master) = events.iter_mut().find(|m| m.uid == series) {
-            if group[0].recurrence_is_date {
+            if winner.recurrence_is_date {
                 master.exdate_days.push(original.with_timezone(&default_tz).date_naive());
             } else {
                 master.exdates.push(original);
             }
         }
-        if group.iter().any(|o| o.cancelled) {
+        if winner.cancelled {
             continue;
         }
-        let Some(mut moved) = group.into_iter().max_by_key(|o| o.sequence) else { continue };
+        let mut moved = winner;
         moved.uid = format!("{series}#{}", original.format("%Y%m%dT%H%M%SZ"));
         events.push(moved);
     }
@@ -670,12 +671,30 @@ mod tests {
     }
 
     #[test]
-    fn one_cancelled_override_cancels_the_slot() {
-        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:2\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:1\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    fn highest_sequence_decides_a_cancelled_older_revision_is_overridden() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:1\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:2\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let evs = parse(input, chrono_tz::UTC).events;
-        assert_eq!(evs.len(), 1, "the cancellation wins, whatever the sequence");
-        assert_eq!(evs[0].uid, "s");
+        let moved = evs.iter().find(|e| e.uid == "s#20261202T080000Z").expect("the SEQUENCE 2 move is current");
+        assert_eq!(moved.start, Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap());
+        assert_eq!(evs.len(), 2);
+    }
+
+    #[test]
+    fn a_cancellation_with_the_highest_sequence_leaves_nothing() {
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:1\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T080000Z\r\nSEQUENCE:2\r\nSTATUS:CANCELLED\r\nDTSTART:20261202T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC).events;
+        assert_eq!(evs.len(), 1, "only the master: the cancellation is the current revision");
         assert_eq!(evs[0].exdates, [Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()]);
+    }
+
+    #[test]
+    fn exdate_form_comes_from_the_winning_override() {
+        // Same instant (midnight UTC): the older timed revision, then the date-valued winner.
+        let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261125T000000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261202T000000Z\r\nSEQUENCE:1\r\nDTSTART:20261202T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;VALUE=DATE:20261202\r\nSEQUENCE:2\r\nDTSTART:20261202T110000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let evs = parse(input, chrono_tz::UTC).events;
+        let master = evs.iter().find(|e| e.uid == "s").unwrap();
+        assert!(master.exdates.is_empty(), "{:?}", master.exdates);
+        assert_eq!(master.exdate_days, [NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()]);
     }
 
     #[test]
