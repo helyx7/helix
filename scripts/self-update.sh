@@ -4,6 +4,8 @@
 # version si le service ne répond plus. Rien n'est compilé ni exécuté avant que
 # la signature soit vérifiée. Installé hors du dépôt (/usr/local/lib/helix/).
 set -euo pipefail
+# Every file this script creates is root-only unless it says otherwise.
+umask 077
 
 repo=/root/helix
 bin=/usr/local/bin/helix
@@ -12,7 +14,9 @@ state=/var/lib/helix-update
 unit=/etc/systemd/system/helix.service
 signers=/etc/helix/allowed_signers
 # Lu par le hub (« Mise à jour automatique » dans helix doctor et /api/health).
-status=/srv/helix/data/update-status.json
+# Dans le dossier root de l'état, jamais dans le dossier des données (écrit par
+# le compte helix : un lien symbolique posé là ferait écrire root n'importe où).
+status="$state/status.json"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 # Résultat de cette exécution : ok, uptodate, no_tag, refused ou failed.
@@ -20,11 +24,12 @@ outcome=failed
 message="arrêt inattendu"
 version=""
 write_status() {
-  local tmp="$status.tmp" text
+  local tmp text
+  mkdir -p -m 711 "$state"
+  tmp=$(mktemp "$state/status.XXXXXX")
   text=$(printf '%s' "$message" | tr -d '"\\\n')
   printf '{"at":"%s","result":"%s","version":"%s","message":"%s"}\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$outcome" "$version" "$text" > "$tmp"
-  chown helix:helix "$tmp" 2>/dev/null || true
   chmod 644 "$tmp"
   mv -f "$tmp" "$status"
 }
@@ -53,7 +58,9 @@ git checkout -q --detach "$head"
 # Compiler avant de toucher au service : un échec ici ne change rien.
 cargo build --release -p helix-cli
 
-mkdir -p -m 700 "$state"
+# 711: the hub can open status.json by name, nobody can list the DB copies inside.
+mkdir -p -m 711 "$state"
+chmod 711 "$state"
 cp -p "$bin" "$state/helix.previous"
 cp -p "$unit" "$state/helix.service.previous"
 systemctl stop helix

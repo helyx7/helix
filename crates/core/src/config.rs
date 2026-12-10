@@ -17,6 +17,23 @@ pub struct Config {
     pub calendar: CalendarConfig,
     pub sources: SourcesConfig,
     pub enrichment: EnrichmentConfig,
+    pub update: UpdateConfig,
+}
+
+/// Where the automatic update writes its last result. The file lives in a
+/// root-owned directory (`scripts/self-update.sh`): the hub only reads it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateConfig {
+    pub status_file: PathBuf,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            status_file: PathBuf::from("/var/lib/helix-update/status.json"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
