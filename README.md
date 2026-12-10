@@ -45,9 +45,9 @@ démarre le service et affiche l'état. Ensuite :
 
 ```bash
 ./scripts/first-run.sh                # compte + première synchro + état
-./scripts/first-run.sh aidan ~/vault  # idem, avec un dossier local (Obsidian)
+./scripts/first-run.sh admin ~/vault  # idem, avec un dossier local (Obsidian)
 # ou, étape par étape :
-~/.local/bin/helix user add aidan     # crée le compte (mot de passe ≥ 8 caractères)
+~/.local/bin/helix user add admin     # crée le compte (mot de passe ≥ 8 caractères)
 ~/.local/bin/helix doctor             # ce qui marche, ce qui manque, quoi faire
 ~/.local/bin/helix connect            # URL + sujet ntfy + QR code pour le téléphone
 ```
@@ -85,7 +85,7 @@ tout `*.localhost` vers `127.0.0.1`, sans toucher `/etc/hosts`. Le port vient de
 
 ```bash
 cargo build --release
-./target/release/helix user add aidan        # mot de passe ≥ 8 caractères
+./target/release/helix user add admin        # mot de passe ≥ 8 caractères
 ./target/release/helix source add-local "Notes" ~/Notes --category Personnel
 ./target/release/helix sync
 ./target/release/helix serve                 # http://127.0.0.1:8787

@@ -288,7 +288,7 @@ Avec `openssh`, Termux peut aussi se connecter au Pi :
 
 ```bash
 pkg install openssh
-ssh aidan@10.0.0.x        # via WireGuard, ou l'IP Tailscale
+ssh admin@10.0.0.x        # via WireGuard, ou l'IP Tailscale
 ```
 
 ---

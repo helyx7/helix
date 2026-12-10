@@ -276,7 +276,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         .any(|s| s.0 == "ics" && s.2.to_lowercase().contains("moodle"));
     checks.push(Check::new(
         "moodle",
-        "Moodle EPSIC",
+        "Moodle école",
         if has_moodle { Status::Ok } else { Status::Warn },
         if has_moodle {
             "flux ICS Moodle configuré".to_string()
@@ -286,7 +286,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if has_moodle {
             None
         } else {
-            Some("moodle.epsic.ch > Calendrier > Exporter > Obtenir l'URL, puis helix source add-ics")
+            Some("moodle.example.ch > Calendrier > Exporter > Obtenir l'URL, puis helix source add-ics")
         },
     ));
 

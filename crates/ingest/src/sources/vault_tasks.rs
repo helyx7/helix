@@ -184,7 +184,7 @@ mod tests {
 
 | Quand | Quoi | Où |
 |---|---|---|
-| **22.11.2026 22:00** | ⚠️ **PDS — projet Europa-Park (162)** — en retard | [[Échéances projet Europa-Park\|Détails]] |
+| **22.11.2026 22:00** | ⚠️ **PDS — projet Exemple (162)** — en retard | [[Échéances projet Exemple\|Détails]] |
 | **29.11.2026 22:00** | 🔴 **Rendu final MPD** — `.drawio` sur Moodle | [Moodle](https://moodle.example/x) |
 | **30.11 → 11.12.2026** | **Examen oral 162** (semaines 14–15) | |
 | **9.12.2026** | 📄 **Brochure sécurité (231)** — PDF imprimable | [[231 related]] |

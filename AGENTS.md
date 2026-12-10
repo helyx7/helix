@@ -55,7 +55,7 @@ Test manuel de bout en bout (sans toucher aux vraies données) :
 export HELIX_CONFIG=/tmp/helix-test/config.toml
 export HELIX_DATA_DIR=/tmp/helix-test/data
 export HELIX_PASSWORD=smoke-test-1234
-cargo run -p helix-cli -- user add aidan
+cargo run -p helix-cli -- user add admin
 cargo run -p helix-cli -- source add-local "Notes" /tmp/helix-test/notes
 cargo run -p helix-cli -- sync
 cargo run -p helix-cli -- serve --port 8799

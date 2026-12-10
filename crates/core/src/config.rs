@@ -156,24 +156,13 @@ impl Default for CalendarConfig {
 }
 
 /// Dossiers lus pour enrichir les descriptions de documents et d'événements.
-/// Les chemins sont facultatifs : s'ils n'existent pas, Helix reste silencieux.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Facultatifs (config.toml ou HELIX_VAULT_PATH / HELIX_SCHOOL_PATH) : sans eux,
+/// Helix reste silencieux.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnrichmentConfig {
     pub vault_path: Option<PathBuf>,
-    pub epsic_path: Option<PathBuf>,
-}
-
-impl Default for EnrichmentConfig {
-    fn default() -> Self {
-        let home = dirs::home_dir().unwrap_or_default();
-        let vault = home.join("Projects").join("employer").join("NOTE");
-        let epsic = home.join("Projects").join("Epsic");
-        Self {
-            vault_path: vault.is_dir().then_some(vault),
-            epsic_path: epsic.is_dir().then_some(epsic),
-        }
-    }
+    pub school_path: Option<PathBuf>,
 }
 
 impl Config {
@@ -240,8 +229,8 @@ impl Config {
         if let Ok(v) = std::env::var("HELIX_VAULT_PATH") {
             self.enrichment.vault_path = (!v.is_empty()).then(|| PathBuf::from(v));
         }
-        if let Ok(v) = std::env::var("HELIX_EPSIC_PATH") {
-            self.enrichment.epsic_path = (!v.is_empty()).then(|| PathBuf::from(v));
+        if let Ok(v) = std::env::var("HELIX_SCHOOL_PATH") {
+            self.enrichment.school_path = (!v.is_empty()).then(|| PathBuf::from(v));
         }
     }
 
