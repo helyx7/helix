@@ -1862,3 +1862,9 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 @media (max-width: 899px) {
   .inbox-actions kbd { display: none; }
 }
+
+/* ---------- Réglages: apparence, à propos (#27) ---------- */
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+.save-status.is-error { color: var(--danger); }
+.about-links { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.about-links a { display: inline-flex; align-items: center; min-height: 44px; }

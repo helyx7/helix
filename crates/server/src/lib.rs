@@ -440,6 +440,9 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {
         "base_url": state.cfg.server.base_url,
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
+        // « À propos » (#27): version of this binary and the last automatic update run.
+        "version": env!("CARGO_PKG_VERSION"),
+        "update": helix_core::health::read_update_status(&state.cfg.update.status_file),
         "ntfy_configured": state.notifier.ntfy_configured(),
         "sync_interval_minutes": helix_core::schedule::load_settings(&state.pool, &state.cfg.sync)
             .await

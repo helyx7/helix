@@ -1973,3 +1973,43 @@ async fn source_item_count_leaves_out_trashed_and_purged_items() {
     // New and archived still belong to the source; trashed and purged do not count.
     assert_eq!(cours["items"], 2);
 }
+
+#[tokio::test]
+async fn settings_expose_every_cleanup_delay_the_version_and_the_morning_hour() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // « Agenda et tâches » edits each of these through /api/defaults, auto-saved.
+    let defaults = app.ok("GET", "/api/defaults", None).await;
+    for key in helix_core::cleanup::KEYS {
+        assert!(defaults[key].is_i64(), "{key} missing from /api/defaults");
+    }
+    let saved = app
+        .ok(
+            "PUT",
+            "/api/defaults",
+            Some(json!({"past_event_days": 5, "trash_days": 60})),
+        )
+        .await;
+    assert_eq!(
+        (
+            saved["past_event_days"].clone(),
+            saved["trash_days"].clone()
+        ),
+        (json!(5), json!(60))
+    );
+    app.bad("PUT", "/api/defaults", json!({"done_task_days": 31}))
+        .await;
+    // The 07:00 reminder hour lives with the reminder settings.
+    let r = app
+        .ok(
+            "PUT",
+            "/api/notifications/settings",
+            Some(json!({"morning_hour": 8})),
+        )
+        .await;
+    assert_eq!(r["settings"]["morning_hour"], 8);
+    // « À propos »: version of the binary; no update status file yet.
+    let config = app.ok("GET", "/api/config", None).await;
+    assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
+    assert!(config["update"].is_null());
+}
