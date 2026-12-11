@@ -469,6 +469,7 @@ pub fn todays_all_day_occurrences(
     let Some(tomorrow) = today.succ_opt() else {
         return Vec::new();
     };
+    // A local midnight that does not exist (DST gap) yields nothing, so no skip is stored.
     let (Some(from), Some(to)) = (
         today.and_hms_opt(0, 0, 0).and_then(|n| local_to_utc(tz, n)),
         tomorrow
@@ -1691,6 +1692,50 @@ mod tests {
                 .unwrap(),
             0,
             "today's occurrence: the missed 07:00 push is not queued"
+        );
+    }
+
+    #[tokio::test]
+    async fn series_occurrence_deleted_or_not_due_today_gets_no_skip() {
+        use chrono::TimeZone;
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        let series_start = tz
+            .with_ymd_and_hms(2026, 9, 10, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let now = tz
+            .with_ymd_and_hms(2026, 12, 10, 10, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        // Today's occurrence is deleted by an EXDATE: no skip, and no push either.
+        let deleted = r#"["2026-12-10"]"#;
+        assert!(
+            todays_all_day_occurrences(tz, series_start, Some("FREQ=WEEKLY"), Some(deleted), now)
+                .is_empty()
+        );
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap(),
+            0,
+            "a deleted occurrence gets no push"
+        );
+        // Another day deleted: today's occurrence still counts.
+        let other_day = r#"["2026-12-09"]"#;
+        assert_eq!(
+            todays_all_day_occurrences(tz, series_start, Some("FREQ=WEEKLY"), Some(other_day), now)
+                .len(),
+            1
+        );
+        // A series on Wednesdays only (9 Dec): today (Thursday) is not an occurrence.
+        let wednesdays = tz
+            .with_ymd_and_hms(2026, 9, 9, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(
+            todays_all_day_occurrences(tz, wednesdays, Some("FREQ=WEEKLY"), None, now).is_empty()
         );
     }
 

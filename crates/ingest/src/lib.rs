@@ -1030,6 +1030,36 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn weekly_all_day_series_imported_after_0700_marks_todays_push_skipped() {
+        use chrono::Timelike;
+        let (engine, source) = engine().await;
+        let tz = engine.notifier.timezone();
+        // The engine reads the real clock, so the series is built from today:
+        // it started 13 weeks ago on today's weekday, so today is an occurrence.
+        // Before the 07:00 slot nothing has passed yet, so no skip is expected.
+        let now = Utc::now();
+        let today = now.with_timezone(&tz).date_naive();
+        let series_day = today - chrono::Duration::weeks(13);
+        let start = helix_notify::local_to_utc(tz, series_day.and_hms_opt(0, 0, 0).unwrap())
+            .expect("local midnight exists");
+        let mut item = event("Congé");
+        item.all_day = true;
+        item.start_at = Some(start);
+        item.end_at = Some(start + chrono::Duration::days(1));
+        item.raw = Some(r#"{"rrule":"FREQ=WEEKLY"}"#.into());
+        engine.upsert(&source, item).await.unwrap();
+        let skipped: (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM notifications WHERE kind = 'event' AND status = 'skipped'",
+        )
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+        let morning = engine.notifier.settings().morning_hour as u32;
+        let expected = i64::from(now.with_timezone(&tz).hour() >= morning);
+        assert_eq!(skipped.0, expected);
+    }
+
+    #[tokio::test]
     async fn sync_keeps_trash_archive_and_decisions_and_never_resurrects() {
         let (engine, source) = engine().await;
         let pool = &engine.pool;
