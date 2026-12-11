@@ -92,6 +92,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
+    if Config::secrets_dir().is_dir() {
+        checks.push(secret_files_check(&crate::config::broken_secret_files()));
+    }
+
     let free = free_gb(&cfg.paths.data_dir);
     let (disk_status, disk_detail) = match free {
         Some(gb) if gb >= 10 => (
@@ -513,6 +517,27 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
 
 /// True when ntfy action buttons are on, no ntfy token is set and the ntfy
 /// server is the public `ntfy.sh`.
+/// Secret files that exist but cannot be used. Names only, never a value.
+fn secret_files_check(broken: &[&str]) -> Check {
+    if broken.is_empty() {
+        Check::new(
+            "secret_files",
+            "Fichiers de secrets",
+            Status::Ok,
+            "lisibles",
+            None,
+        )
+    } else {
+        Check::new(
+            "secret_files",
+            "Fichiers de secrets",
+            Status::Warn,
+            format!("fichier de secrets illisible : {}", broken.join(", ")),
+            Some("corrige le contenu ou les droits (root:helix 640), voir docs/SERVER.md"),
+        )
+    }
+}
+
 fn ntfy_actions_exposed(ntfy_on: bool, actions: bool, token: &str, url: &str) -> bool {
     let host = url
         .trim()
@@ -947,6 +972,16 @@ mod tests {
             "exit_status": "0",
             "offsite_configured": configured,
         })
+    }
+
+    #[test]
+    fn secret_files_check_names_the_file_only() {
+        let ok = secret_files_check(&[]);
+        assert_eq!(ok.status, Status::Ok);
+        let bad = secret_files_check(&["calendar.env"]);
+        assert_eq!(bad.status, Status::Warn);
+        assert!(bad.detail.contains("calendar.env"));
+        assert!(bad.action.is_some());
     }
 
     #[test]
