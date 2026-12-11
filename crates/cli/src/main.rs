@@ -7,6 +7,7 @@ use helix_core::models::Source;
 use helix_ingest::Engine;
 use helix_ingest::manage::{self, SourceError};
 use helix_notify::Notifier;
+use std::io::IsTerminal;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -211,6 +212,13 @@ async fn shutdown_signal() {
     }
 }
 
+/// First line of `input`, without its LF or CRLF ending. Nothing else is trimmed.
+fn read_password_line(mut input: impl std::io::BufRead) -> Result<String> {
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
 async fn user(cmd: UserCmd) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
@@ -220,9 +228,13 @@ async fn user(cmd: UserCmd) -> Result<()> {
             password_stdin,
         } => {
             let password = if password_stdin {
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line)?;
-                line.trim_end_matches(['\r', '\n']).to_string()
+                if std::io::stdin().is_terminal() {
+                    bail!(
+                        "--password-stdin lit le mot de passe dans un tube, pas dans un terminal : \
+                         printf '%s\\n' MOT_DE_PASSE | helix user add {username} --password-stdin"
+                    );
+                }
+                read_password_line(std::io::stdin().lock())?
             } else {
                 let first = rpassword::prompt_password(format!("Mot de passe pour {username} : "))?;
                 let second = rpassword::prompt_password("Confirmer le mot de passe : ")?;
@@ -613,5 +625,32 @@ fn random_hex(bytes: usize) -> String {
     match std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)) {
         Ok(()) => buf.iter().map(|b| format!("{b:02x}")).collect(),
         Err(_) => "a-changer".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_password_line;
+
+    #[test]
+    fn stdin_line_keeps_the_password_and_drops_only_the_line_ending() {
+        assert_eq!(
+            read_password_line(&b"secret-pass\n"[..]).unwrap(),
+            "secret-pass"
+        );
+        assert_eq!(
+            read_password_line(&b"secret-pass\r\n"[..]).unwrap(),
+            "secret-pass"
+        );
+        assert_eq!(
+            read_password_line(&b"secret-pass"[..]).unwrap(),
+            "secret-pass"
+        );
+        assert_eq!(
+            read_password_line(&b"my secret pass\n"[..]).unwrap(),
+            "my secret pass"
+        );
+        assert_eq!(read_password_line(&b"abc\ndef\n"[..]).unwrap(), "abc");
+        assert_eq!(read_password_line(&b""[..]).unwrap(), "");
     }
 }
