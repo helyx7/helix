@@ -28,7 +28,7 @@ use helix_core::schedule;
 use helix_ingest::Engine;
 use helix_ingest::manage::{self, SourceError, SourceView};
 use helix_notify::Notifier;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::convert::Infallible;
@@ -624,105 +624,14 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     Ok(Json(value))
 }
 
-#[derive(Deserialize)]
-struct StatsQuery {
-    days: Option<i64>,
-}
-
-#[derive(Serialize)]
-struct Stats {
-    days: i64,
-    totals: Totals,
-    by_category: Vec<CountRow>,
-    by_source: Vec<CountRow>,
-    by_kind: Vec<CountRow>,
-    per_day: Vec<DayRow>,
-    top_authors: Vec<CountRow>,
-}
-
-async fn stats(
-    State(state): State<AppState>,
-    Query(q): Query<StatsQuery>,
-) -> Result<Json<Stats>, AppError> {
-    let days = q.days.unwrap_or(30).clamp(1, 365);
-    let now = Utc::now().to_rfc3339();
-    let since = (Utc::now() - Duration::days(days)).to_rfc3339();
-    let totals: Totals = sqlx::query_as(
-        "SELECT
-           (SELECT count(*) FROM items) AS items,
-           (SELECT count(*) FROM items WHERE status = 'new') AS unread,
-           (SELECT count(*) FROM documents) AS documents,
-           (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE start_at >= ? AND hidden = 0 AND archived = 0
-             AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
-             AND trashed_at IS NULL AND purged = 0) AS tasks_open,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
-             AND trashed_at IS NULL AND purged = 0
-             AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue,
-           0 AS past_events, 0 AS trash",
-    )
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
-    .fetch_one(&state.pool)
-    .await?;
-    let mut totals = totals;
-    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool)
+/// Statistiques: aggregates of the existing tables (see `helix_core::stats`).
+async fn stats(State(state): State<AppState>) -> Result<Json<helix_core::stats::Stats>, AppError> {
+    let tz = state.notifier.timezone();
+    let module_of = |title: &str| state.enrichment.library().event(title, None).module_label;
+    let stats = helix_core::stats::compute(&state.pool, tz, Utc::now(), &module_of)
         .await
         .map_err(AppError::internal)?;
-
-    let by_category: Vec<CountRow> = sqlx::query_as(
-        "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
-         FROM items WHERE created_at >= ? GROUP BY 1 ORDER BY count DESC",
-    )
-    .bind(&since)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let by_source: Vec<CountRow> = sqlx::query_as(
-        "SELECT s.name AS key, count(i.id) AS count FROM sources s
-         LEFT JOIN items i ON i.source_id = s.id AND i.created_at >= ?
-         GROUP BY s.id ORDER BY count DESC",
-    )
-    .bind(&since)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let by_kind: Vec<CountRow> = sqlx::query_as(
-        "SELECT kind AS key, count(*) AS count FROM items WHERE created_at >= ?
-         GROUP BY kind ORDER BY count DESC",
-    )
-    .bind(&since)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let per_day: Vec<DayRow> = sqlx::query_as(
-        "SELECT substr(created_at, 1, 10) AS day, count(*) AS count FROM items
-         WHERE created_at >= ? GROUP BY 1 ORDER BY 1",
-    )
-    .bind(&since)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let top_authors: Vec<CountRow> = sqlx::query_as(
-        "SELECT coalesce(author, 'inconnu') AS key, count(*) AS count FROM items
-         WHERE created_at >= ? GROUP BY 1 ORDER BY count DESC LIMIT 10",
-    )
-    .bind(&since)
-    .fetch_all(&state.pool)
-    .await?;
-
-    Ok(Json(Stats {
-        days,
-        totals,
-        by_category,
-        by_source,
-        by_kind,
-        per_day,
-        top_authors,
-    }))
+    Ok(Json(stats))
 }
 
 #[derive(Deserialize)]
