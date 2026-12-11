@@ -225,7 +225,10 @@ catégorie.
   machine partagée.
 
 - Corbeille : `DELETE` d'une tâche ou d'un événement les met à la corbeille
-  (`trashed_at`), 30 jours avant purge par le worker. « Supprimer pour de bon »
+  (`trashed_at`), purgée par le planificateur après `trash_days` (30 par défaut,
+  réglable via `/api/defaults`). Tâches retirées et terminées sortent des listes
+  après leur délai (`retired_task_days` 3 jours, `done_task_days` 1 jour), les événements passés
+  non décidés sont archivés après `past_event_days` (jamais supprimés). « Supprimer pour de bon »
   efface les lignes manuelles ; une ligne synchronisée garde une pierre
   tombale (`purged = 1`) sinon la synchro la recréerait. La synchro n'écrit
   jamais `trashed_at`, `decided_at`, `archived`, `purged`, `hidden`. Règles

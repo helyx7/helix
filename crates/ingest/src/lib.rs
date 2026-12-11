@@ -476,7 +476,7 @@ impl Engine {
                     .await?;
                 reminders::skip_missed_all_day_reminder(
                     &self.pool,
-                    self.notifier.timezone(),
+                    &self.notifier,
                     Some(id),
                     event_id,
                     start_utc,
@@ -508,7 +508,7 @@ impl Engine {
                 if created_task.rows_affected() == 1 {
                     reminders::skip_new_task_reminders(
                         &self.pool,
-                        self.notifier.timezone(),
+                        &self.notifier,
                         Some(id),
                         created_task.last_insert_rowid(),
                         due_utc,

@@ -302,19 +302,21 @@ pub async fn enqueue_due_reminders_at(
 /// ones `enqueue_due_reminders_at` builds, so it never queues them.
 pub async fn skip_new_task_reminders(
     pool: &SqlitePool,
-    tz: Tz,
+    notifier: &Notifier,
     item_id: Option<i64>,
     task_id: i64,
     due: DateTime<Utc>,
     all_day: bool,
     now: DateTime<Utc>,
 ) -> Result<usize> {
+    let tz = notifier.timezone();
+    let morning = notifier.settings().morning_hour.clamp(0, 23) as u32;
     let today = now.with_timezone(&tz).date_naive();
     let days = (due.with_timezone(&tz).date_naive() - today).num_days();
     let mut missed: Vec<(&str, String)> = Vec::new();
     if due < now {
         missed.push(("overdue", overdue_key(task_id, due)));
-    } else if all_day && days == 0 && now.with_timezone(&tz).hour() >= ALL_DAY_REMINDER_HOUR {
+    } else if all_day && days == 0 && now.with_timezone(&tz).hour() >= morning {
         missed.push(("reminder", format!("task:{task_id}:{}:0", due.date_naive())));
     }
     let mut created = 0usize;
@@ -420,17 +422,19 @@ pub async fn enqueue_health_alerts(
 /// left alone.
 pub async fn skip_missed_all_day_reminder(
     pool: &SqlitePool,
-    tz: Tz,
+    notifier: &Notifier,
     item_id: Option<i64>,
     event_id: i64,
     start: DateTime<Utc>,
     reminder_minutes: Option<i64>,
     now: DateTime<Utc>,
 ) -> Result<usize> {
+    let tz = notifier.timezone();
+    let morning = notifier.settings().morning_hour.clamp(0, 23) as u32;
     let local_now = now.with_timezone(&tz);
     if reminder_minutes.is_some()
         || start.with_timezone(&tz).date_naive() != local_now.date_naive()
-        || local_now.hour() < ALL_DAY_REMINDER_HOUR
+        || local_now.hour() < morning
     {
         return Ok(0);
     }
@@ -904,13 +908,11 @@ pub async fn send_digest_now(
     Ok(Some(send_now(pool, notifier, "digest", &notice).await?))
 }
 
-/// All-day events are announced this morning (local time) of their day.
-const ALL_DAY_REMINDER_HOUR: u32 = 7;
-
 /// One push per event occurrence, inside the window `[remind time, start)`:
 /// timed events `reminder_minutes` before (default
 /// `EVENT_REMINDER_LEAD_MINUTES`), all-day events at 07:00 on the day (or
-/// `reminder_minutes` before midnight when set). Recurring events are expanded
+/// `reminder_minutes` before midnight when set; the hour is `morning_hour`, 07:00
+/// by default). Recurring events are expanded
 /// (RRULE), hidden ones skipped. A deploy never floods (only occurrences whose
 /// window is open now) and a started event gets nothing: the row expires at
 /// the start (all-day: end of the day). Key `event:<id>:<start>:<lead>`.
@@ -921,6 +923,8 @@ pub async fn enqueue_event_reminders_at(
     now: DateTime<Utc>,
 ) -> Result<usize> {
     let tz = notifier.timezone();
+    // The all-day reminder hour is a setting (default 07:00).
+    let morning = notifier.settings().morning_hour.clamp(0, 23) as u32;
     let rows: Vec<EventReminderRow> = sqlx::query_as(
         "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day, e.reminder_minutes,
                 coalesce(NULLIF(e.description, ''), i.body_md) AS description, e.exdates
@@ -972,7 +976,7 @@ pub async fn enqueue_event_reminders_at(
                 let end = at(day.succ_opt().unwrap_or(day), 0);
                 let remind = match row.reminder_minutes {
                     Some(m) => at(day, 0) - Duration::minutes(m),
-                    None => at(day, ALL_DAY_REMINDER_HOUR),
+                    None => at(day, morning),
                 };
                 (remind, end)
             } else {
@@ -1077,9 +1081,6 @@ pub async fn run_cycle(
     }
     if let Err(e) = enqueue_event_reminders(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue event reminders failed: {e}");
-    }
-    if let Err(e) = helix_core::trash::purge_expired(pool).await {
-        tracing::warn!("trash purge failed: {e}");
     }
     if let Err(e) = enqueue_daily_digest(pool, notifier, base_url, Utc::now()).await {
         tracing::warn!("enqueue digest failed: {e}");
@@ -1381,7 +1382,7 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap();
-        skip_new_task_reminders(pool, notifier.timezone(), None, id, due, true, now)
+        skip_new_task_reminders(pool, notifier, None, id, due, true, now)
             .await
             .unwrap()
     }
@@ -1550,7 +1551,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(
-            skip_missed_all_day_reminder(&pool, tz, None, id, midnight, None, now)
+            skip_missed_all_day_reminder(&pool, &notifier, None, id, midnight, None, now)
                 .await
                 .unwrap(),
             1
@@ -1586,7 +1587,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(
-            skip_missed_all_day_reminder(&pool, tz, None, id, midnight, None, early)
+            skip_missed_all_day_reminder(&pool, &notifier, None, id, midnight, None, early)
                 .await
                 .unwrap(),
             0
@@ -1601,6 +1602,46 @@ mod tests {
                 .unwrap(),
             1,
             "07:05: the morning push is still due"
+        );
+    }
+
+    #[tokio::test]
+    async fn morning_reminder_hour_is_a_setting() {
+        use chrono::TimeZone;
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        let mut settings = notifier.settings();
+        settings.morning_hour = 8;
+        notifier.apply_settings(&settings);
+        let midnight = tz
+            .with_ymd_and_hms(2026, 12, 10, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        sqlx::query(
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', ?, 1)",
+        )
+        .bind(midnight.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let at = |h: u32, m: u32| {
+            tz.with_ymd_and_hms(2026, 12, 10, h, m, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at(7, 30))
+                .await
+                .unwrap(),
+            0,
+            "07:30 is before the 08:00 setting"
+        );
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at(8, 5))
+                .await
+                .unwrap(),
+            1
         );
     }
 

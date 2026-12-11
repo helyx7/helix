@@ -342,7 +342,24 @@ pub struct TaskQuery {
     recent_done: bool,
 }
 
-fn status_filter(q: &TaskQuery) -> Result<String, AppError> {
+/// Windows (hours) for done and retired tasks in the lists, from the settings (#54).
+#[derive(Clone, Copy)]
+pub(crate) struct RecentWindows {
+    pub done_hours: i64,
+    pub retired_hours: i64,
+}
+
+async fn recent_windows(state: &AppState) -> Result<RecentWindows, AppError> {
+    let c = helix_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(RecentWindows {
+        done_hours: c.done_task_days * 24,
+        retired_hours: c.retired_task_days * 24,
+    })
+}
+
+fn status_filter(q: &TaskQuery, w: RecentWindows) -> Result<String, AppError> {
     if let Some(view) = q.view.as_deref() {
         return Ok(match view {
             "active" => format!("status IN ('open', 'late') AND {NOT_SNOOZED}"),
@@ -352,10 +369,12 @@ fn status_filter(q: &TaskQuery) -> Result<String, AppError> {
             "done" => "status = 'done'".into(),
             "dismissed" => "status = 'dismissed'".into(),
             "history" => "status IN ('done', 'dismissed')".into(),
-            // With recent_done, done tasks older than the window stay in the Corbeille.
+            // With recent_done, done and retired tasks past their window go to the Corbeille.
             "all" if q.recent_done => format!(
-                "(status <> 'done' OR julianday(done_at) >= julianday('now', '-{} hours'))",
-                helix_core::trash::RECENT_DONE_HOURS
+                "(status NOT IN ('done', 'dismissed')
+                  OR (status = 'done' AND julianday(done_at) >= julianday('now', '-{} hours'))
+                  OR (status = 'dismissed' AND julianday(dismissed_at) >= julianday('now', '-{} hours')))",
+                w.done_hours, w.retired_hours
             ),
             "all" => "1 = 1".into(),
             _ => return Err(AppError::bad("filtre de tâches invalide")),
@@ -398,14 +417,15 @@ pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<TaskQuery>,
 ) -> Result<Json<Vec<TaskView>>, AppError> {
+    let windows = recent_windows(&state).await?;
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("{TASK_SELECT} WHERE "));
     qb.push("trashed_at IS NULL AND purged = 0 AND ((")
-        .push(status_filter(&q)?)
+        .push(status_filter(&q, windows)?)
         .push(")");
     if q.recent_done {
         qb.push(format!(
             " OR (status = 'done' AND julianday(done_at) >= julianday('now', '-{} hours'))",
-            helix_core::trash::RECENT_DONE_HOURS
+            windows.done_hours
         ));
     }
     qb.push(")");

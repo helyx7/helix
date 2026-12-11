@@ -7,6 +7,7 @@
 //! `trashed_at`, `decided_at`, `archived`, `purged` or `hidden`.
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
 /// Trashed rows older than this are deleted for good by the worker.
@@ -59,12 +60,12 @@ async fn cancel_pending(pool: &SqlitePool, prefix: &str, id: i64) -> Result<()> 
 }
 
 /// May the API delete this row for good? Only what the Corbeille shows: trashed
-/// rows, archived events and done tasks. `None` when the row does not exist
-/// (or is already a tombstone) or the kind is unknown.
+/// rows, archived events, done and retired tasks. `None` when the row does not
+/// exist (or is already a tombstone) or the kind is unknown.
 pub async fn can_delete_for_good(pool: &SqlitePool, kind: &str, id: i64) -> Result<Option<bool>> {
     let row: Option<(i64,)> = match kind {
         "task" => sqlx::query_as(
-            "SELECT (trashed_at IS NOT NULL OR status = 'done') FROM tasks WHERE id = ? AND purged = 0",
+            "SELECT (trashed_at IS NOT NULL OR status IN ('done', 'dismissed')) FROM tasks WHERE id = ? AND purged = 0",
         )
         .bind(id)
         .fetch_optional(pool)
@@ -140,9 +141,14 @@ pub async fn empty(pool: &SqlitePool) -> Result<usize> {
 
 /// Worker tick: trash older than [`PURGE_DAYS`] goes for good.
 pub async fn purge_expired(pool: &SqlitePool) -> Result<usize> {
+    purge_expired_after(pool, PURGE_DAYS).await
+}
+
+/// Trash older than `days` goes for good (the setting `trash_days`, #54).
+pub async fn purge_expired_after(pool: &SqlitePool, days: i64) -> Result<usize> {
     purge_older_than(
         pool,
-        &format!("julianday(trashed_at) < julianday('now', '-{PURGE_DAYS} days')"),
+        &format!("julianday(trashed_at) < julianday('now', '-{days} days')"),
     )
     .await
 }
@@ -166,4 +172,113 @@ async fn purge_older_than(pool: &SqlitePool, cond: &str) -> Result<usize> {
         count += delete_event_for_good(pool, id).await? as usize;
     }
     Ok(count)
+}
+
+/// Auto-archive (#23): past events that ended more than `days` ago and were
+/// never decided go to the Corbeille › Archivés, restorable. Recurring events,
+/// events already linked to a task and hidden ones are left alone.
+pub async fn archive_past_events(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+    days: i64,
+) -> Result<usize> {
+    let cutoff = now - chrono::Duration::days(days);
+    let ids: Vec<(i64,)> = sqlx::query_as(&format!(
+        "SELECT e.id FROM events e WHERE {PAST_EVENT_FILTER}"
+    ))
+    .bind(cutoff.to_rfc3339())
+    .bind("0001-01-01T00:00:00+00:00")
+    .fetch_all(pool)
+    .await?;
+    for (id,) in &ids {
+        sqlx::query("UPDATE events SET archived = 1, decided_at = ? WHERE id = ?")
+            .bind(now.to_rfc3339())
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(ids.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    async fn pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn only_old_undecided_one_off_events_are_archived() {
+        let pool = pool().await;
+        let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+        let ago = |d: i64| (now - chrono::Duration::days(d)).to_rfc3339();
+        for (uid, end, rrule) in [
+            ("old", ago(3), None),
+            ("recent", ago(1), None),
+            ("series", ago(3), Some("FREQ=WEEKLY")),
+        ] {
+            sqlx::query(
+                "INSERT INTO events (uid, title, start_at, end_at, rrule) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(uid)
+            .bind(uid)
+            .bind(ago(3))
+            .bind(end)
+            .bind(rrule)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO events (uid, title, start_at, end_at) VALUES ('linked', 'L', ?, ?)",
+        )
+        .bind(ago(3))
+        .bind(ago(3))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO tasks (title, event_id) VALUES ('Préparer', (SELECT id FROM events WHERE uid = 'linked'))")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(archive_past_events(&pool, now, 2).await.unwrap(), 1);
+        let archived: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events WHERE archived = 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(archived, vec![("old".to_string(),)]);
+        // Second run: nothing new.
+        assert_eq!(archive_past_events(&pool, now, 2).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn trash_waits_the_configured_days() {
+        let pool = pool().await;
+        for (title, days) in [("ancienne", 40), ("récente", 10)] {
+            sqlx::query(
+                "INSERT INTO tasks (title, origin, trashed_at) VALUES (?, 'manual',
+                 strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?))",
+            )
+            .bind(title)
+            .bind(format!("-{days} days"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(purge_expired_after(&pool, 30).await.unwrap(), 1);
+        let left: Vec<(String,)> = sqlx::query_as("SELECT title FROM tasks")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, vec![("récente".to_string(),)]);
+    }
 }

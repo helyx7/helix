@@ -18,6 +18,7 @@ pub struct Config {
     pub sources: SourcesConfig,
     pub enrichment: EnrichmentConfig,
     pub update: UpdateConfig,
+    pub cleanup: crate::cleanup::CleanupSettings,
 }
 
 /// Where the automatic update writes its last result. The file lives in a
@@ -115,11 +116,14 @@ pub struct NotificationsConfig {
     pub digest_enabled: bool,
     /// "HH:MM" local time of the daily digest.
     pub digest_time: String,
+    /// Hour (0-23, local) of the all-day morning reminder (07:00 by default).
+    pub morning_hour: i64,
 }
 
 impl Default for NotificationsConfig {
     fn default() -> Self {
         Self {
+            morning_hour: 7,
             desktop: true,
             ntfy_url: "https://ntfy.sh".into(),
             ntfy_topic: String::new(),
@@ -320,6 +324,12 @@ pub struct NotificationSettings {
     pub digest_enabled: bool,
     pub digest_time: String,
     pub ntfy_actions: bool,
+    #[serde(default = "default_morning_hour")]
+    pub morning_hour: i64,
+}
+
+fn default_morning_hour() -> i64 {
+    7
 }
 
 /// A partial update, as sent by `PUT /api/notifications/settings`.
@@ -334,6 +344,7 @@ pub struct NotificationSettingsPatch {
     pub digest_enabled: Option<bool>,
     pub digest_time: Option<String>,
     pub ntfy_actions: Option<bool>,
+    pub morning_hour: Option<i64>,
 }
 
 impl NotificationSettings {
@@ -349,6 +360,7 @@ impl NotificationSettings {
             digest_enabled: cfg.digest_enabled,
             digest_time: cfg.digest_time.trim().to_string(),
             ntfy_actions: cfg.ntfy_actions,
+            morning_hour: cfg.morning_hour,
         }
     }
 
@@ -366,6 +378,7 @@ impl NotificationSettings {
         cfg.digest_enabled = self.digest_enabled;
         cfg.digest_time = self.digest_time.clone();
         cfg.ntfy_actions = self.ntfy_actions;
+        cfg.morning_hour = self.morning_hour;
     }
 
     /// Apply a patch and validate the result. Errors are French, user-facing.
@@ -397,6 +410,9 @@ impl NotificationSettings {
         if let Some(v) = patch.ntfy_actions {
             next.ntfy_actions = v;
         }
+        if let Some(v) = patch.morning_hour {
+            next.morning_hour = v;
+        }
         next.validate()?;
         Ok(next)
     }
@@ -413,6 +429,9 @@ impl NotificationSettings {
         }
         if parse_hhmm(&self.digest_time).is_none() {
             return Err("heure du résumé quotidien invalide (format HH:MM)".into());
+        }
+        if !(0..=23).contains(&self.morning_hour) {
+            return Err("heure du rappel du matin : entre 0 et 23".into());
         }
         if self.lead_days.len() > 10 {
             return Err("10 rappels au maximum avant une échéance".into());

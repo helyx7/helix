@@ -10,6 +10,8 @@ use std::sync::Arc;
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 /// How often the health report is checked for problems that last (#28).
 const HEALTH_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How often the retention rules run.
+const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Run forever. `run_on_start` syncs once shortly after boot.
 pub async fn run(engine: Arc<Engine>, run_on_start: bool) {
@@ -26,6 +28,7 @@ pub async fn run(engine: Arc<Engine>, run_on_start: bool) {
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_health: Option<std::time::Instant> = None;
+    let mut last_cleanup: Option<std::time::Instant> = None;
     loop {
         tick.tick().await;
         match schedule::status(&engine.pool, &engine.cfg.sync, tz).await {
@@ -36,6 +39,10 @@ pub async fn run(engine: Arc<Engine>, run_on_start: bool) {
         if last_health.is_none_or(|at| at.elapsed() >= HEALTH_EVERY) {
             last_health = Some(std::time::Instant::now());
             health_alerts(&engine).await;
+        }
+        if last_cleanup.is_none_or(|at| at.elapsed() >= CLEANUP_EVERY) {
+            last_cleanup = Some(std::time::Instant::now());
+            cleanup_pass(&engine).await;
         }
     }
 }
@@ -53,6 +60,29 @@ async fn health_alerts(engine: &Engine) {
     .await
     {
         tracing::warn!("health alerts: {e}");
+    }
+}
+
+/// Retention rules (#22, #23, #54): trash past its days is deleted for good,
+/// undecided past events are archived. Both use the saved cleanup settings.
+pub async fn cleanup_pass(engine: &Engine) {
+    let now = Utc::now();
+    let settings = match helix_core::cleanup::load(&engine.pool, &engine.cfg.cleanup).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("cleanup settings: {e}");
+            return;
+        }
+    };
+    if let Err(e) = helix_core::trash::purge_expired_after(&engine.pool, settings.trash_days).await
+    {
+        tracing::warn!("trash purge failed: {e}");
+    }
+    match helix_core::trash::archive_past_events(&engine.pool, now, settings.past_event_days).await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("{n} événement(s) passé(s) archivé(s)"),
+        Err(e) => tracing::warn!("archive past events failed: {e}"),
     }
 }
 
