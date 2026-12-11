@@ -31,8 +31,24 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o helix -g helix -m 750 "$DATA/data"
   # The hub writes config.toml on first run; create it helix-owned so that works.
   [ -e "$CONF" ] || sudo install -m600 -o helix -g helix /dev/null "$CONF"
+  # Secrets (#33): config.toml 640 helix, data/ 750, secrets/ root:helix 750 with root:helix 640 files.
+  # The hub reads them, it never writes there. Values are never printed.
+  sudo install -d -o root -g helix -m 750 "$DATA/secrets"
+  sudo chown helix:helix "$CONF" && sudo chmod 640 "$CONF"
+  sudo chmod 750 "$DATA/data"
+  for f in ntfy.env calendar.env; do
+    [ -e "$DATA/secrets/$f" ] && sudo chown root:helix "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
+  done
+  # Fail loudly if the hub user cannot read what it needs: a silent failure here
+  # would only show up as a broken calendar feed or missing notifications later.
+  sudo runuser -u helix -- test -r "$CONF" || { echo "!! helix ne peut pas lire $CONF (droits à corriger)" >&2; exit 1; }
+  for f in ntfy.env calendar.env; do
+    [ -e "$DATA/secrets/$f" ] || continue
+    sudo runuser -u helix -- test -r "$DATA/secrets/$f" || { echo "!! helix ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
+  done
   sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
+  sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helix/calendar-token.sh
   sudo install -Dm755 scripts/backup.sh /usr/local/lib/helix/backup.sh
   sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helix/self-update.sh
   sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helix/backup-status.sh

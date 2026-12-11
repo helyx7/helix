@@ -203,6 +203,18 @@ fn clear_cookie() -> String {
     "helix_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0".into()
 }
 
+/// Request path as it may appear in logs: the calendar token of `/cal/<token>/…`
+/// is replaced, so a log line never reveals the feed URL.
+fn log_path(path: &str) -> String {
+    match path.strip_prefix("/cal/") {
+        Some(rest) => match rest.split_once('/') {
+            Some((_, tail)) => format!("/cal/***/{tail}"),
+            None => "/cal/***".into(),
+        },
+        None => path.to_string(),
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/", get(index))
@@ -300,7 +312,16 @@ pub fn router(state: AppState) -> Router {
     public
         .merge(protected)
         .with_state(state)
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &Request<Body>| {
+                tracing::debug_span!(
+                    "request",
+                    method = %req.method(),
+                    path = %log_path(req.uri().path()),
+                    version = ?req.version(),
+                )
+            }),
+        )
 }
 
 async fn auth_mw(
@@ -1867,6 +1888,14 @@ async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_paths_hide_the_calendar_token() {
+        assert_eq!(log_path("/cal/s3cr3t/helix.ics"), "/cal/***/helix.ics");
+        assert_eq!(log_path("/cal/s3cr3t"), "/cal/***");
+        assert_eq!(log_path("/api/items"), "/api/items");
+        assert!(!log_path("/cal/s3cr3t/helix.ics").contains("s3cr3t"));
+    }
 
     #[test]
     fn constant_time_eq_matches_only_equal_secrets() {

@@ -12,6 +12,9 @@ RESTIC_ENV="${HELIX_RESTIC_ENV:-/etc/helix/restic.env}"
 DATA="${HELIX_DATA_DIR:-/srv/helix/data}"
 CONF="${HELIX_CONFIG:-/srv/helix/config.toml}"
 EXTRA="${HELIX_OFFSITE_EXTRA:-/srv/helix/davmail}"
+# Tokens (ntfy.env, calendar.env). Only root's off-site copy takes them: they are
+# encrypted by restic, and the local backup (backup.sh) never includes them.
+SECRETS="${HELIX_SECRETS_DIR:-/srv/helix/secrets}"
 
 . "$(dirname "$0")/restic-env.sh"
 rc=0
@@ -42,6 +45,7 @@ paths=()
 add_path "$DATA/backups"
 if [ -e "$CONF" ] || [ -L "$CONF" ]; then add_path "$CONF"; fi
 if [ -e "$EXTRA" ] || [ -L "$EXTRA" ]; then add_path "$EXTRA"; fi
+if [ -e "$SECRETS" ] || [ -L "$SECRETS" ]; then add_path "$SECRETS"; fi
 restic backup "${paths[@]}"
 # Retention deletes snapshots. With an append-only target (recommended, see
 # docs/SERVER.md) the writer cannot delete: set HELIX_OFFSITE_PRUNE=no in restic.env

@@ -138,6 +138,10 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
     if let Some(p) = port {
         cfg.server.port = p;
     }
+    // Tokens still in config.toml keep working; say so once, never with the value (#33).
+    for warning in cfg.secret_warnings() {
+        tracing::warn!("{warning}");
+    }
     let addr = cfg.bind_addr();
     let state = helix_server::build_state(cfg.clone()).await?;
 

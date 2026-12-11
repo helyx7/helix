@@ -19,6 +19,29 @@ pub struct Config {
     pub enrichment: EnrichmentConfig,
     pub update: UpdateConfig,
     pub cleanup: crate::cleanup::CleanupSettings,
+    /// Where each secret was found at load time. Never written to config.toml.
+    #[serde(skip)]
+    pub secret_sources: SecretSources,
+}
+
+/// Where a secret value comes from, strongest first (#33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SecretSource {
+    /// No value at all.
+    #[default]
+    Missing,
+    /// Process environment (systemd `EnvironmentFile`).
+    Env,
+    /// A file in the secrets directory next to config.toml.
+    File,
+    /// Still in config.toml (legacy, still honoured).
+    Config,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SecretSources {
+    pub ntfy_token: SecretSource,
+    pub calendar_token: SecretSource,
 }
 
 /// Where the automatic update writes its last result. The file lives in a
@@ -95,7 +118,7 @@ impl Default for PathsConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationsConfig {
     pub desktop: bool,
@@ -118,6 +141,34 @@ pub struct NotificationsConfig {
     pub digest_time: String,
     /// Hour (0-23, local) of the all-day morning reminder (07:00 by default).
     pub morning_hour: i64,
+}
+
+/// A secret never shows in Debug output (logs, panics, test failures).
+fn redacted(value: &str) -> &'static str {
+    if value.trim().is_empty() {
+        "<vide>"
+    } else {
+        "<masqué>"
+    }
+}
+
+impl std::fmt::Debug for NotificationsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotificationsConfig")
+            .field("desktop", &self.desktop)
+            .field("ntfy_url", &self.ntfy_url)
+            .field("ntfy_topic", &self.ntfy_topic)
+            .field("ntfy_token", &redacted(&self.ntfy_token))
+            .field("quiet_start", &self.quiet_start)
+            .field("quiet_end", &self.quiet_end)
+            .field("lead_days", &self.lead_days)
+            .field("ntfy_enabled", &self.ntfy_enabled)
+            .field("ntfy_actions", &self.ntfy_actions)
+            .field("digest_enabled", &self.digest_enabled)
+            .field("digest_time", &self.digest_time)
+            .field("morning_hour", &self.morning_hour)
+            .finish()
+    }
 }
 
 impl Default for NotificationsConfig {
@@ -168,12 +219,21 @@ pub fn clamp_sync_interval(minutes: i64) -> i64 {
     minutes.clamp(SYNC_INTERVAL_MIN, SYNC_INTERVAL_MAX)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CalendarConfig {
     pub timezone: String,
     /// Secret used in the read-only ICS feed URL.
     pub token: String,
+}
+
+impl std::fmt::Debug for CalendarConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CalendarConfig")
+            .field("timezone", &self.timezone)
+            .field("token", &redacted(&self.token))
+            .finish()
+    }
 }
 
 impl Default for CalendarConfig {
@@ -221,8 +281,17 @@ impl Config {
         // applying environment overrides. Environment is runtime-only: a dev
         // server started with HELIX_PORT=8790 must never rewrite the real
         // config and move the systemd service to another port.
+        let files = read_secret_files(&Self::secrets_dir());
+        let calendar_elsewhere = secret_value("HELIX_CALENDAR_TOKEN", &files.values).is_some();
         let mut needs_save = !exists;
-        if cfg.calendar.token.is_empty() {
+        // A secrets file that exists but cannot be read is not "no token": the token may
+        // be in it. Generating one here would give the calendar a second, unknown URL.
+        if !files.broken.is_empty() {
+            tracing::error!(
+                "fichier de secrets illisible ou vide ({}) : aucun jeton généré, config.toml inchangé",
+                files.broken.join(", ")
+            );
+        } else if cfg.calendar.token.is_empty() && !calendar_elsewhere {
             cfg.calendar.token = random_hex(24);
             needs_save = true;
         }
@@ -231,7 +300,76 @@ impl Config {
         }
 
         cfg.apply_env();
+        cfg.apply_secrets(&files.values);
         Ok(cfg)
+    }
+
+    /// Directory of the secret files (`ntfy.env`, `calendar.env`): `HELIX_SECRETS_DIR`,
+    /// else `secrets/` next to config.toml (`/srv/helix/secrets` on the server).
+    pub fn secrets_dir() -> PathBuf {
+        if let Ok(p) = std::env::var("HELIX_SECRETS_DIR") {
+            return PathBuf::from(p);
+        }
+        Self::config_path()
+            .parent()
+            .map(|p| p.join("secrets"))
+            .unwrap_or_else(|| PathBuf::from("secrets"))
+    }
+
+    /// Secrets come from the environment, then the secrets directory, then
+    /// (legacy) config.toml. The values are never logged.
+    fn apply_secrets(&mut self, files: &std::collections::HashMap<String, String>) {
+        fn pick(
+            key: &str,
+            files: &std::collections::HashMap<String, String>,
+            target: &mut String,
+        ) -> SecretSource {
+            if let Some(v) = std::env::var(key).ok().filter(|v| !v.trim().is_empty()) {
+                *target = v;
+                SecretSource::Env
+            } else if let Some(v) = files.get(key) {
+                *target = v.clone();
+                SecretSource::File
+            } else if !target.trim().is_empty() {
+                SecretSource::Config
+            } else {
+                SecretSource::Missing
+            }
+        }
+        self.secret_sources = SecretSources {
+            ntfy_token: pick(
+                "HELIX_NTFY_TOKEN",
+                files,
+                &mut self.notifications.ntfy_token,
+            ),
+            calendar_token: pick("HELIX_CALENDAR_TOKEN", files, &mut self.calendar.token),
+        };
+    }
+
+    /// One French line per secret still stored in config.toml. Never contains a value.
+    pub fn secret_warnings(&self) -> Vec<String> {
+        let dir = Self::secrets_dir();
+        let mut out = Vec::new();
+        for (name, source, file) in [
+            (
+                "notifications.ntfy_token",
+                self.secret_sources.ntfy_token,
+                "ntfy.env",
+            ),
+            (
+                "calendar.token",
+                self.secret_sources.calendar_token,
+                "calendar.env",
+            ),
+        ] {
+            if source == SecretSource::Config {
+                out.push(format!(
+                    "{name} est encore dans config.toml : déplace-le dans {} (voir docs/SERVER.md)",
+                    dir.join(file).display()
+                ));
+            }
+        }
+        out
     }
 
     fn apply_env(&mut self) {
@@ -255,9 +393,6 @@ impl Config {
         }
         if let Ok(v) = std::env::var("HELIX_NTFY_TOPIC") {
             self.notifications.ntfy_topic = v;
-        }
-        if let Ok(v) = std::env::var("HELIX_NTFY_TOKEN") {
-            self.notifications.ntfy_token = v;
         }
         if let Ok(v) = std::env::var("HELIX_SECURE_COOKIES") {
             self.server.secure_cookies = matches!(v.as_str(), "1" | "true" | "yes");
@@ -455,6 +590,60 @@ pub fn parse_hhmm(s: &str) -> Option<chrono::NaiveTime> {
     chrono::NaiveTime::parse_from_str(s.trim(), "%H:%M").ok()
 }
 
+/// A secret from the process environment or the secrets files (not config.toml).
+fn secret_value(key: &str, files: &std::collections::HashMap<String, String>) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| files.get(key).cloned())
+}
+
+/// Secrets read from the files: values, and the names of files that exist but
+/// are unreadable, empty or hold no `KEY=VALUE` line.
+#[derive(Default)]
+struct SecretFiles {
+    values: std::collections::HashMap<String, String>,
+    broken: Vec<&'static str>,
+}
+
+/// `KEY=VALUE` lines of `ntfy.env` and `calendar.env` (the files systemd
+/// loads too), so a command run by hand sees the same secrets as the service.
+/// A missing file is fine; one that is there but cannot be used is reported.
+fn read_secret_files(dir: &Path) -> SecretFiles {
+    let mut out = SecretFiles::default();
+    for name in ["ntfy.env", "calendar.env"] {
+        let text = match fs::read_to_string(dir.join(name)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                out.broken.push(name);
+                continue;
+            }
+        };
+        let has_setting = text
+            .lines()
+            .map(str::trim)
+            .any(|l| !l.is_empty() && !l.starts_with('#') && l.contains('='));
+        if !has_setting {
+            out.broken.push(name);
+        }
+        for line in text.lines() {
+            let Some((key, value)) = line.trim().split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            if !matches!(key, "HELIX_NTFY_TOKEN" | "HELIX_CALENDAR_TOKEN") {
+                continue;
+            }
+            let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+            if !value.is_empty() {
+                out.values.insert(key.to_string(), value.to_string());
+            }
+        }
+    }
+    out
+}
+
 pub fn random_hex(bytes: usize) -> String {
     use rand::RngCore;
     let mut buf = vec![0u8; bytes];
@@ -529,5 +718,142 @@ mod tests {
             })
             .unwrap();
         assert!(no_quiet.quiet_start.is_empty());
+    }
+
+    // Config::load reads process-wide environment variables: keep these tests in one place, one at a time.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("helix-secrets-{name}-{}", random_hex(4)));
+        fs::create_dir_all(dir.join("secrets")).unwrap();
+        dir
+    }
+
+    fn clear_env() {
+        for k in [
+            "HELIX_NTFY_TOKEN",
+            "HELIX_CALENDAR_TOKEN",
+            "HELIX_SECRETS_DIR",
+        ] {
+            unsafe { std::env::remove_var(k) };
+        }
+    }
+
+    #[test]
+    fn broken_secret_file_generates_no_token_and_leaves_config_alone() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let before = "[server]\nport = 8787\n";
+        for case in ["empty", "unparseable", "unreadable"] {
+            let dir = scratch(case);
+            let conf = dir.join("config.toml");
+            fs::write(&conf, before).unwrap();
+            let secret = dir.join("secrets/calendar.env");
+            match case {
+                "empty" => fs::write(&secret, "").unwrap(),
+                "unparseable" => fs::write(&secret, "this is not a setting\n").unwrap(),
+                // A directory cannot be read as text: the file is there but unreadable.
+                _ => fs::create_dir(&secret).unwrap(),
+            }
+            unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+            let cfg = Config::load().unwrap();
+            assert!(cfg.calendar.token.is_empty(), "{case}: no token generated");
+            assert_eq!(
+                fs::read_to_string(&conf).unwrap(),
+                before,
+                "{case}: config.toml unchanged"
+            );
+            let _ = fs::remove_dir_all(dir);
+        }
+        unsafe { std::env::remove_var("HELIX_CONFIG") };
+    }
+
+    #[test]
+    fn secrets_come_from_env_then_files_then_config_and_are_never_saved() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = scratch("load");
+        let conf = dir.join("config.toml");
+        unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+
+        // Legacy: tokens still in config.toml are used, and reported without their value.
+        fs::write(
+            &conf,
+            "[notifications]\nntfy_token = \"tk_legacy\"\n[calendar]\ntoken = \"cal_legacy\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load().unwrap();
+        assert_eq!(cfg.notifications.ntfy_token, "tk_legacy");
+        assert_eq!(cfg.secret_sources.ntfy_token, SecretSource::Config);
+        assert_eq!(cfg.secret_sources.calendar_token, SecretSource::Config);
+        let warnings = cfg.secret_warnings();
+        assert_eq!(warnings.len(), 2);
+        assert!(
+            warnings
+                .iter()
+                .all(|w| !w.contains("tk_legacy") && !w.contains("cal_legacy"))
+        );
+
+        // A secrets file wins over config.toml; the config file keeps no copy of it.
+        fs::write(dir.join("secrets/ntfy.env"), "HELIX_NTFY_TOKEN=tk_file\n").unwrap();
+        fs::write(
+            dir.join("secrets/calendar.env"),
+            "HELIX_CALENDAR_TOKEN=\"cal_file\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load().unwrap();
+        assert_eq!(
+            (
+                cfg.notifications.ntfy_token.as_str(),
+                cfg.calendar.token.as_str()
+            ),
+            ("tk_file", "cal_file")
+        );
+        assert_eq!(cfg.secret_sources.ntfy_token, SecretSource::File);
+        assert!(cfg.secret_warnings().is_empty());
+
+        // The environment wins over the file.
+        unsafe { std::env::set_var("HELIX_NTFY_TOKEN", "tk_env") };
+        let cfg = Config::load().unwrap();
+        assert_eq!(cfg.notifications.ntfy_token, "tk_env");
+        assert_eq!(cfg.secret_sources.ntfy_token, SecretSource::Env);
+
+        // Debug output hides both tokens.
+        let shown = format!("{cfg:?}");
+        for secret in ["tk_env", "tk_file", "tk_legacy", "cal_file", "cal_legacy"] {
+            assert!(!shown.contains(secret), "{secret} leaked in Debug");
+        }
+        assert!(shown.contains("<masqué>"));
+        clear_env();
+
+        // Nothing configured: a calendar token is generated into config.toml; with a
+        // secrets file present none is generated and none is written.
+        let fresh = scratch("fresh");
+        unsafe { std::env::set_var("HELIX_CONFIG", fresh.join("config.toml")) };
+        let cfg = Config::load().unwrap();
+        assert_eq!(cfg.calendar.token.len(), 48);
+        assert!(
+            fs::read_to_string(fresh.join("config.toml"))
+                .unwrap()
+                .contains(&cfg.calendar.token)
+        );
+        let outside = scratch("outside");
+        fs::write(
+            outside.join("secrets/calendar.env"),
+            "HELIX_CALENDAR_TOKEN=cal_only_in_file\n",
+        )
+        .unwrap();
+        unsafe { std::env::set_var("HELIX_CONFIG", outside.join("config.toml")) };
+        let cfg = Config::load().unwrap();
+        assert_eq!(cfg.calendar.token, "cal_only_in_file");
+        assert!(
+            !fs::read_to_string(outside.join("config.toml"))
+                .unwrap()
+                .contains("cal_only_in_file")
+        );
+        unsafe { std::env::remove_var("HELIX_CONFIG") };
+        for d in [dir, fresh, outside] {
+            let _ = fs::remove_dir_all(d);
+        }
     }
 }
