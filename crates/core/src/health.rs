@@ -94,6 +94,11 @@ pub struct Health {
     pub facts: Facts,
 }
 
+/// `3 envois`, `1 envoi`: French takes the singular at 0 and 1.
+fn counted(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n.abs() <= 1 { one } else { many })
+}
+
 /// Pure: the problems implied by the facts at `now`, errors first.
 pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
     let mut out = Vec::new();
@@ -147,8 +152,12 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             level: Level::Warning,
             title: "Notifications en échec".into(),
             detail: format!(
-                "{} envoi(s) ntfy échoué(s) en {FAILED_WINDOW_HOURS} h",
-                facts.failed_sends
+                "{} en {FAILED_WINDOW_HOURS} h",
+                counted(
+                    facts.failed_sends,
+                    "envoi ntfy échoué",
+                    "envois ntfy échoués"
+                )
             ),
             action: "helix notify history, puis helix notify test".into(),
         });
@@ -187,7 +196,10 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "serveur",
             level: Level::Warning,
             title: "Sauvegarde ancienne".into(),
-            detail: format!("dernière sauvegarde il y a {} jours", days.floor()),
+            detail: format!(
+                "dernière sauvegarde il y a {}",
+                counted(days.floor() as i64, "jour", "jours")
+            ),
             action: "scripts/backup.sh, puis copie hors site".into(),
         }),
         Some(_) => {}
@@ -199,8 +211,13 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             level: Level::Warning,
             title: "Migrations de base en attente".into(),
             detail: format!(
-                "{} migration(s) appliquée(s) sur {}",
-                facts.migrations_applied, facts.migrations_expected
+                "{} sur {}",
+                counted(
+                    facts.migrations_applied,
+                    "migration appliquée",
+                    "migrations appliquées"
+                ),
+                facts.migrations_expected
             ),
             action: "Redémarrer helix : les migrations s'appliquent au démarrage".into(),
         });
@@ -239,7 +256,10 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
     (age > UPDATE_MAX_DAYS).then(|| {
         problem(
             "Mise à jour automatique : pas de contrôle récent".into(),
-            format!("dernier contrôle il y a {} jours", age.floor()),
+            format!(
+                "dernier contrôle il y a {}",
+                counted(age.floor() as i64, "jour", "jours")
+            ),
         )
     })
 }
@@ -525,8 +545,10 @@ mod tests {
                 "server:backup",
             ]
         );
-        assert_eq!(problems[2].detail, "2 envoi(s) ntfy échoué(s) en 24 h");
+        assert_eq!(problems[2].detail, "2 envois ntfy échoués en 24 h");
         assert_eq!(problems[3].detail, "dernière sauvegarde il y a 10 jours");
+        f.failed_sends = 1;
+        assert_eq!(assess(&f, now())[2].detail, "1 envoi ntfy échoué en 24 h");
     }
 
     #[test]
@@ -574,7 +596,7 @@ mod tests {
         let problems = assess(&f, now());
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].id, "database:migrations");
-        assert_eq!(problems[0].detail, "17 migration(s) appliquée(s) sur 18");
+        assert_eq!(problems[0].detail, "17 migrations appliquées sur 18");
     }
 
     #[tokio::test]
