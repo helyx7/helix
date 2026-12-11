@@ -68,11 +68,13 @@ git pull --ff-only
 ./scripts/update.sh          # (ou ./scripts/install.sh system) remet les droits (config.toml 640, data/ 750, secrets/ 750)
 ./scripts/calendar-token.sh status
 ./scripts/calendar-token.sh migrate   # jeton ICS : config.toml → secrets/calendar.env, restart
-./scripts/ntfy-token.sh set           # jeton ntfy : saisie masquée → secrets/ntfy.env, restart
+./scripts/ntfy-token.sh migrate       # jeton ntfy : config.toml → secrets/ntfy.env, restart
 ```
 
-Ensuite retire à la main la ligne `ntfy_token = "…"` de `/srv/helix/config.toml`
-(`nano`), puis `systemctl restart helix`. Vérifie :
+Si le jeton ntfy n'est pas encore dans `config.toml` (installation neuve), utilise
+`./scripts/ntfy-token.sh set` (saisie masquée) à la place de `migrate`. Les deux
+écritures sont atomiques : fichier temporaire à côté de la cible, puis renommage.
+Aucun éditeur à la main sur `config.toml`. Vérifie :
 
 ```bash
 runuser -u helix -- env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data helix doctor
@@ -85,8 +87,18 @@ stat -c '%U:%G %a %n' /srv/helix/config.toml /srv/helix/data /srv/helix/secrets 
 `./scripts/calendar-token.sh rotate`, puis lis la nouvelle adresse avec `helix connect`
 et réabonne les calendriers. L'ancienne adresse répond 404 aussitôt.
 
-Les sauvegardes (`backup.sh`) copient `config.toml` mais pas `secrets/` : garde une copie
-des deux fichiers `.env` dans ton gestionnaire de mots de passe.
+`helix connect` affiche l'URL ICS en clair à l'écran : c'est le seul affichage voulu, lancé
+à la main. `GET /api/config` renvoie aussi `calendar_url` à une session connectée (point ouvert :
+à traiter). Les journaux ne l'impriment jamais : le chemin `/cal/<jeton>/…`
+y est masqué (`/cal/***/…`).
+
+Si un fichier de secrets existe mais est illisible ou vide, Helix journalise une erreur
+(sans valeur) et **ne génère aucun jeton** : `config.toml` reste inchangé. Corrige les
+droits ou le contenu du fichier, puis relance `update.sh`.
+
+Les sauvegardes locales (`backup.sh`) copient `config.toml` mais pas `secrets/`. La copie
+hors site (`offsite.sh`, root, chiffrée par restic) inclut `secrets/`. Garde quand même une
+copie des deux fichiers `.env` dans ton gestionnaire de mots de passe.
 
 ## Configuration attendue sur CT 101 (`/srv/helix/config.toml`)
 
@@ -175,7 +187,8 @@ Deux services, pour que le hub ne puisse pas effacer la copie hors site :
   (`scripts/backup.sh`). Il ne voit jamais les identifiants restic.
 - `helix-offsite.service` (root) part seulement si la copie locale a réussi
   (`OnSuccess=`). Il est le seul à lire `/etc/helix/restic.env` et lance
-  `scripts/offsite.sh`. Le hub (`helix`) ne peut donc ni lire le mot de passe
+  `scripts/offsite.sh`. Cette copie inclut `/srv/helix/secrets` (les jetons, chiffrés
+  par restic) ; la copie locale `backup.sh` ne les inclut pas. Le hub (`helix`) ne peut donc ni lire le mot de passe
   restic ni supprimer les snapshots.
 
 Sans configuration, `helix-offsite.service` garde la copie locale et le dit dans
