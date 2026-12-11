@@ -1,5 +1,5 @@
 # MAP — Helix
-Updated: 2026-12-02 (task board/agenda merged, À décider inbox, Corbeille, Obsidian deadlines; migrations up to 0012)
+Updated: 2026-12-02 (task board/agenda merged, À décider inbox, Corbeille, Obsidian deadlines; migrations up to 0019)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -18,7 +18,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/core/migrations/` — append-only schema (never edit an applied file)
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
-- `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox); `src/dashboard.html` = PWA shell
+- `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/dashboard.html` = PWA shell
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helix` binary (serve, user, source, sync, doctor, notify, connect)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`
@@ -29,6 +29,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 ## Where to change things
 - new source kind → `crates/ingest/src/sources/<kind>.rs` + `sources/mod.rs` (recipe: `docs/ADDING-A-SOURCE.md`)
 - DB schema → new `crates/core/migrations/000N_*.sql`
+- Inbox triage (#24) → `crates/server/src/inbox.rs` + `crates/core/src/inbox.rs` (statuses, auto-archive, migration 0019); UI = `viewInbox` in `assets/dashboard.js`; delay = cleanup key `read_item_days`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
