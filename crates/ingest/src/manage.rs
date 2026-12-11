@@ -288,41 +288,7 @@ pub async fn update(
     Ok(())
 }
 
-/// Host-only hint of a feed URL: `moodle.example.ch/…`.
-pub fn url_hint(url: &str) -> String {
-    let fixed = crate::sources::ics::fetch_url(url);
-    match url::Url::parse(&fixed) {
-        Ok(u) => match u.host_str() {
-            Some(host) => format!("{host}/…"),
-            None => "adresse masquée".into(),
-        },
-        Err(_) => "adresse masquée".into(),
-    }
-}
-
-/// Replace every URL in a free-text message by its host hint. Used on error
-/// texts before they are stored or returned.
-pub fn mask_urls(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let next = ["https://", "http://", "webcal://"]
-            .iter()
-            .filter_map(|p| rest.find(p))
-            .min();
-        let Some(start) = next else {
-            out.push_str(rest);
-            return out;
-        };
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        let end = tail
-            .find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '>' | ']'))
-            .unwrap_or(tail.len());
-        out.push_str(&url_hint(&tail[..end]));
-        rest = &tail[end..];
-    }
-}
+pub use helix_core::mask::{mask_urls, url_hint};
 
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {

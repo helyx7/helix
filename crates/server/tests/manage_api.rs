@@ -2291,6 +2291,18 @@ async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
     let err = &stats["imports"]["errors"][0];
     assert_eq!(err["friendly"]["code"], "folder_missing");
     assert_eq!(err["error"], "local folder does not exist: /srv/x");
+
+    // The case is read from the whole text, before the returned text is cut.
+    let long = format!("{} no space left on device", "x".repeat(2000));
+    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 minute'), 'error', ?)")
+        .bind(&long)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stats = app.ok("GET", "/api/stats", None).await;
+    let err = &stats["imports"]["errors"][0];
+    assert_eq!(err["friendly"]["code"], "disk_full");
+    assert!(err["error"].as_str().unwrap().chars().count() < 2000);
 }
 
 fn by_name_of(list: &Value, name: &str) -> Value {
