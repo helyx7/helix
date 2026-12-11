@@ -44,8 +44,29 @@ fn clean_title(raw: &str) -> Result<String, AppError> {
     })
 }
 
+/// Sort key for titles: case and accents folded, so « Étude » sorts with the E.
+fn title_key(raw: &str) -> String {
+    let mut key = String::with_capacity(raw.len());
+    for c in raw.chars().flat_map(char::to_lowercase) {
+        match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => key.push('a'),
+            'ç' => key.push('c'),
+            'è' | 'é' | 'ê' | 'ë' => key.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => key.push('i'),
+            'ñ' => key.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => key.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' => key.push('u'),
+            'ý' | 'ÿ' => key.push('y'),
+            'œ' => key.push_str("oe"),
+            'æ' => key.push_str("ae"),
+            other => key.push(other),
+        }
+    }
+    key
+}
+
 fn clean_body(raw: &str) -> Result<(), AppError> {
-    if raw.len() > MAX_BODY {
+    if raw.chars().count() > MAX_BODY {
         return Err(AppError::bad(
             "la note est trop longue (200 000 caractères)",
         ));
@@ -67,7 +88,8 @@ pub async fn list(
     let settings = load_settings(&state).await?;
     let sort = q.sort.as_deref().unwrap_or(&settings.sort);
     let order = match sort {
-        "title" => "n.pinned DESC, n.title COLLATE NOCASE ASC, n.id DESC",
+        // Titles are ordered in Rust below (accent-aware), not by SQLite's ASCII-only NOCASE.
+        "title" => "n.pinned DESC, n.id DESC",
         "updated" => "n.pinned DESC, julianday(n.updated_at) DESC, n.id DESC",
         _ => return Err(AppError::bad("tri invalide (updated ou title)")),
     };
@@ -80,7 +102,7 @@ pub async fn list(
     });
     let fts = fts.filter(|s| !s.is_empty());
     let tag = q.tag.as_deref().map(|t| t.trim().to_lowercase());
-    let notes: Vec<Note> = sqlx::query_as(&format!(
+    let mut notes: Vec<Note> = sqlx::query_as(&format!(
         "SELECT n.* FROM notes n
          WHERE (? IS NULL OR n.id IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?))
            AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(n.tags) WHERE value = ?))
@@ -92,6 +114,15 @@ pub async fn list(
     .bind(&tag)
     .fetch_all(&state.pool)
     .await?;
+    if sort == "title" {
+        notes.sort_by_cached_key(|n| {
+            (
+                std::cmp::Reverse(n.pinned),
+                title_key(&n.title),
+                std::cmp::Reverse(n.id),
+            )
+        });
+    }
     let all_tags: Vec<(String, i64)> = sqlx::query_as(
         "SELECT value, count(*) FROM notes, json_each(notes.tags) GROUP BY value ORDER BY 2 DESC, 1",
     )

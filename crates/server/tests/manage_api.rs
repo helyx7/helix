@@ -1752,3 +1752,45 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .unwrap();
     assert!(at.is_some());
 }
+
+#[tokio::test]
+async fn note_title_sort_ignores_accents_and_case() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    for title in ["Zèbre", "Étude", "alpha", "École"] {
+        app.ok(
+            "POST",
+            "/api/notes",
+            Some(json!({"title": title, "body_md": "x"})),
+        )
+        .await;
+    }
+    let list = app.ok("GET", "/api/notes?sort=title", None).await;
+    let titles: Vec<&str> = list["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["alpha", "École", "Étude", "Zèbre"]);
+}
+
+#[tokio::test]
+async fn note_body_limit_counts_characters() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // 200 000 accented letters: 400 000 bytes, but within the 200 000-character limit.
+    let at_limit = "é".repeat(200_000);
+    app.ok(
+        "POST",
+        "/api/notes",
+        Some(json!({"title": "Limite", "body_md": at_limit})),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/notes",
+        json!({"title": "Trop", "body_md": "é".repeat(200_001)}),
+    )
+    .await;
+}
