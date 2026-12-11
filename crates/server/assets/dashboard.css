@@ -1911,3 +1911,17 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .save-status.is-error { color: var(--danger); }
 .about-links { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .about-links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* ---------- Syntax coloring (#25): classes come from the server, no inline style ---------- */
+.tok-kw { color: #ff8292; font-weight: 600; }   /* mots-clés */
+.tok-str { color: #82dfad; }                      /* chaînes */
+.tok-num { color: #ffd166; }                      /* nombres, true/false/null */
+.tok-com { color: #9d878e; font-style: italic; }  /* commentaires */
+.tok-ty { color: #ffc6c6; }                       /* types, sections */
+.tok-fn { color: #ffe0a1; }                       /* appels de fonction */
+.tok-key { color: #ff9aa8; }                      /* clés JSON, YAML, TOML */
+.tok-attr { color: #bba7ad; }                     /* attributs Rust */
+.tok-var { color: #ffd166; }                      /* variables shell */
+.doc-code-colored pre { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: #0d161e; color: #e2cdd1; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-code-colored code { padding: 0; background: transparent; font: inherit; }
+.doc-code.doc-code-colored { padding: 0; border: 0; background: none; }
