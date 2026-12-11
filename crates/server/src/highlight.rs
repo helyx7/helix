@@ -256,11 +256,6 @@ fn spec_for(lang: &str) -> Option<&'static Spec> {
     })
 }
 
-/// Is this fence info string or file extension a language we color?
-pub fn supports(lang: &str) -> bool {
-    spec_for(&lang.trim().to_ascii_lowercase()).is_some()
-}
-
 struct Out {
     html: String,
     plain: String,
@@ -644,6 +639,10 @@ mod tests {
     fn unknown_language_and_huge_input_are_left_plain() {
         assert!(highlight("cobol", "x").is_none());
         assert!(highlight("rust", &"a".repeat(MAX_CHARS + 1)).is_none());
-        assert!(supports("YAML") && supports(" rs ") && !supports("html"));
+        assert!(
+            highlight("YAML", "a: 1").is_some()
+                && highlight(" rs ", "fn").is_some()
+                && highlight("html", "x").is_none()
+        );
     }
 }
