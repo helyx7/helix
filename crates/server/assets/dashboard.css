@@ -1810,4 +1810,5 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .health-problem-detail { margin: 0; color: var(--text-soft); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .health-problem-action { margin: 0; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .health-problem-action span { color: var(--text-soft); font-weight: 650; }
-.mobile-nav .health-dot { position: absolute; top: 6px; left: calc(50% + 8px); margin: 0; }
+/* Top-left of « Plus »: the trash badge keeps the top-right corner, so they never overlap. */
+.mobile-nav .health-dot { position: absolute; top: 6px; left: 8px; margin: 0; }
