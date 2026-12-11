@@ -1609,3 +1609,24 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .unwrap();
     assert!(at.is_some());
 }
+
+#[tokio::test]
+async fn calendar_feed_stays_closed_without_a_configured_token() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token.clear();
+    let state = build_state(cfg).await.unwrap();
+    let app = App {
+        state: state.clone(),
+        router: router(state),
+        cookie: String::new(),
+    };
+    // Even an empty path segment cannot match an empty configured token.
+    for uri in ["/cal//helix.ics", "/cal/x/helix.ics"] {
+        let res = app.raw("GET", uri, None, false).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}

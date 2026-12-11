@@ -1938,7 +1938,9 @@ async fn calendar_feed(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Response, AppError> {
-    if !constant_time_eq(token.as_bytes(), state.cfg.calendar.token.as_bytes()) {
+    // An empty configured token must never match (defensive: the feed stays closed).
+    let expected = state.cfg.calendar.token.as_bytes();
+    if expected.is_empty() || !constant_time_eq(token.as_bytes(), expected) {
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
