@@ -35,6 +35,12 @@ if [ -f /etc/systemd/system/helix.service ] && systemctl list-unit-files helix.s
     for f in ntfy.env calendar.env; do
       [ -e "/srv/helix/secrets/$f" ] && sudo chown root:helix "/srv/helix/secrets/$f" && sudo chmod 640 "/srv/helix/secrets/$f"
     done
+    # Fail loudly if the hub user cannot read its config or secrets (values never printed).
+    sudo runuser -u helix -- test -r /srv/helix/config.toml || { echo "!! helix ne peut pas lire /srv/helix/config.toml (droits à corriger)" >&2; exit 1; }
+    for f in ntfy.env calendar.env; do
+      [ -e "/srv/helix/secrets/$f" ] || continue
+      sudo runuser -u helix -- test -r "/srv/helix/secrets/$f" || { echo "!! helix ne peut pas lire /srv/helix/secrets/$f (droits à corriger)" >&2; exit 1; }
+    done
   fi
   sudo systemctl daemon-reload
   sudo systemctl restart helix

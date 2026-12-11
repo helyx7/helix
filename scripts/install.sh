@@ -39,6 +39,13 @@ if [ "$MODE" = "system" ]; then
   for f in ntfy.env calendar.env; do
     [ -e "$DATA/secrets/$f" ] && sudo chown root:helix "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
   done
+  # Fail loudly if the hub user cannot read what it needs: a silent failure here
+  # would only show up as a broken calendar feed or missing notifications later.
+  sudo runuser -u helix -- test -r "$CONF" || { echo "!! helix ne peut pas lire $CONF (droits à corriger)" >&2; exit 1; }
+  for f in ntfy.env calendar.env; do
+    [ -e "$DATA/secrets/$f" ] || continue
+    sudo runuser -u helix -- test -r "$DATA/secrets/$f" || { echo "!! helix ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
+  done
   sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
   sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helix/calendar-token.sh
