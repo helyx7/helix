@@ -133,7 +133,8 @@ Authentifiées (cookie) :
 | `GET /api/me`, `POST /api/logout` | identité, déconnexion |
 | `GET /api/config` | URL du calendrier, timezone, état ntfy, `sync_interval_minutes` (effectif) |
 | `GET /api/readiness` | checklist prêt / à vérifier / manquant + actions |
-| `GET /api/dashboard`, `GET /api/stats?days=` | agrégats et séries ; `past_events` et `trash` (badges) |
+| `GET /api/dashboard` | agrégats du jour ; `past_events` et `trash` (badges) |
+| `GET /api/stats` | Statistiques : tâches terminées par semaine (8), en retard, délai moyen, par catégorie ; heures de cours par module (9 semaines) ; imports par jour et source, erreurs de synchro (14 jours) ; documents et notes. Lecture seule, calculé à la demande (`crates/core/src/stats.rs`). |
 | `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
 | `GET /api/events?from=&to=` | calendrier (hors corbeille et archivés) |

@@ -14,7 +14,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - readiness: `helix doctor`; CI: `.github/workflows/ci.yml`
 
 ## Layout
-- `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness
+- `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness, `stats.rs` (Statistiques: agrégats de `GET /api/stats`, vue `viewStats` dans `dashboard.js`)
 - `crates/core/migrations/` — append-only schema (never edit an applied file)
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
