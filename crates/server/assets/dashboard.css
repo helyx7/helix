@@ -1911,3 +1911,10 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .save-status.is-error { color: var(--danger); }
 .about-links { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .about-links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* ---------- Sync errors in plain French (#28) ---------- */
+.friendly-error { display: block; }
+.friendly-error strong, .stats-error-what { color: var(--danger-text); font-weight: 650; }
+.error-detail { margin-top: 4px; }
+.error-detail summary { cursor: pointer; color: var(--muted); font-size: var(--fs-2xs); min-height: 24px; }
+.error-detail code { display: block; margin-top: 2px; padding: 6px 8px; border-radius: var(--radius-xs); background: var(--surface-sunken); color: var(--text-soft); font-size: var(--fs-2xs); overflow-wrap: anywhere; white-space: pre-wrap; }

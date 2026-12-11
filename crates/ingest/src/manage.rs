@@ -347,6 +347,8 @@ pub struct SourceView {
     pub last_sync_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
+    /// `last_error` in plain French with a next step; the raw text is its `detail` (#28).
+    pub last_error_info: Option<helix_core::syncerr::Friendly>,
     /// Warning from the last full read (unreadable events), shown as a warning, not an error.
     pub unreadable_note: Option<String>,
     pub items: i64,
@@ -396,6 +398,10 @@ fn to_view(r: SourceRow) -> SourceView {
         last_sync_at: r.last_sync_at,
         last_status: r.last_status,
         last_error: r.last_error.as_deref().map(mask_urls),
+        last_error_info: r
+            .last_error
+            .as_deref()
+            .map(|e| helix_core::syncerr::explain(&mask_urls(e))),
         unreadable_note: r.unreadable_note,
         items: r.items,
         events: r.events,

@@ -978,7 +978,7 @@
               <span class="status-pill ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : sourceWarnings.length ? "Avertissement" : "À jour"}</span>
             </header>
             ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
-            ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
+            ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error_info?.message || source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
             ${sourceWarnings.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-warn">${esc(source.unreadable_note)}</span></span></div>`).join("")}
           </section>
 
@@ -3923,7 +3923,7 @@
       : "";
     const errors = imports.errors || [];
     const errorBlock = errors.length
-      ? `<h3 class="stats-subtitle">Erreurs de synchro</h3><div class="stats-errors">${errors.map((e) => `<article class="stats-error"><strong>${esc(e.source)}</strong><time datetime="${esc(e.started_at)}">${esc(formatDate(e.started_at))}</time><p>${esc(e.error || "Erreur sans détail.")}</p></article>`).join("")}</div>`
+      ? `<h3 class="stats-subtitle">Erreurs de synchro</h3><div class="stats-errors">${errors.map((e) => `<article class="stats-error"><strong>${esc(e.source)}</strong><time datetime="${esc(e.started_at)}">${esc(formatDate(e.started_at))}</time><p>${e.friendly ? `<strong class="stats-error-what">${esc(e.friendly.message)}</strong> ${esc(e.friendly.action)}<details class="error-detail"><summary>Détail technique</summary><code>${esc(e.friendly.detail || e.error)}</code></details>` : esc(e.error || "Erreur sans détail.")}</p></article>`).join("")}</div>`
       : `<p class="stats-ok">Aucune erreur de synchro sur 14 jours.</p>`;
     return statPanel(
       "Imports",
@@ -4674,11 +4674,17 @@
   // Self-contained block: the API never returns ICS URLs, only `location`
   // (host hint for feeds, folder path for local sources).
 
+  // A sync error in plain French (what, then what to do), the raw text collapsed as « Détail technique » (#28).
+  function friendlyError(info, fallback, cls = "settings-error") {
+    if (!info) return fallback ? `<span class="${cls}">${esc(fallback)}</span>` : "";
+    return `<span class="${cls} friendly-error"><strong>${esc(info.message)}</strong> ${esc(info.action)}${info.detail ? `<details class="error-detail"><summary>Détail technique</summary><code>${esc(info.detail)}</code></details>` : ""}</span>`;
+  }
+
   function sourceSyncText(name, sync) {
     if (!sync) return `${name} : synchronisation lancée.`;
     if (sync.status === "running") return `${name} : synchronisation en cours, Helix actualisera à la fin.`;
     if (sync.status === "queued") return `${name} : enregistrée, elle sera lue à la prochaine synchronisation.`;
-    if (sync.status === "error") return `${name} : échec — ${sync.error || "erreur inconnue"}`;
+    if (sync.status === "error") return `${name} : ${sync.error_info ? `${sync.error_info.message} ${sync.error_info.action}` : `échec — ${sync.error || "erreur inconnue"}`}`;
     const parts = [];
     if (sync.new) parts.push(`${sync.new} nouveau${sync.new === 1 ? "" : "x"}`);
     if (sync.updated) parts.push(`${sync.updated} mis à jour`);
@@ -4698,7 +4704,7 @@
         <span class="settings-source-name"><span class="visually-hidden">${dot === "is-error" ? "Erreur" : dot === "is-warn" ? "Avertissement" : dot === "is-off" ? "Désactivée" : "OK"} : </span>${esc(source.name)}</span>
         <span class="settings-source-detail" title="${esc(source.location || "")}">${esc(source.kind_label || source.kind)} · ${esc(String(source.location || "").split("/").filter(Boolean).pop() || source.location || "")}${source.category ? ` · ${esc(source.category)}` : ""}</span>
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : " · désactivée"}</span>
-        ${source.last_error ? `<span class="settings-error">${esc(source.last_error)}</span>` : ""}
+        ${source.last_error ? friendlyError(source.last_error_info, source.last_error) : ""}
         ${source.unreadable_note ? `<span class="settings-error is-warn">${esc(source.unreadable_note)}</span>` : ""}
         ${calendarColorPicker(source)}
       </span>
