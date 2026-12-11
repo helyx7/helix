@@ -3499,24 +3499,59 @@
     notesUI.pending = { id, patch: { ...patch, ...newer } };
   }
 
-  // keepalive lets the request finish while the page is being hidden or closed.
-  async function flushNoteSave({ keepalive = false } = {}) {
+  // A request that is not worth repeating: the server understood and refused (400, 404...).
+  const noteRefused = (failure) => failure.status >= 400 && failure.status < 500 && ![408, 429].includes(failure.status);
+
+  // keepalive lets a small request finish while the page is being hidden or closed. Large bodies
+  // (the browser caps keepalive at 64 KiB) and any keepalive failure go through the normal path, which
+  // alone decides whether the server is offline.
+  async function sendNotePatch(id, patch, keepalive) {
+    const body = JSON.stringify(patch);
+    if (keepalive && new TextEncoder().encode(body).length < 60000) {
+      try {
+        const response = await fetch(`/api/notes/${id}`, { method: "PATCH", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body });
+        if (response.ok) return await response.json();
+      } catch { /* retried below without keepalive */ }
+    }
+    return api(`/api/notes/${id}`, { method: "PATCH", body });
+  }
+
+  // Saves run one after the other, so two saves of the same fields cannot arrive out of order.
+  notesUI.inflight = Promise.resolve();
+  function flushNoteSave(options = {}) {
+    clearTimeout(notesUI.saveTimer);
+    notesUI.inflight = notesUI.inflight.then(() => runNoteSave(options));
+    return notesUI.inflight;
+  }
+
+  async function runNoteSave({ keepalive = false } = {}) {
     clearTimeout(notesUI.saveTimer);
     const job = notesUI.pending;
     if (!job) return;
     notesUI.pending = null;
     document.getElementById("noteStatus")?.replaceChildren(document.createTextNode("Enregistrement…"));
     let failure = null;
+    let refused = null;
     for (const keys of NOTE_FIELD_GROUPS) {
       const patch = Object.fromEntries(keys.filter((key) => key in job.patch).map((key) => [key, job.patch[key]]));
       if (!Object.keys(patch).length) continue;
       try {
-        const saved = await api(`/api/notes/${job.id}`, { method: "PATCH", body: JSON.stringify(patch), keepalive });
+        const saved = await sendNotePatch(job.id, patch, keepalive);
         applySavedNote(job.id, saved, patch);
       } catch (cause) {
-        failure = failure || cause;
-        requeueNoteFields(job.id, patch);
+        if (noteRefused(cause)) {
+          // Say it once and keep the text on screen; repeating the same request cannot succeed.
+          refused = refused || cause;
+        } else {
+          failure = failure || cause;
+          requeueNoteFields(job.id, patch);
+        }
       }
+    }
+    if (refused) {
+      const status = document.getElementById("noteStatus");
+      if (status) status.textContent = "Non enregistré";
+      toast(refused.message);
     }
     if (failure) {
       notesUI.retries = Math.min(notesUI.retries + 1, NOTE_RETRY_MS.length);
@@ -3527,7 +3562,7 @@
       return;
     }
     notesUI.retries = 0;
-    if (notesUI.active === job.id && !notesUI.pending) {
+    if (!refused && notesUI.active === job.id && !notesUI.pending) {
       const el = document.getElementById("noteStatus");
       if (el) el.textContent = notesUI.tagError ? `Étiquettes non enregistrées : ${notesUI.tagError}` : "Enregistré";
     }
@@ -3659,6 +3694,7 @@
     const open = async (id) => {
       await flushNoteSave();
       notesUI.active = id;
+      notesUI.tagError = "";
       const note = notesUI.notes.find((n) => n.id === id);
       main.innerHTML = noteEditorHtml(note);
       layout.classList.toggle("has-active", note != null);
