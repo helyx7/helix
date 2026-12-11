@@ -21,6 +21,12 @@ helix.example.ch {
 
 	log {
 		output file /var/log/caddy/helix.log
-		format json
+		# Le jeton de l'URL ICS est dans le chemin /cal/<jeton>/… : on le masque dans le journal.
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "/cal/[^/?]+" "/cal/***"
+			}
+		}
 	}
 }

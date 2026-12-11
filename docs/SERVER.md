@@ -89,7 +89,8 @@ et réabonne les calendriers. L'ancienne adresse répond 404 aussitôt.
 
 L'URL ICS (avec le jeton) n'est affichée que par `helix connect` et par Réglages › Agenda,
 pour le propriétaire connecté. Elle n'est jamais écrite dans les journaux : le chemin
-`/cal/<jeton>/…` y est masqué (`/cal/***/…`).
+`/cal/<jeton>/…` y est masqué (`/cal/***/…`), dans le journal de Helix comme dans
+le journal d'accès Caddy (`deploy/Caddyfile`).
 
 Si un fichier de secrets existe mais est illisible ou vide, Helix journalise une erreur
 (sans valeur) et **ne génère aucun jeton** : `config.toml` reste inchangé. Corrige les
