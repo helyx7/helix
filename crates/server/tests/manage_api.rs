@@ -1013,9 +1013,10 @@ async fn note_preview_is_sanitized_and_settings_are_validated() {
     );
     app.bad("PUT", "/api/notes/settings", json!({"sort": "random"}))
         .await;
-    let (status, _) = app.call("PUT", "/api/notes/settings", Some(json!({"colour": "red"}))).await;
-    assert!(status.is_client_error());
+    let (status, _) = app
+        .call("PUT", "/api/notes/settings", Some(json!({"colour": "red"})))
         .await;
+    assert!(status.is_client_error());
     // The saved default sort applies when none is asked for.
     app.ok("POST", "/api/notes", Some(json!({"title": "b"})))
         .await;
