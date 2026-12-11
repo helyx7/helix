@@ -4,8 +4,8 @@
 #   ./scripts/backup.sh [destination]
 #
 # Default destination: <data_dir>/backups. That protects against a bad write,
-# NOT against disk loss: copy the destination off-site (Borg, kDrive, a disk
-# at work). The readiness check only reports the local backup.
+# NOT against disk loss: scripts/offsite.sh copies it off-site, as root, with
+# credentials this script never sees (#38). See docs/SERVER.md.
 
 set -euo pipefail
 

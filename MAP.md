@@ -10,7 +10,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - run (dev): `cargo run -p helix-cli -- serve` (http://127.0.0.1:8787) or `npm run helix` (http://helix.localhost:8790)
 - build: `npm run build` = `cargo build --release -p helix-cli`
 - install as service: `./scripts/install.sh` (user service) or `./scripts/install.sh system` (system service, used on the server)
-- other scripts: `scripts/update.sh`, `scripts/backup.sh`, `scripts/first-run.sh`
+- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local), `scripts/offsite.sh` (restic, root unit `helix-offsite`), `scripts/first-run.sh`
 - readiness: `helix doctor`; CI: `.github/workflows/ci.yml`
 
 ## Layout
