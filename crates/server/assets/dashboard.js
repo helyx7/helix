@@ -433,9 +433,9 @@
       document.addEventListener("focusout", flushPendingRefresh);
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
       // Never lose a decision that is still inside its "Annuler" window.
-      window.addEventListener("pagehide", () => commitPendingAction({ keepalive: true }));
+      window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); });
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") commitPendingAction({ keepalive: true });
+        if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); }
       });
       window.addEventListener("offline", () => setServerOnline(false));
       window.addEventListener("online", () => retryConnection());
@@ -3286,32 +3286,62 @@
 
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, tab: "write" };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "write" };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
-  async function flushNoteSave() {
+  // Title and body go in one request, tags and pin in another: a rejected tag never blocks the text.
+  const NOTE_FIELD_GROUPS = [["title", "body_md"], ["tags", "pinned"]];
+  const NOTE_RETRY_MS = [2000, 5000, 10000];
+
+  // Fields the user edited while a request was running keep their newer value.
+  function applySavedNote(id, saved, patch) {
+    const newer = notesUI.pending?.id === id ? notesUI.pending.patch : {};
+    const fresh = Object.fromEntries(Object.entries(saved).filter(([key]) => !(key in newer)));
+    const at = notesUI.notes.findIndex((n) => n.id === id);
+    if (at >= 0) notesUI.notes[at] = { ...notesUI.notes[at], ...fresh };
+    if ("title" in patch) {
+      const name = document.querySelector(`.note-row[data-id="${id}"] .note-row-name`);
+      if (name) name.textContent = saved.title;
+    }
+  }
+
+  function requeueNoteFields(id, patch) {
+    const newer = notesUI.pending?.id === id ? notesUI.pending.patch : {};
+    notesUI.pending = { id, patch: { ...patch, ...newer } };
+  }
+
+  // keepalive lets the request finish while the page is being hidden or closed.
+  async function flushNoteSave({ keepalive = false } = {}) {
     clearTimeout(notesUI.saveTimer);
     const job = notesUI.pending;
     if (!job) return;
     notesUI.pending = null;
-    const status = document.getElementById("noteStatus");
-    if (status) status.textContent = "Enregistrement…";
-    try {
-      const saved = await api(`/api/notes/${job.id}`, { method: "PATCH", body: JSON.stringify(job.patch) });
-      const at = notesUI.notes.findIndex((n) => n.id === job.id);
-      if (at >= 0) notesUI.notes[at] = { ...notesUI.notes[at], ...saved };
-      if (notesUI.active === job.id && !notesUI.pending) {
-        const el = document.getElementById("noteStatus");
-        if (el) el.textContent = "Enregistré";
+    document.getElementById("noteStatus")?.replaceChildren(document.createTextNode("Enregistrement…"));
+    let failure = null;
+    for (const keys of NOTE_FIELD_GROUPS) {
+      const patch = Object.fromEntries(keys.filter((key) => key in job.patch).map((key) => [key, job.patch[key]]));
+      if (!Object.keys(patch).length) continue;
+      try {
+        const saved = await api(`/api/notes/${job.id}`, { method: "PATCH", body: JSON.stringify(patch), keepalive });
+        applySavedNote(job.id, saved, patch);
+      } catch (cause) {
+        failure = failure || cause;
+        requeueNoteFields(job.id, patch);
       }
-      const row = document.querySelector(`.note-row[data-id="${job.id}"] .note-row-title`);
-      if (row && job.patch.title != null) row.textContent = saved.title;
-    } catch (failure) {
-      notesUI.pending = { id: job.id, patch: { ...job.patch, ...(notesUI.pending?.patch || {}) } };
+    }
+    if (failure) {
+      notesUI.retries = Math.min(notesUI.retries + 1, NOTE_RETRY_MS.length);
+      const status = document.getElementById("noteStatus");
+      if (status) status.textContent = "Non enregistré, nouvel essai bientôt";
+      if (notesUI.retries === 1) toast(failure.message);
+      notesUI.saveTimer = setTimeout(flushNoteSave, NOTE_RETRY_MS[notesUI.retries - 1]);
+      return;
+    }
+    notesUI.retries = 0;
+    if (notesUI.active === job.id && !notesUI.pending) {
       const el = document.getElementById("noteStatus");
-      if (el) el.textContent = "Non enregistré";
-      toast(failure.message);
+      if (el) el.textContent = notesUI.tagError ? `Étiquettes non enregistrées : ${notesUI.tagError}` : "Enregistré";
     }
   }
 
@@ -3323,6 +3353,19 @@
     if (status) status.textContent = "Modifications…";
     clearTimeout(notesUI.saveTimer);
     notesUI.saveTimer = setTimeout(flushNoteSave, 800);
+  }
+
+  // Up to 20 tags, each 1 to 40 characters once trimmed; the server enforces the same limits.
+  function parseNoteTags(value) {
+    const tags = [];
+    for (const raw of value.split(",")) {
+      const tag = raw.trim().replace(/^#+/, "").trim().toLocaleLowerCase("fr");
+      if (!tag || tags.includes(tag)) continue;
+      if (tag.length > 40) return { error: "Une étiquette fait 40 caractères au maximum." };
+      tags.push(tag);
+    }
+    if (tags.length > 20) return { error: "20 étiquettes au maximum par note." };
+    return { tags };
   }
 
   async function renderNotePreview(body) {
@@ -3360,7 +3403,7 @@
     return notesUI.notes.map((note) => {
       const excerpt = (note.body_md || "").replace(/[#*_`>\[\]-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 110);
       return `<button class="note-row" type="button" data-id="${Number(note.id)}" aria-current="${note.id === notesUI.active}">
-        <span class="note-row-title">${note.pinned ? '<span class="note-pin" aria-label="Épinglée">★</span> ' : ""}${esc(note.title)}</span>
+        <span class="note-row-title">${note.pinned ? `<span class="note-pin" role="img" aria-label="Épinglée">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(note.title)}</span></span>
         <span class="note-row-excerpt">${esc(excerpt) || "Note vide"}</span>
         <span class="note-row-meta">${noteTags(note).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}<span>${esc(formatDate(note.updated_at, { dateOnly: true }))}</span></span>
       </button>`;
@@ -3373,13 +3416,13 @@
       <div class="note-editor-bar">
         <button class="btn btn-quiet note-back" type="button" id="noteBack">← Notes</button>
         <span class="note-status" id="noteStatus" role="status" aria-live="polite">Enregistré</span>
-        <button class="btn btn-small ${note.pinned ? "btn-primary" : ""}" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${note.pinned ? "Épinglée" : "Épingler"}</button>
+        <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pin}<span>${note.pinned ? "Épinglée" : "Épingler"}</span></button>
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">Supprimer</button>
       </div>
       <label class="visually-hidden" for="noteTitle">Titre</label>
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${esc(note.title)}" placeholder="Titre de la note">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
-      <input id="noteTags" class="note-tags-input" value="${esc(noteTags(note).join(", "))}" placeholder="Étiquettes, séparées par des virgules">
+      <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="Étiquettes, séparées par des virgules">
       <div class="note-tabs" role="tablist" aria-label="Écrire ou aperçu">
         <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">Écrire</button>
         <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">Aperçu</button>
@@ -3441,7 +3484,16 @@
       const refreshPreview = () => { clearTimeout(notesUI.previewTimer); notesUI.previewTimer = setTimeout(() => renderNotePreview(body.value), 250); };
       title.addEventListener("input", () => queueNoteSave(note.id, { title: title.value }));
       body.addEventListener("input", () => { queueNoteSave(note.id, { body_md: body.value }); refreshPreview(); });
-      tags.addEventListener("input", () => queueNoteSave(note.id, { tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) }));
+      tags.addEventListener("input", () => {
+        const parsed = parseNoteTags(tags.value);
+        notesUI.tagError = parsed.error || "";
+        if (parsed.error) {
+          const status = document.getElementById("noteStatus");
+          if (status) status.textContent = `Étiquettes non enregistrées : ${parsed.error}`;
+          return;
+        }
+        queueNoteSave(note.id, { tags: parsed.tags });
+      });
       tags.addEventListener("change", async () => { await flushNoteSave(); await reload(); });
       document.getElementById("notePin").addEventListener("click", async () => {
         const pinned = !notesUI.notes.find((n) => n.id === note.id)?.pinned;

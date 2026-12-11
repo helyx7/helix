@@ -1796,7 +1796,10 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .note-row-title { overflow: hidden; color: var(--text); font-size: var(--fs-sm); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .note-row-excerpt { overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
 .note-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--faint); font-size: var(--fs-2xs); }
-.note-pin { color: var(--accent); }
+.note-pin { display: inline-flex; color: var(--muted); vertical-align: -2px; }
+.note-pin svg { width: 14px; height: 14px; }
+.note-pin-toggle svg { width: 16px; height: 16px; }
+.note-pin-toggle[aria-pressed="true"] { color: var(--text); border-color: var(--line-strong); }
 .note-settings { padding: var(--space-2) 0; }
 .note-settings .form-field { margin-top: var(--space-3); }
 .note-editor { display: grid; gap: var(--space-3); }

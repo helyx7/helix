@@ -150,7 +150,9 @@ Authentifiées (cookie) :
 | `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `dismiss` |
 | `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
-| `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes |
+| `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents) |
+| `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |
+| `GET|PUT /api/notes/settings` | tri par défaut et modèle de nouvelle note |
 | `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |
 | `GET /api/categories` | catégories et couleurs |
 | `GET /api/notifications`, `POST /api/notifications/test` | historique, test ntfy |
