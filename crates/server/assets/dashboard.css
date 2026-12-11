@@ -1817,7 +1817,7 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .stats-error { display: grid; gap: 2px; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--danger-line); border-radius: var(--radius-xs); background: var(--danger-fill); }
 .stats-error strong { color: var(--danger-text); font-size: var(--fs-sm); font-weight: 650; overflow-wrap: anywhere; }
 .stats-error time { color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
-.stats-error p { margin: 2px 0 0; color: var(--text-soft); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.stats-error p, .stats-error-text { margin: 2px 0 0; color: var(--text-soft); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .stats-ok { margin: var(--space-3) 0 0; color: var(--good); font-size: var(--fs-sm); }
 .stats-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 .stats-tile { display: grid; gap: 4px; min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--surface-soft); }

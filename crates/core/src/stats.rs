@@ -450,16 +450,17 @@ async fn imports(
     let errors = errors
         .into_iter()
         .map(|(source, started_at, error)| {
-            let error: String = error
-                .unwrap_or_default()
-                .chars()
-                .take(ERROR_MAX_CHARS)
-                .collect();
+            // Explain the whole text first: cutting it could drop the words that
+            // identify the case.
+            let error = error.unwrap_or_default();
+            let mut friendly = crate::syncerr::explain(&error);
+            // Bound only what is returned; `detail` is already masked.
+            friendly.detail = friendly.detail.chars().take(ERROR_MAX_CHARS).collect();
             SyncError {
                 source,
                 started_at,
-                friendly: crate::syncerr::explain(&error),
-                error,
+                error: friendly.detail.clone(),
+                friendly,
             }
         })
         .collect();

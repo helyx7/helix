@@ -1,9 +1,9 @@
 //! Sync errors in plain French (#28). The engine stores the raw error text of a
 //! failed sync; this module turns it, at read time, into a message a person can
 //! act on. Existing rows benefit without a migration. The raw text is kept as
-//! `detail` for the collapsed « Détail technique »: callers pass it already
-//! masked (`helix_ingest::manage::mask_urls`), and [`explain`] also cuts any
-//! query string (`?authtoken=…`) as a second line of defence.
+//! `detail` for the collapsed « Détail technique »: [`explain`] masks every URL
+//! in it with [`crate::mask::mask_urls`] (host only: no credentials, path,
+//! query or fragment), so callers may pass stored text as it is.
 
 use serde::Serialize;
 
@@ -19,36 +19,16 @@ pub struct Friendly {
     pub detail: String,
 }
 
-/// Cut `?query` parts of URLs: they may carry an access token.
-fn redact(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    let mut in_url = false;
-    let mut word = String::new();
-    while let Some(c) = chars.next() {
-        if c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')') {
-            in_url = false;
-            word.clear();
-            out.push(c);
-            continue;
-        }
-        word.push(c);
-        if word.ends_with("://") {
-            in_url = true;
-        }
-        if in_url && c == '?' {
-            out.push_str("?…");
-            while chars
-                .peek()
-                .is_some_and(|n| !n.is_whitespace() && !matches!(n, '"' | '\'' | ')'))
-            {
-                chars.next();
-            }
-            continue;
-        }
-        out.push(c);
-    }
-    out
+/// `needle` as a whole word: not glued to letters, digits, `-`, `_` or `.`
+/// (so « dns » does not match a host hint like `dns.google/…`).
+fn word(lower: &str, needle: &str) -> bool {
+    let bytes = lower.as_bytes();
+    lower.match_indices(needle).any(|(i, _)| {
+        let glued = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.');
+        let before = i > 0 && glued(bytes[i - 1]);
+        let after = bytes.get(i + needle.len()).is_some_and(|&b| glued(b));
+        !before && !after
+    })
 }
 
 /// The status number of « le flux ICS a répondu 404 Not Found ».
@@ -62,12 +42,14 @@ fn make(code: &'static str, message: &str, action: &str, raw: &str) -> Friendly 
         code,
         message: message.to_string(),
         action: action.to_string(),
-        detail: redact(raw),
+        detail: raw.to_string(),
     }
 }
 
 /// Explain a stored sync error. Unknown text gets a generic message and keeps its detail.
 pub fn explain(raw: &str) -> Friendly {
+    let masked = crate::mask::mask_urls(raw);
+    let raw = masked.as_str();
     let lower = raw.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
 
@@ -142,7 +124,7 @@ pub fn explain(raw: &str) -> Friendly {
             raw,
         );
     }
-    if has(&["délai dépassé", "timed out", "timeout"]) {
+    if has(&["délai dépassé", "timed out"]) || word(&lower, "timeout") {
         return make(
             "timeout",
             "Le calendrier ne répond pas assez vite.",
@@ -150,7 +132,7 @@ pub fn explain(raw: &str) -> Friendly {
             raw,
         );
     }
-    if has(&["redirection refusée", "too many redirects", "redirect"]) {
+    if has(&["redirection refusée", "too many redirects"]) {
         return make(
             "redirect",
             "Le calendrier renvoie vers un autre site : Helix refuse par sécurité.",
@@ -162,11 +144,11 @@ pub fn explain(raw: &str) -> Friendly {
         "connexion impossible",
         "injoignable",
         "erreur réseau",
-        "dns",
         "failed to lookup",
         "name or service not known",
         "connection refused",
-    ]) {
+    ]) || word(&lower, "dns")
+    {
         return make(
             "unreachable",
             "Impossible de joindre le serveur du calendrier.",
@@ -192,7 +174,7 @@ pub fn explain(raw: &str) -> Friendly {
         "pas dans les dossiers autorisés",
         "aucun dossier autorisé",
         "local_roots",
-        "outside",
+        "outside the allowed",
     ]) {
         return make(
             "folder_outside",
@@ -333,18 +315,37 @@ mod tests {
     #[test]
     fn no_token_survives_in_the_detail() {
         let f = explain(
-            "error sending request for url (https://moodle.ex.ch/export.php?authtoken=SECRET123&x=1): timeout",
+            "error sending request for url (https://u:pw@moodle.ex.ch/cal/TOK/export.php?authtoken=SECRET123&x=1#FR): timeout",
         );
-        assert!(!f.detail.contains("SECRET123"), "{}", f.detail);
-        assert!(
-            f.detail.contains("https://moodle.ex.ch/export.php?…"),
-            "{}",
-            f.detail
-        );
+        for leaked in ["SECRET123", "TOK", "pw", "FR)"] {
+            assert!(!f.detail.contains(leaked), "{}", f.detail);
+        }
+        assert!(f.detail.contains("moodle.ex.ch/…"), "{}", f.detail);
         assert_eq!(f.code, "timeout");
         let g = explain("flux https://a.ch/x.ics?token=ABC injoignable : connexion impossible");
         assert!(!g.detail.contains("ABC"), "{}", g.detail);
-        // Text without a URL is untouched.
         assert_eq!(explain("a ? b").detail, "a ? b");
+    }
+
+    #[test]
+    fn keywords_inside_hosts_or_unrelated_texts_do_not_match() {
+        // A host hint that merely contains « dns » or « timeout ».
+        assert_eq!(
+            code("flux https://dns.google/cal/T.ics illisible"),
+            "unknown"
+        );
+        assert_eq!(code("flux https://my-dns.ch/x illisible"), "unknown");
+        assert_eq!(
+            code("flux https://timeout.example.ch/x illisible"),
+            "unknown"
+        );
+        // « outside » in an OS error is not the allowed-roots case.
+        assert_eq!(code("write failed: outside of the file range"), "unknown");
+        assert_eq!(code("a redirected page was fine"), "unknown");
+        // The real cases still match.
+        assert_eq!(code("dns error: failed"), "unreachable");
+        assert_eq!(code("lookup: DNS failure"), "unreachable");
+        assert_eq!(code("path is outside the allowed roots"), "folder_outside");
+        assert_eq!(code("request timeout"), "timeout");
     }
 }

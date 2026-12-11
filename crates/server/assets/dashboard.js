@@ -3949,7 +3949,7 @@
       : "";
     const errors = imports.errors || [];
     const errorBlock = errors.length
-      ? `<h3 class="stats-subtitle">Erreurs de synchro</h3><div class="stats-errors">${errors.map((e) => `<article class="stats-error"><strong>${esc(e.source)}</strong><time datetime="${esc(e.started_at)}">${esc(formatDate(e.started_at))}</time><p>${e.friendly ? `<strong class="stats-error-what">${esc(e.friendly.message)}</strong> ${esc(e.friendly.action)}<details class="error-detail"><summary>Détail technique</summary><code>${esc(e.friendly.detail || e.error)}</code></details>` : esc(e.error || "Erreur sans détail.")}</p></article>`).join("")}</div>`
+      ? `<h3 class="stats-subtitle">Erreurs de synchro</h3><div class="stats-errors">${errors.map((e) => `<article class="stats-error"><strong>${esc(e.source)}</strong><time datetime="${esc(e.started_at)}">${esc(formatDate(e.started_at))}</time><div class="stats-error-text">${e.friendly ? `<strong class="stats-error-what">${esc(e.friendly.message)}</strong> ${esc(e.friendly.action)}<details class="error-detail"><summary>Détail technique</summary><code>${esc(e.friendly.detail || e.error)}</code></details>` : esc(e.error || "Erreur sans détail.")}</div></article>`).join("")}</div>`
       : `<p class="stats-ok">Aucune erreur de synchro sur 14 jours.</p>`;
     return statPanel(
       "Imports",
