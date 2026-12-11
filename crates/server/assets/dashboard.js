@@ -347,17 +347,20 @@
 
   // Discreet dot on Réglages while the hub has problems (détail: Réglages → État du hub).
   function healthDotHtml() {
-    return `<span class="health-dot" data-health-dot hidden><span class="visually-hidden">, problèmes à régler</span></span>`;
+    return `<span class="health-dot" data-health-dot hidden><span class="visually-hidden" data-health-label></span></span>`;
   }
 
   function setHealthDot(health) {
     const problems = health?.problems || [];
     state.healthProblems = problems.length;
     const danger = problems.some((p) => p.level === "error");
+    const label = danger ? ", erreur dans l’état du hub" : ", à vérifier dans l’état du hub";
     document.querySelectorAll("[data-health-dot]").forEach((node) => {
       node.hidden = problems.length === 0;
       node.classList.toggle("is-danger", danger);
       node.classList.toggle("is-warn", !danger);
+      const text = node.querySelector("[data-health-label]");
+      if (text) text.textContent = label;
     });
   }
 
@@ -435,7 +438,7 @@
           ${navButton("tasks", "Tâches", "tasks")}
           ${navButton("calendar", "Agenda", "calendar")}
           ${navButton("inbox", "Boîte", "inbox")}
-          <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}</button>
+          <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}${healthDotHtml()}</button>
         </nav>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
@@ -3399,6 +3402,7 @@
         <p class="health-state-copy">${ok ? "Sources, notifications, serveur et base sont en ordre." : "Chaque point ci-dessous dit quoi faire."}</p></div>
       </div>
       <div class="health-problems" id="healthProblems">${problems.map(problemRow).join("") || '<div class="empty-state"><strong>Rien à régler.</strong><p>Aucun problème détecté sur le hub.</p></div>'}</div>
+      ${health.passing?.length ? `<details class="disclosure"><summary>Configuration : ${plural(health.passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="settings-block">${health.passing.map((c) => settingsRow(esc(c.label), esc(c.detail), "")).join("")}</div></details>` : ""}
       ${settingsGroup("Sources", sourceRows)}
       ${settingsGroup("Notifications", [
         settingsRow("Échecs sur 24 h", "Envois ntfy échoués.", `<span class="settings-value">${f.failed_sends}</span>`),
@@ -3413,7 +3417,7 @@
         settingsRow("Version déployée", "Dernière version installée par la mise à jour automatique.", `<span class="settings-value">${esc(f.update?.version || "inconnue")}</span>`),
       ].join(""))}
       ${settingsGroup("Base", [
-        settingsRow("Migrations", "Schéma appliqué sur la base.", `<span class="settings-value">${f.migrations_applied} sur ${f.migrations_expected}</span>`),
+        settingsRow("Migrations", "Schéma appliqué sur la base.", `<span class="settings-value">${f.migrations_applied} sur ${f.migrations_expected}${f.migrations_latest ? ` · dernière ${String(f.migrations_latest).padStart(4, "0")}` : ""}</span>`),
         settingsRow("Taille", "Fichier de la base SQLite.", `<span class="settings-value">${esc(dbSize)}</span>`),
         settingsRow("Intégrité", "Vérification SQLite.", `<span class="settings-value">${f.integrity_ok ? "OK" : "Échec"}</span>`),
       ].join(""))}
