@@ -515,8 +515,6 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     }
 }
 
-/// True when ntfy action buttons are on, no ntfy token is set and the ntfy
-/// server is the public `ntfy.sh`.
 /// Secret files that exist but cannot be used. Names only, never a value.
 fn secret_files_check(broken: &[&str]) -> Check {
     if broken.is_empty() {
@@ -538,6 +536,8 @@ fn secret_files_check(broken: &[&str]) -> Check {
     }
 }
 
+/// True when ntfy action buttons are on, no ntfy token is set and the ntfy
+/// server is the public `ntfy.sh`.
 fn ntfy_actions_exposed(ntfy_on: bool, actions: bool, token: &str, url: &str) -> bool {
     let host = url
         .trim()
