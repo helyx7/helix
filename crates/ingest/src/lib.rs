@@ -464,26 +464,38 @@ impl Engine {
             .execute(&self.pool)
             .await?;
 
-            // First import of today's all-day event: its 07:00 push may have passed (#17).
+            // First import of an all-day event or series: today's occurrence may have
+            // its 07:00 push already passed (#17, #42).
             if !existed
                 && item.all_day
-                && rrule.is_none()
                 && let Some(start_utc) = item.start_at
             {
-                let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events WHERE uid = ?")
-                    .bind(uid)
-                    .fetch_one(&self.pool)
-                    .await?;
-                reminders::skip_missed_all_day_reminder(
-                    &self.pool,
-                    &self.notifier,
-                    Some(id),
-                    event_id,
+                let now = Utc::now();
+                let occurrences = reminders::todays_all_day_occurrences(
+                    self.notifier.timezone(),
                     start_utc,
-                    None,
-                    Utc::now(),
-                )
-                .await?;
+                    rrule.as_deref(),
+                    exdates.as_deref(),
+                    now,
+                );
+                if !occurrences.is_empty() {
+                    let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events WHERE uid = ?")
+                        .bind(uid)
+                        .fetch_one(&self.pool)
+                        .await?;
+                    for occ in occurrences {
+                        reminders::skip_missed_all_day_reminder(
+                            &self.pool,
+                            &self.notifier,
+                            Some(id),
+                            event_id,
+                            occ,
+                            None,
+                            now,
+                        )
+                        .await?;
+                    }
+                }
             }
         }
 

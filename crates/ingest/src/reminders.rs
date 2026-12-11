@@ -455,6 +455,48 @@ pub async fn skip_missed_all_day_reminder(
     Ok(result.rows_affected() as usize)
 }
 
+/// Starts (UTC) of the occurrences of an all-day event or series that fall on
+/// today's local date, EXDATE'd ones left out. An unsupported RRULE gives none,
+/// as it gives no reminder either.
+pub fn todays_all_day_occurrences(
+    tz: Tz,
+    start: DateTime<Utc>,
+    rrule: Option<&str>,
+    exdates: Option<&str>,
+    now: DateTime<Utc>,
+) -> Vec<DateTime<Utc>> {
+    let today = now.with_timezone(&tz).date_naive();
+    let Some(tomorrow) = today.succ_opt() else {
+        return Vec::new();
+    };
+    let (Some(from), Some(to)) = (
+        today.and_hms_opt(0, 0, 0).and_then(|n| local_to_utc(tz, n)),
+        tomorrow
+            .and_hms_opt(0, 0, 0)
+            .and_then(|n| local_to_utc(tz, n)),
+    ) else {
+        return Vec::new();
+    };
+    let starts = match rrule.map(|r| helix_core::recurrence::RRule::parse(r, tz)) {
+        Some(Ok(rule)) => rule.occurrences(
+            start,
+            Duration::zero(),
+            tz,
+            from - Duration::seconds(1),
+            to,
+            64,
+        ),
+        Some(Err(_)) => Vec::new(),
+        None => vec![start],
+    };
+    let excluded = helix_core::recurrence::parse_exdates(exdates);
+    starts
+        .into_iter()
+        .filter(|s| s.with_timezone(&tz).date_naive() == today)
+        .filter(|s| !helix_core::recurrence::is_excluded(*s, true, &excluded, tz))
+        .collect()
+}
+
 /// A rendered daily digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Digest {
@@ -1602,6 +1644,53 @@ mod tests {
                 .unwrap(),
             1,
             "07:05: the morning push is still due"
+        );
+    }
+
+    #[tokio::test]
+    async fn weekly_all_day_series_first_imported_after_0700_skips_todays_occurrence() {
+        use chrono::TimeZone;
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let tz = notifier.timezone();
+        // Series started three months ago; 10 Dec 2026 is one of its occurrences.
+        let series_start = tz
+            .with_ymd_and_hms(2026, 9, 10, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO events (uid, title, start_at, all_day, rrule)
+             VALUES ('weekly', 'Congé', ?, 1, 'FREQ=WEEKLY') RETURNING id",
+        )
+        .bind(series_start.to_rfc3339())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // Clock: 10 Dec 2026, 10:00 local, after the 07:00 slot.
+        let now = tz
+            .with_ymd_and_hms(2026, 12, 10, 10, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let today_midnight = tz
+            .with_ymd_and_hms(2026, 12, 10, 0, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let today = todays_all_day_occurrences(tz, series_start, Some("FREQ=WEEKLY"), None, now);
+        assert_eq!(today, vec![today_midnight]);
+        for occ in today {
+            assert_eq!(
+                skip_missed_all_day_reminder(&pool, &notifier, None, id, occ, None, now)
+                    .await
+                    .unwrap(),
+                1
+            );
+        }
+        assert_eq!(
+            enqueue_event_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap(),
+            0,
+            "today's occurrence: the missed 07:00 push is not queued"
         );
     }
 
