@@ -508,9 +508,7 @@ async fn readiness_report(
 async fn health_report(
     State(state): State<AppState>,
 ) -> Result<Json<helix_core::health::Health>, AppError> {
-    Ok(Json(
-        helix_core::health::report(&state.cfg, &state.pool, Utc::now()).await,
-    ))
+    Ok(Json(state.engine.health_report().await))
 }
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {

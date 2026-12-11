@@ -37,7 +37,13 @@ pub struct Engine {
     /// One sync at a time in this process: the scheduler, `sync_all` and
     /// the web routes all take it, so two runs never upsert concurrently.
     sync_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Last health report and when it was built (see [`Engine::health_report`]).
+    health_cache: std::sync::Mutex<Option<(std::time::Instant, helix_core::health::Health)>>,
 }
+
+/// Readiness spawns tailscale and systemctl and runs a SQLite check: the report
+/// is reused for this long, by the dot, the pane and the alert loop.
+const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Proof that the caller holds the sync lock: the in-process mutex plus an
 /// OS file lock on `<data_dir>/sync.lock`, so a separate `helix sync` and
@@ -70,7 +76,22 @@ impl Engine {
             notifier,
             tx,
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            health_cache: std::sync::Mutex::new(None),
         }
+    }
+
+    /// The health report, reused for [`HEALTH_TTL`] and dropped after each sync.
+    pub async fn health_report(&self) -> helix_core::health::Health {
+        if let Some((at, report)) = self.health_cache.lock().ok().and_then(|c| c.clone())
+            && at.elapsed() < HEALTH_TTL
+        {
+            return report;
+        }
+        let report = helix_core::health::report(&self.cfg, &self.pool, Utc::now()).await;
+        if let Ok(mut cache) = self.health_cache.lock() {
+            *cache = Some((std::time::Instant::now(), report.clone()));
+        }
+        report
     }
 
     /// True while a sync runs in this process.
@@ -162,7 +183,16 @@ impl Engine {
     }
 
     /// Sync one source while already holding the lock (see [`Engine::try_lock_sync`]).
-    pub async fn sync_source_locked(&self, _guard: &SyncGuard, source: &Source) -> SyncOutcome {
+    /// A finished sync changes the facts, so the cached health report is dropped.
+    pub async fn sync_source_locked(&self, guard: &SyncGuard, source: &Source) -> SyncOutcome {
+        let outcome = self.sync_source_inner(guard, source).await;
+        if let Ok(mut cache) = self.health_cache.lock() {
+            *cache = None;
+        }
+        outcome
+    }
+
+    async fn sync_source_inner(&self, _guard: &SyncGuard, source: &Source) -> SyncOutcome {
         let run_id = sqlx::query(
             "INSERT INTO sync_runs (source_id, started_at, status)
              VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'running')",
@@ -1634,5 +1664,45 @@ mod http_cache_tests {
             "the last sync must be the 304"
         );
         assert_eq!(state(pool.clone()).await, ("ok".into(), None, notice));
+    }
+}
+
+#[cfg(test)]
+mod health_cache_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn health_report_is_served_from_cache_until_it_expires() {
+        let dir = std::env::temp_dir().join(format!("helix-health-{}", std::process::id()));
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = dir.clone();
+        cfg.notifications.desktop = false;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel(4);
+        let notifier = Notifier::new(cfg.notifications.clone());
+        let engine = Engine::new(Arc::new(cfg), pool, notifier, tx);
+
+        let fresh = engine.health_report().await;
+        // A stored report is what the next caller gets, while it is fresh.
+        let mut marked = fresh.clone();
+        marked.summary = "depuis le cache".into();
+        *engine.health_cache.lock().unwrap() = Some((std::time::Instant::now(), marked));
+        assert_eq!(engine.health_report().await.summary, "depuis le cache");
+
+        // Once older than the TTL, it is rebuilt.
+        let old = std::time::Instant::now() - HEALTH_TTL - std::time::Duration::from_secs(1);
+        let mut stale = fresh.clone();
+        stale.summary = "trop vieux".into();
+        *engine.health_cache.lock().unwrap() = Some((old, stale));
+        assert_ne!(engine.health_report().await.summary, "trop vieux");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
