@@ -87,10 +87,9 @@ stat -c '%U:%G %a %n' /srv/helix/config.toml /srv/helix/data /srv/helix/secrets 
 `./scripts/calendar-token.sh rotate`, puis lis la nouvelle adresse avec `helix connect`
 et réabonne les calendriers. L'ancienne adresse répond 404 aussitôt.
 
-`helix connect` affiche l'URL ICS en clair à l'écran : c'est le seul affichage voulu, lancé
-à la main. `GET /api/config` renvoie aussi `calendar_url` à une session connectée (point ouvert :
-à traiter). Les journaux ne l'impriment jamais : le chemin `/cal/<jeton>/…`
-y est masqué (`/cal/***/…`).
+L'URL ICS (avec le jeton) n'est affichée que par `helix connect` et par Réglages › Agenda,
+pour le propriétaire connecté. Elle n'est jamais écrite dans les journaux : le chemin
+`/cal/<jeton>/…` y est masqué (`/cal/***/…`).
 
 Si un fichier de secrets existe mais est illisible ou vide, Helix journalise une erreur
 (sans valeur) et **ne génère aucun jeton** : `config.toml` reste inchangé. Corrige les
