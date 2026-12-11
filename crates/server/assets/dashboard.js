@@ -579,6 +579,7 @@
   function navigate(view) {
     if (view === "more") return openMoreMenu();
     commitPendingAction();
+    closeDocument(); // the document viewer belongs to the Documents view
     state.view = view;
     // With problems pending, Réglages opens on État du hub (the dot's target).
     if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
@@ -3328,7 +3329,13 @@
   function closeDocument() {
     const panel = document.querySelector(".doc-viewer");
     if (!panel) return;
+    // Focus inside the viewer would be lost with it: hand it to the page instead.
+    const hadFocus = panel.contains(document.activeElement);
     panel.remove();
+    if (hadFocus) {
+      const main = document.querySelector(".app-main");
+      if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+    }
     if (docViewerKeys) document.removeEventListener("keydown", docViewerKeys);
     docViewerKeys = null;
   }
