@@ -35,7 +35,7 @@
     refreshPending: false,
     taskIndex: new Map(), // tasks as last rendered, read by the edit form
     ptrBusy: false,
-    counts: { trash: 0 },
+    counts: { trash: 0, inbox: 0 },
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
@@ -334,14 +334,17 @@
     document.querySelectorAll(`[data-badge="${name}"]`).forEach((node) => {
       node.textContent = String(value);
       node.hidden = value === 0;
-      node.setAttribute("aria-label", plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
+      node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
     });
   }
 
   // Fire-and-forget: keeps the Corbeille badge honest after actions made elsewhere. A 404 just leaves it blank.
   async function loadTrashCount() {
     const dashboard = await optionalApi("/api/dashboard").catch(() => null);
-    if (dashboard) setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
+    if (dashboard) {
+      setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
+      if (dashboard.inbox != null) setBadge("inbox", dashboard.inbox);
+    }
   }
 
   // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
@@ -369,7 +372,7 @@
             ${navButton("today", "Aujourd'hui", "today", "", true)}
             ${navButton("tasks", "Tâches", "tasks", "", true)}
             ${navButton("calendar", "Agenda", "calendar")}
-            ${navButton("inbox", "Boîte de réception", "inbox")}
+            ${navButton("inbox", "Boîte de réception", "inbox", "", true)}
           </div>
           <div class="nav-section">
             <div class="nav-label">Retrouver</div>
@@ -412,7 +415,7 @@
           ${navButton("today", "Aujourd'hui", "today")}
           ${navButton("tasks", "Tâches", "tasks")}
           ${navButton("calendar", "Agenda", "calendar")}
-          ${navButton("inbox", "Boîte", "inbox")}
+          ${navButton("inbox", "Boîte", "inbox", "", true)}
           <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}</button>
         </nav>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
@@ -862,6 +865,7 @@
     state.events = events;
     const pastEvents = setPastEvents(allPastEvents);
     setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
+    if (dashboard.inbox != null) setBadge("inbox", dashboard.inbox);
     const now = new Date();
     const todayStart = startOfLocalDay(now);
     const tomorrow = new Date(todayStart);
@@ -2820,6 +2824,7 @@
     const deleted = [
       ...(data.tasks || []).map((task) => ({ kind: "task", item: task })),
       ...(data.events || []).map((event) => ({ kind: "event", item: event })),
+      ...(data.items || []).map((item) => ({ kind: "item", item })),
     ];
     const archived = data.archived || [];
     const done = data.done || [];
@@ -2828,7 +2833,7 @@
     const trashRow = ({ kind, item }) => `<article class="trash-row" data-trash-kind="${kind}" data-trash-id="${Number(item.id)}">
       <div class="trash-copy">
         <div class="trash-title">${esc(item.title)}</div>
-        <div class="trash-meta"><span class="tag">${kind === "task" ? "Tâche" : "Événement"}</span>${item.trashed_at ? `<time datetime="${esc(item.trashed_at)}">Supprimé le ${esc(formatDate(item.trashed_at))}</time>` : ""}</div>
+        <div class="trash-meta"><span class="tag">${kind === "task" ? "Tâche" : kind === "item" ? "Boîte de réception" : "Événement"}</span>${item.trashed_at ? `<time datetime="${esc(item.trashed_at)}">Supprimé le ${esc(formatDate(item.trashed_at))}</time>` : ""}</div>
       </div>
       <div class="trash-actions">
         <button class="btn btn-small" type="button" data-trash-action="restore">Restaurer</button>
@@ -2934,55 +2939,228 @@
     }
   }
 
+  // ---------- Boîte de réception: tri jusqu'à zéro (#24) ----------
+  // Only what is new or read and not sorted yet. Each item leaves through Lu / Tâche / Planifier / Archiver / Corbeille.
+  // Keys (no input focused): e archive, t task, # trash, j/k move, x select.
+  const inbox = { items: [], selected: new Set(), active: null, index: 0 };
+  const inboxWide = () => window.matchMedia("(min-width: 900px)").matches;
+
+  const INBOX_ACTIONS = {
+    read: { label: "Lu", done: "Marqué comme lu." },
+    task: { label: "Créer une tâche", done: "Tâche créée." },
+    plan: { label: "Planifier", done: "Tâche planifiée." },
+    archive: { label: "Archiver", done: "Archivé.", undo: true },
+    trash: { label: "Corbeille", done: "Mis à la corbeille.", undo: true },
+  };
+
+  function inboxTargets() {
+    if (inbox.selected.size) return [...inbox.selected];
+    return inbox.active != null ? [inbox.active] : [];
+  }
+
+  async function inboxAct(action, extra = {}, ids = inboxTargets()) {
+    if (!ids.length) return toast("Choisis d’abord un élément.");
+    const meta = INBOX_ACTIONS[action];
+    try {
+      await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action, ...extra }) });
+      // Keep the cursor where it was: the next item slides into place.
+      inbox.selected.clear();
+      inbox.active = null;
+      document.querySelector("dialog.inbox-sheet")?.remove();
+      const undo = meta.undo ? { label: "Annuler", run: async () => {
+        try { await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action: "restore" }) }); await refresh(); } catch (failure) { toast(failure.message); }
+      } } : null;
+      toast(ids.length > 1 ? `${meta.done.replace(/\.$/, "")} (${ids.length}).` : meta.done, undo);
+      await refresh();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  function inboxPlan(ids = inboxTargets()) {
+    if (!ids.length) return toast("Choisis d’abord un élément.");
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const dialog = document.createElement("dialog");
+    dialog.className = "item-dialog inbox-plan";
+    dialog.setAttribute("aria-label", "Planifier");
+    dialog.innerHTML = `<form method="dialog" class="dialog-panel">
+      <header class="dialog-head"><div><h2>Planifier</h2><p>${plural(ids.length, "élément")} → tâche avec échéance</p></div></header>
+      <div class="dialog-body">
+        <label class="form-field">Pour le jour<input type="date" name="day" value="${iso(tomorrow)}" required></label>
+        <div class="inbox-quick">
+          <button class="btn btn-small" type="button" data-days="0">Aujourd’hui</button>
+          <button class="btn btn-small" type="button" data-days="1">Demain</button>
+          <button class="btn btn-small" type="button" data-days="7">Dans 7 jours</button>
+        </div>
+        <div class="inbox-plan-foot"><button class="btn btn-quiet" type="button" data-cancel>Annuler</button><button class="btn btn-primary" type="submit">Planifier</button></div>
+      </div></form>`;
+    document.body.appendChild(dialog);
+    const input = dialog.querySelector("input");
+    dialog.querySelectorAll("[data-days]").forEach((b) => b.addEventListener("click", () => {
+      const d = new Date();
+      d.setDate(d.getDate() + Number(b.dataset.days));
+      input.value = iso(d);
+    }));
+    dialog.querySelector("[data-cancel]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("submit", () => { if (input.value) inboxAct("plan", { due_date: input.value }, ids); });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    input.focus();
+  }
+
+  function inboxPreview(item, sheet = false) {
+    const body = item.body_md || item.summary || "Pas de contenu détaillé.";
+    const unread = item.status === "new";
+    return `<article class="inbox-preview" data-preview="${Number(item.id)}">
+      <header><h2 class="inbox-preview-title">${esc(item.title)}</h2>
+        <p class="inbox-preview-meta">${esc(item.source_name || "Autres")} · ${esc(item.kind)}${item.author ? ` · ${esc(item.author)}` : ""} · ${esc(formatDate(item.fetched_at))}${item.due_at ? ` · échéance ${esc(formatDate(item.due_at))}` : ""}</p></header>
+      <div class="prose inbox-preview-body">${esc(body)}</div>
+      ${item.url ? `<p><a href="${esc(item.url)}" target="_blank" rel="noreferrer">Ouvrir la source</a></p>` : ""}
+      ${sheet ? `<div class="inbox-actions is-sheet" data-id="${Number(item.id)}">
+        ${unread ? '<button class="btn" type="button" data-act="read">Lu</button>' : ""}
+        <button class="btn btn-primary" type="button" data-act="task">Créer une tâche</button>
+        <button class="btn" type="button" data-act="plan">Planifier</button>
+        <button class="btn" type="button" data-act="archive">Archiver</button>
+        <button class="btn btn-quiet" type="button" data-act="trash">Corbeille</button></div>` : ""}
+    </article>`;
+  }
+
   async function viewInbox(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la boîte de réception");
-    const categories = state.categories || await api("/api/categories");
-    state.categories = categories;
+    const data = await api("/api/inbox");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    page.innerHTML = `${pageHeader("Boîte de réception", "Tout ce qui arrive de tes sources, recherchable et classable.")}
-      <section class="panel">
-        <div class="search-bar">${icons.search}<label class="visually-hidden" for="inboxSearch">Rechercher</label><input id="inboxSearch" type="search" placeholder="Titre, contenu ou expéditeur…"></div>
-        <div class="form-grid form-grid-spaced">
-          <label class="form-field">Catégorie<select id="inboxCategory"><option value="">Toutes les catégories</option>${categories.map((category) => `<option value="${esc(category.name)}">${esc(category.name)}</option>`).join("")}</select></label>
-          <label class="form-field">État<select id="inboxStatus"><option value="">Tous</option><option value="new">Non lu</option><option value="read">Lu</option><option value="done">Terminé</option></select></label>
-        </div>
-        <div id="inboxList" class="activity-list"><div class="empty-state">Recherche en cours…</div></div>
-        <button class="btn" id="loadMoreItems" type="button" hidden>Charger plus</button>
-      </section>`;
-    const search = document.getElementById("inboxSearch");
-    const category = document.getElementById("inboxCategory");
-    const status = document.getElementById("inboxStatus");
-    const list = document.getElementById("inboxList");
-    const more = document.getElementById("loadMoreItems");
-    let offset = 0;
-    let debounceTimer;
-    async function load(reset = false) {
-      if (reset) offset = 0;
-      const params = new URLSearchParams({ limit: "80", offset: String(offset) });
-      if (search.value.trim()) params.set("q", search.value.trim());
-      if (category.value) params.set("category", category.value);
-      if (status.value) params.set("status", status.value);
-      try {
-        const items = await api(`/api/items?${params}`);
-        list.innerHTML = reset ? "" : list.innerHTML;
-        const rows = items.map((item) => itemRow(item)).join("");
-        if (reset) list.innerHTML = rows || '<div class="empty-state"><strong>Aucun résultat.</strong><p>Essaie un autre mot ou retire un filtre.</p></div>';
-        else list.insertAdjacentHTML("beforeend", rows);
-        offset += items.length;
-        more.hidden = items.length < 80;
-      } catch (failure) {
-        list.innerHTML = `<div class="error-state"><strong>La boîte n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelixUI.refresh()">Réessayer</button></div>`;
-      }
+    inbox.items = data.items;
+    setBadge("inbox", data.counts.new);
+    const ids = new Set(inbox.items.map((i) => i.id));
+    inbox.selected = new Set([...inbox.selected].filter((id) => ids.has(id)));
+    if (!ids.has(inbox.active)) inbox.active = inbox.items.length && inboxWide() ? inbox.items[Math.min(inbox.index, inbox.items.length - 1)].id : null;
+    const sub = data.counts.total
+      ? `${plural(data.counts.new, "nouveau", "nouveaux")} · ${plural(data.counts.total, "élément")} à trier. Les lus partent en archive après ${plural(data.read_item_days, "jour")}.`
+      : "Rien à trier.";
+    if (!data.counts.total) {
+      page.innerHTML = `${pageHeader("Boîte de réception", sub)}
+        <section class="panel"><div class="empty-state inbox-zero">${icons.check}<strong>Tout est trié</strong><p>Ce qui arrive de tes sources apparaîtra ici.</p></div></section>`;
+      return;
     }
-    search.addEventListener("input", () => {
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => load(true), 220);
+    const groups = data.sources.map((src) => ({ src, rows: inbox.items.filter((i) => (i.source_id ?? null) === src.id) })).filter((g) => g.rows.length);
+    const row = (item) => `<div class="inbox-row${item.status === "new" ? " is-new" : ""}" data-id="${Number(item.id)}" aria-current="${item.id === inbox.active}">
+        <label class="inbox-check"><input type="checkbox" ${inbox.selected.has(item.id) ? "checked" : ""} aria-label="Choisir « ${esc(item.title)} »"></label>
+        <button class="inbox-open" type="button"><span class="inbox-title">${esc(item.title)}</span>
+          <span class="inbox-meta">${item.status === "new" ? '<span class="tag is-new">Nouveau</span>' : ""}<span class="tag">${esc(item.kind)}</span>${item.due_at ? `<span class="tag">${esc(formatDate(item.due_at, { dateOnly: true }))}</span>` : ""}<span>${esc(formatDate(item.fetched_at, { dateOnly: true }))}</span></span></button>
+      </div>`;
+    page.innerHTML = `${pageHeader("Boîte de réception", sub)}
+      <div class="inbox-bar" role="toolbar" aria-label="Actions sur la sélection">
+        <label class="inbox-all"><input type="checkbox" id="inboxAll" aria-label="Tout choisir"><span id="inboxSel">Tout choisir</span></label>
+        <div class="inbox-actions">
+          <button class="btn" type="button" data-act="read">Lu</button>
+          <button class="btn btn-primary" type="button" data-act="task">Créer une tâche</button>
+          <button class="btn" type="button" data-act="plan">Planifier</button>
+          <button class="btn" type="button" data-act="archive">Archiver <kbd>e</kbd></button>
+          <button class="btn btn-quiet" type="button" data-act="trash">Corbeille <kbd>#</kbd></button>
+        </div>
+      </div>
+      <div class="inbox-layout">
+        <div class="inbox-list">${groups.map((g) => `<section class="inbox-group" aria-label="${esc(g.src.name)}">
+          <h3 class="inbox-group-title">${esc(g.src.name)} <span>${g.src.new ? `${g.src.new} nouveau${g.src.new > 1 ? "x" : ""} · ` : ""}${g.src.count}</span></h3>${g.rows.map(row).join("")}</section>`).join("")}</div>
+        <aside class="inbox-side" id="inboxSide" aria-label="Aperçu"></aside>
+      </div>`;
+    const side = document.getElementById("inboxSide");
+    const find = (id) => inbox.items.find((i) => i.id === id);
+    const sync = () => {
+      page.querySelectorAll(".inbox-row").forEach((r) => {
+        const id = Number(r.dataset.id);
+        r.setAttribute("aria-current", String(id === inbox.active));
+        r.querySelector("input").checked = inbox.selected.has(id);
+      });
+      const n = inbox.selected.size;
+      document.getElementById("inboxSel").textContent = n ? plural(n, "choisi") : "Tout choisir";
+      document.getElementById("inboxAll").checked = n === inbox.items.length;
+      const item = find(inbox.active);
+      if (inboxWide()) side.innerHTML = item ? inboxPreview(item) : '<p class="panel-description">Choisis un élément pour le lire.</p>';
+      inbox.index = Math.max(0, inbox.items.findIndex((i) => i.id === inbox.active));
+    };
+    const openSheet = (item) => {
+      document.querySelector("dialog.inbox-sheet")?.remove();
+      const dialog = document.createElement("dialog");
+      dialog.className = "sheet inbox-sheet";
+      dialog.setAttribute("aria-label", item.title);
+      dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item, true)}</div>
+        <div class="inbox-sheet-foot"><button class="btn btn-quiet" type="button" data-close>Fermer</button></div></div>`;
+      document.body.appendChild(dialog);
+      dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+      dialog.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
+        const id = Number(b.closest("[data-id]").dataset.id);
+        dialog.close();
+        if (b.dataset.act === "plan") inboxPlan([id]); else inboxAct(b.dataset.act, {}, [id]);
+      }));
+      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      dialog.showModal();
+      if (item.status === "new") api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids: [item.id], action: "read" }) }).then(() => loadInboxCount()).catch(() => {});
+    };
+    page.querySelectorAll(".inbox-row").forEach((r) => {
+      const id = Number(r.dataset.id);
+      r.querySelector(".inbox-open").addEventListener("click", () => {
+        inbox.active = id;
+        sync();
+        if (!inboxWide()) openSheet(find(id));
+      });
+      r.querySelector("input").addEventListener("change", (e) => {
+        if (e.target.checked) inbox.selected.add(id); else inbox.selected.delete(id);
+        sync();
+      });
     });
-    category.addEventListener("change", () => load(true));
-    status.addEventListener("change", () => load(true));
-    more.addEventListener("click", () => load(false));
-    await load(true);
+    document.getElementById("inboxAll").addEventListener("change", (e) => {
+      inbox.selected = e.target.checked ? new Set(inbox.items.map((i) => i.id)) : new Set();
+      sync();
+    });
+    page.querySelectorAll(".inbox-bar [data-act]").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.act === "plan") inboxPlan(); else inboxAct(b.dataset.act);
+    }));
+    sync();
+  }
+
+  async function saveReadItemDays(input) {
+    const days = Number(input.value);
+    try {
+      const saved = await api("/api/defaults", { method: "PUT", body: JSON.stringify({ read_item_days: days }) });
+      input.value = saved.read_item_days;
+      toast("Réglage enregistré.");
+    } catch (failure) {
+      toast(failure.message);
+      await refresh();
+    }
+  }
+
+  async function loadInboxCount() {
+    const dashboard = await optionalApi("/api/dashboard").catch(() => null);
+    if (dashboard && dashboard.inbox != null) setBadge("inbox", dashboard.inbox);
+  }
+
+  // Inbox keys; true when the key was used.
+  function inboxKey(event) {
+    if (event.key === "e") inboxAct("archive");
+    else if (event.key === "t") inboxAct("task");
+    else if (event.key === "#") inboxAct("trash");
+    else if (event.key === "j" || event.key === "k") {
+      if (!inbox.items.length) return false;
+      const at = inbox.items.findIndex((i) => i.id === inbox.active);
+      const next = Math.min(inbox.items.length - 1, Math.max(0, at + (event.key === "j" ? 1 : -1)));
+      inbox.active = inbox.items[next].id;
+      document.querySelectorAll(".inbox-row").forEach((r) => r.setAttribute("aria-current", String(Number(r.dataset.id) === inbox.active)));
+      document.querySelector(`.inbox-row[data-id="${inbox.active}"]`)?.scrollIntoView({ block: "nearest" });
+      const side = document.getElementById("inboxSide");
+      if (side && inboxWide()) side.innerHTML = inboxPreview(inbox.items[next]);
+      inbox.index = next;
+    } else if (event.key === "x") {
+      if (inbox.active == null) return false;
+      if (inbox.selected.has(inbox.active)) inbox.selected.delete(inbox.active); else inbox.selected.add(inbox.active);
+      const box = document.querySelector(`.inbox-row[data-id="${inbox.active}"] input`);
+      if (box) box.checked = inbox.selected.has(inbox.active);
+    } else return false;
+    return true;
   }
 
   const DOCUMENT_KINDS = {
@@ -3352,7 +3530,7 @@
   async function viewSettings(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des réglages");
-    const [config, sources, settings, readiness, notices, notifyStatus, syncSettings] = await Promise.all([
+    const [config, sources, settings, readiness, notices, notifyStatus, syncSettings, cleanup] = await Promise.all([
       api("/api/config"),
       api("/api/sources"),
       api("/api/settings"),
@@ -3360,6 +3538,7 @@
       optionalApi("/api/notifications?limit=30"),
       loadNotifyStatus(),
       optionalApi("/api/sync/settings"),
+      optionalApi("/api/defaults"),
     ]);
     const readinessLabel = { ok: "Prêt", warn: "À vérifier", missing: "Manquant" };
     const readinessRow = (check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" ? "" : "is-warn"}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${readinessLabel[check.status] || "État"} : </span>${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`;
@@ -3389,7 +3568,8 @@
             <div class="settings-control"><input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div></div>`)
         + settingsGroup("Rangement", [
           settingsRow("Couleur des agendas", "Choisie source par source.", `<button class="btn" type="button" onclick="HelixUI.showSettingsSection('sync')">Voir les sources</button>`),
-          settingsRow("Corbeille", "Les tâches et événements supprimés y restent 30 jours, puis sont effacés.", `<button class="btn" type="button" onclick="HelixUI.navigate('trash')">Ouvrir la corbeille</button>`),
+          cleanup ? settingsRow("Archivage des éléments lus", "Un élément de la boîte de réception marqué « Lu » est archivé après ce nombre de jours (1 à 365).", `<input id="readItemDays" type="number" min="1" max="365" inputmode="numeric" value="${Number(cleanup.read_item_days) || 7}" onchange="HelixUI.saveReadItemDays(this)"> <span class="settings-value">jours</span>`, { forId: "readItemDays" }) : "",
+          settingsRow("Corbeille", "Les tâches, événements et éléments supprimés y restent 30 jours, puis sont effacés.", `<button class="btn" type="button" onclick="HelixUI.navigate('trash')">Ouvrir la corbeille</button>`),
         ].join("")),
       account: settingsGroup("", [
         settingsRow("Utilisateur", "Le compte connecté sur cet appareil.", `<span class="settings-value">${esc(state.user?.username || "Compte Helix")}</span>`),
@@ -4222,6 +4402,7 @@
       }
       if (typing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
       if (event.key === "/") { event.preventDefault(); openPalette(); }
+      else if (state.view === "inbox" && inboxKey(event)) event.preventDefault();
       else if (event.key === "n") { event.preventDefault(); openTaskComposer(); }
     });
   }
@@ -4243,6 +4424,7 @@
     decideEvent,
     logout,
     markRead,
+    saveReadItemDays,
     navigate,
     openDocument,
     openItem,
