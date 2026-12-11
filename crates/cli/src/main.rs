@@ -76,7 +76,12 @@ enum NotifyCmd {
 
 #[derive(Subcommand)]
 enum UserCmd {
-    Add { username: String },
+    Add {
+        username: String,
+        /// Read the password from stdin (first line) instead of the hidden prompt.
+        #[arg(long)]
+        password_stdin: bool,
+    },
     List,
 }
 
@@ -210,9 +215,14 @@ async fn user(cmd: UserCmd) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
     match cmd {
-        UserCmd::Add { username } => {
-            let password = if let Ok(p) = std::env::var("HELIX_PASSWORD") {
-                p
+        UserCmd::Add {
+            username,
+            password_stdin,
+        } => {
+            let password = if password_stdin {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                line.trim_end_matches(['\r', '\n']).to_string()
             } else {
                 let first = rpassword::prompt_password(format!("Mot de passe pour {username} : "))?;
                 let second = rpassword::prompt_password("Confirmer le mot de passe : ")?;

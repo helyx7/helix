@@ -124,3 +124,28 @@ pub async fn user_count(pool: &SqlitePool) -> Result<i64> {
         .await?;
     Ok(row.0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn create_user_stores_an_argon2id_hash_never_the_password() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let password = "correct-horse-battery";
+        let user = create_user(&pool, "admin", password).await.unwrap();
+        let (stored,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = ?")
+            .bind(user.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(stored.starts_with("$argon2id$"), "stored: {stored}");
+        assert!(!stored.contains(password), "plain password in users row");
+        assert!(verify_password(&stored, password));
+    }
+}

@@ -228,7 +228,11 @@ systemd et préparation du téléphone.
 ## Sécurité
 
 - Un compte, mot de passe argon2id, session en cookie `HttpOnly`, `SameSite=Lax`,
-  `Secure` quand `server.secure_cookies = true`.
+  `Secure` quand `server.secure_cookies = true`. Le mot de passe n'est saisi que
+  par `helix user add` (invite cachée, ou `--password-stdin`) ; aucune variable
+  d'environnement ne le porte. Le hash est vérifié par test (`$argon2id$`).
+- `/api/login` : le corps de la requête n'est pas journalisé (le `TraceLayer`
+  ne log que méthode, chemin et statut).
 - Le token ICS est un secret de lecture : 24 octets aléatoires, comparable en
   temps constant côté route (à durcir).
 - Aucun port exposé à Internet : le serveur écoute sur `127.0.0.1` derrière Caddy
