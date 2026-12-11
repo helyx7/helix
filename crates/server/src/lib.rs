@@ -1742,24 +1742,22 @@ async fn put_defaults(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Map<String, Value>>,
 ) -> Result<Json<Value>, AppError> {
-    let mut overrides = helix_core::cleanup::overrides(&state.pool)
-        .await
-        .map_err(AppError::internal)?;
+    let mut changes: Vec<(String, Option<i64>)> = Vec::with_capacity(body.len());
     for (key, value) in body {
         if !helix_core::cleanup::KEYS.contains(&key.as_str()) {
             return Err(AppError::bad(format!("réglage inconnu : {key}")));
         }
         if value.is_null() {
-            overrides.remove(&key);
+            changes.push((key, None));
             continue;
         }
         let days = value
             .as_i64()
             .ok_or_else(|| AppError::bad("le délai doit être un nombre entier de jours"))?;
         helix_core::cleanup::CleanupSettings::check(&key, days).map_err(AppError::bad)?;
-        overrides.insert(key, json!(days));
+        changes.push((key, Some(days)));
     }
-    helix_core::cleanup::save_overrides(&state.pool, &overrides)
+    helix_core::cleanup::apply_changes(&state.pool, &changes)
         .await
         .map_err(AppError::internal)?;
     let _ = state.tx.send("refresh".into());

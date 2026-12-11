@@ -3700,7 +3700,7 @@
   function cleanupBlock(cleanup, morningHour) {
     if (!cleanup) return "";
     const rows = CLEANUP_FIELDS.map(([key, label, help, max]) => settingsRow(label, `${help} (1 à ${max} jours)`,
-      `<input id="cleanup-${key}" type="number" min="1" max="${max}" inputmode="numeric" data-cleanup="${key}" value="${Number(cleanup[key]) || 1}"> <span class="settings-value">jours</span>`,
+      `<input id="cleanup-${key}" type="number" min="1" max="${max}" inputmode="numeric" data-cleanup="${key}" data-good="${Number(cleanup[key]) || 1}" value="${Number(cleanup[key]) || 1}"> <span class="settings-value">jours</span>`,
       { forId: `cleanup-${key}` })).join("");
     const hour = typeof morningHour === "number"
       ? settingsRow("Rappel du matin", "Heure du rappel des échéances « toute la journée ».",
@@ -3726,11 +3726,14 @@
         if (field.dataset.cleanup) {
           const saved = await api("/api/defaults", { method: "PUT", body: JSON.stringify({ [field.dataset.cleanup]: Number(field.value) }) });
           field.value = saved[field.dataset.cleanup];
+          field.dataset.good = field.value;
         } else if (field.id === "morningHour") {
           await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify({ morning_hour: Number(field.value) }) });
         } else return;
         saveLine("cleanupSaveStatus", "Enregistré.");
       } catch (failure) {
+        // Rejected (empty, 0, 1.5, out of range): put the last saved value back.
+        if (field.dataset.good) field.value = field.dataset.good;
         saveLine("cleanupSaveStatus", failure.message, true);
       }
     });
@@ -3767,7 +3770,7 @@
       settingsRow("Dernière vérification de mise à jour", update ? esc(update.message || "") : "Le serveur n’a pas encore vérifié les mises à jour.",
         update ? `<span class="settings-value">${esc(UPDATE_RESULTS[update.result] || update.result)} · ${esc(formatDate(update.at, { weekday: "short" }))}${update.version ? ` · ${esc(update.version)}` : ""}</span>` : `<span class="settings-value">Jamais</span>`),
     ].join(""))}
-    ${settingsGroup("Documentation", `<ul class="about-links">${docs.map(([label, path]) => `<li><a href="https://github.com/helyx7/helix/blob/main/${path}" target="_blank" rel="noopener noreferrer">${label}</a></li>`).join("")}</ul>`)}`;
+    ${settingsGroup("Documentation (GitHub, compte requis)", `<ul class="about-links">${docs.map(([label, path]) => `<li><a href="https://github.com/helyx7/helix/blob/main/${path}" target="_blank" rel="noopener noreferrer">${label}</a></li>`).join("")}</ul>`)}`;
   }
 
   // One setting: name and short help on the left, its control on the right.
