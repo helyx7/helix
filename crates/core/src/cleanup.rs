@@ -119,6 +119,40 @@ pub async fn load(pool: &SqlitePool, defaults: &CleanupSettings) -> Result<Clean
     Ok(out)
 }
 
+/// Change some keys (`None` gives a key back to its default). Each key is one atomic
+/// SQL update of the stored object, all in one transaction, so two requests that
+/// touch different keys at the same moment cannot drop each other's value.
+pub async fn apply_changes(pool: &SqlitePool, changes: &[(String, Option<i64>)]) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    for (key, value) in changes {
+        if !KEYS.contains(&key.as_str()) {
+            anyhow::bail!("unknown cleanup key {key}");
+        }
+        let path = format!("$.{key}");
+        let base = "CASE WHEN json_valid(settings.value) AND json_type(settings.value) = 'object'
+                         THEN settings.value ELSE '{}' END";
+        let sql = match value {
+            Some(_) => format!(
+                "INSERT INTO settings (key, value) VALUES (?1, json_set('{{}}', ?2, ?3))
+                 ON CONFLICT(key) DO UPDATE SET value = json_set({base}, ?2, ?3)"
+            ),
+            None => format!(
+                "INSERT INTO settings (key, value) VALUES (?1, '{{}}')
+                 ON CONFLICT(key) DO UPDATE SET value = json_remove({base}, ?2)"
+            ),
+        };
+        let query = sqlx::query(&sql).bind(KEY).bind(&path);
+        match value {
+            Some(days) => query.bind(days),
+            None => query,
+        }
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 pub async fn save_overrides(pool: &SqlitePool, map: &Map<String, Value>) -> Result<()> {
     db::set_setting(pool, KEY, &serde_json::to_string(map)?).await
 }
@@ -170,5 +204,44 @@ mod tests {
             "invalid saved value falls back"
         );
         assert_eq!(effective.trash_days, 14, "config default still applies");
+    }
+
+    #[tokio::test]
+    async fn changes_touch_only_their_key_and_null_resets() {
+        let pool = pool().await;
+        let defaults = CleanupSettings::default();
+        apply_changes(&pool, &[("done_task_days".into(), Some(5))])
+            .await
+            .unwrap();
+        apply_changes(
+            &pool,
+            &[
+                ("trash_days".into(), Some(60)),
+                ("read_item_days".into(), Some(3)),
+            ],
+        )
+        .await
+        .unwrap();
+        let s = load(&pool, &defaults).await.unwrap();
+        assert_eq!(
+            (s.done_task_days, s.trash_days, s.read_item_days),
+            (5, 60, 3)
+        );
+        apply_changes(&pool, &[("trash_days".into(), None)])
+            .await
+            .unwrap();
+        let s = load(&pool, &defaults).await.unwrap();
+        assert_eq!((s.done_task_days, s.trash_days), (5, defaults.trash_days));
+        // A damaged stored value is replaced, not fatal.
+        db::set_setting(&pool, KEY, "not json").await.unwrap();
+        apply_changes(&pool, &[("past_event_days".into(), Some(9))])
+            .await
+            .unwrap();
+        assert_eq!(load(&pool, &defaults).await.unwrap().past_event_days, 9);
+        assert!(
+            apply_changes(&pool, &[("nope".into(), Some(1))])
+                .await
+                .is_err()
+        );
     }
 }

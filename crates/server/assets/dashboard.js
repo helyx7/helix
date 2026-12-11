@@ -39,6 +39,7 @@
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
+  const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
   const PWA_CACHE_VERSION = "helix-shell-v19";
 
@@ -3132,18 +3133,6 @@
     sync();
   }
 
-  async function saveReadItemDays(input) {
-    const days = Number(input.value);
-    try {
-      const saved = await api("/api/defaults", { method: "PUT", body: JSON.stringify({ read_item_days: days }) });
-      input.value = saved.read_item_days;
-      toast("Réglage enregistré.");
-    } catch (failure) {
-      toast(failure.message);
-      await refresh();
-    }
-  }
-
   async function loadInboxCount() {
     const dashboard = await optionalApi("/api/dashboard").catch(() => null);
     if (dashboard && dashboard.inbox != null) setBadge("inbox", dashboard.inbox);
@@ -3983,8 +3972,108 @@
   // Every section stays in the DOM, so the forms keep their handlers and their typed values.
   const SETTINGS_SECTIONS = [
     ["general", "Général"], ["notifications", "Notifications"], ["sync", "Synchronisation et sources"],
-    ["agenda", "Agenda et tâches"], ["account", "Compte"], ["status", "État du hub"],
+    ["agenda", "Agenda et tâches"], ["appearance", "Apparence"], ["account", "Compte"], ["status", "État du hub"],
+    ["about", "À propos"],
   ];
+
+  // Cleanup delays (/api/defaults, #54): [key, label, help, max]. Every field saves when it changes.
+  const CLEANUP_FIELDS = [
+    ["past_event_days", "Événements passés", "Un événement passé sans décision part en archive après ce délai.", 30],
+    ["done_task_days", "Tâches terminées", "Une tâche terminée reste barrée dans les listes pendant ce délai.", 30],
+    ["retired_task_days", "Tâches retirées", "Une tâche retirée part à la corbeille après ce délai.", 30],
+    ["read_item_days", "Éléments lus de la boîte", "Un élément de la boîte de réception marqué « Lu » est archivé après ce délai.", 365],
+    ["trash_days", "Corbeille", "Ce qui est à la corbeille est effacé pour de bon après ce délai.", 365],
+  ];
+
+  // Per-device display options (kept in this browser, like the task view mode).
+  const START_VIEWS = [["today", "Aujourd’hui"], ["tasks", "Tâches"], ["calendar", "Agenda"], ["inbox", "Boîte de réception"]];
+
+  function applyDisplayPrefs() {
+    document.documentElement.classList.toggle("reduce-motion", readPref("reduce-motion", "0") === "1");
+  }
+
+  function saveLine(id, text, isError = false) {
+    const line = document.getElementById(id);
+    if (!line) return;
+    line.textContent = text;
+    line.classList.toggle("is-error", isError);
+  }
+
+  function cleanupBlock(cleanup, morningHour) {
+    if (!cleanup) return "";
+    const rows = CLEANUP_FIELDS.map(([key, label, help, max]) => settingsRow(label, `${help} (1 à ${max} jours)`,
+      `<input id="cleanup-${key}" type="number" min="1" max="${max}" inputmode="numeric" data-cleanup="${key}" data-good="${Number(cleanup[key]) || 1}" value="${Number(cleanup[key]) || 1}"> <span class="settings-value">jours</span>`,
+      { forId: `cleanup-${key}` })).join("");
+    const hour = typeof morningHour === "number"
+      ? settingsRow("Rappel du matin", "Heure du rappel des échéances « toute la journée ».",
+        `<select id="morningHour" aria-label="Heure du rappel du matin">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === morningHour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select>`,
+        { forId: "morningHour" })
+      : "";
+    return `<div class="settings-block" id="cleanupBlock">
+      <h3 class="settings-block-title">Rangement automatique</h3>
+      <p class="settings-intro">Chaque réglage s’enregistre dès que tu le modifies.</p>
+      ${rows}${hour}
+      ${settingsRow("Corbeille", "Retrouve ou supprime ce qui a été rangé.", `<button class="btn" type="button" onclick="HelixUI.navigate('trash')">Ouvrir la corbeille</button>`)}
+      <p class="save-status" id="cleanupSaveStatus" role="status" aria-live="polite"></p>
+    </div>`;
+  }
+
+  function bindCleanup() {
+    const block = document.getElementById("cleanupBlock");
+    if (!block) return;
+    block.addEventListener("change", async (event) => {
+      const field = event.target;
+      try {
+        saveLine("cleanupSaveStatus", "Enregistrement…");
+        if (field.dataset.cleanup) {
+          const saved = await api("/api/defaults", { method: "PUT", body: JSON.stringify({ [field.dataset.cleanup]: Number(field.value) }) });
+          field.value = saved[field.dataset.cleanup];
+          field.dataset.good = field.value;
+        } else if (field.id === "morningHour") {
+          await api("/api/notifications/settings", { method: "PUT", body: JSON.stringify({ morning_hour: Number(field.value) }) });
+        } else return;
+        saveLine("cleanupSaveStatus", "Enregistré.");
+      } catch (failure) {
+        // Rejected (empty, 0, 1.5, out of range): put the last saved value back.
+        if (field.dataset.good) field.value = field.dataset.good;
+        saveLine("cleanupSaveStatus", failure.message, true);
+      }
+    });
+  }
+
+  function appearancePane() {
+    const start = readPref("start", "today");
+    return `<p class="settings-intro">Ces choix valent pour cet appareil. Chaque réglage s’enregistre dès que tu le modifies.</p>
+      <div class="settings-block" id="appearanceBlock">
+        ${settingsRow("Page de départ", "La page qui s’ouvre quand tu lances Helix.", `<select id="startView">${START_VIEWS.map(([id, label]) => `<option value="${id}" ${id === start ? "selected" : ""}>${label}</option>`).join("")}</select>`, { forId: "startView" })}
+        ${settingsRow("Réduire les animations", "Supprime les glissements et fondus. Déjà actif si ton appareil le demande.", `<label class="switch"><input id="reduceMotion" type="checkbox" ${readPref("reduce-motion", "0") === "1" ? "checked" : ""}><span class="visually-hidden">Réduire les animations</span></label>`)}
+        <p class="save-status" id="appearanceSaveStatus" role="status" aria-live="polite"></p>
+      </div>`;
+  }
+
+  function bindAppearance() {
+    const block = document.getElementById("appearanceBlock");
+    if (!block) return;
+    block.addEventListener("change", (event) => {
+      if (event.target.id === "startView") writePref("start", event.target.value);
+      else if (event.target.id === "reduceMotion") { writePref("reduce-motion", event.target.checked ? "1" : "0"); applyDisplayPrefs(); }
+      else return;
+      saveLine("appearanceSaveStatus", "Enregistré.");
+    });
+  }
+
+  const UPDATE_RESULTS = { ok: "Mise à jour installée", uptodate: "À jour", no_tag: "Aucune version publiée", refused: "Mise à jour refusée", failed: "Échec de la mise à jour" };
+
+  function aboutPane(config) {
+    const update = config.update;
+    const docs = [["Installer et mettre à jour le serveur", "docs/SERVER.md"], ["Notifications ntfy", "docs/NTFY.md"], ["Utiliser Helix sur Android", "docs/ANDROID.md"], ["Accès à distance", "docs/REMOTE-ACCESS.md"]];
+    return `${settingsGroup("Version", [
+      settingsRow("Helix", "La version de ce serveur.", `<span class="settings-value">${esc(config.version || "inconnue")}</span>`),
+      settingsRow("Dernière vérification de mise à jour", update ? esc(update.message || "") : "Le serveur n’a pas encore vérifié les mises à jour.",
+        update ? `<span class="settings-value">${esc(UPDATE_RESULTS[update.result] || update.result)} · ${esc(formatDate(update.at, { weekday: "short" }))}${update.version ? ` · ${esc(update.version)}` : ""}</span>` : `<span class="settings-value">Jamais</span>`),
+    ].join(""))}
+    ${settingsGroup("Documentation (GitHub, compte requis)", `<ul class="about-links">${docs.map(([label, path]) => `<li><a href="https://github.com/helyx7/helix/blob/main/${path}" target="_blank" rel="noopener noreferrer">${label}</a></li>`).join("")}</ul>`)}`;
+  }
 
   // One setting: name and short help on the left, its control on the right.
   function settingsRow(label, help, control, { forId = "", helpId = "", attrs = "" } = {}) {
@@ -4042,7 +4131,9 @@
       notifications: failedNotices ? [plural(failedNotices, "envoi en échec", "envois en échec"), true]
         : [!notifyStatus?.ntfy_configured ? "ntfy non configuré" : notifyStatus.ntfy_enabled === false ? "ntfy en pause" : "ntfy actif"],
       sync: sourceErrors ? [plural(sourceErrors, "source en erreur", "sources en erreur"), true] : [plural(sources.length, "source")],
-      agenda: ["Flux ICS, corbeille"],
+      agenda: ["Flux ICS, rangement"],
+      appearance: ["Cet appareil"],
+      about: [config.version ? `Version ${config.version}` : "Version"],
       account: [state.user?.username || ""],
       status: problems.length ? [`${problems.length} à régler`, readiness.missing > 0] : ["Tout est prêt"],
     };
@@ -4056,11 +4147,10 @@
       agenda: settingsGroup("Abonnement au calendrier", `
           <div class="settings-row is-stacked"><div class="settings-copy"><label class="settings-label" for="calendarUrl">Lien du calendrier (ICS)</label><span class="settings-help" id="calendarHint">En lecture seule. Lien privé : il donne accès à ton agenda, ne le partage pas.</span></div>
             <div class="settings-control"><input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div></div>`)
-        + settingsGroup("Rangement", [
-          settingsRow("Couleur des agendas", "Choisie source par source.", `<button class="btn" type="button" onclick="HelixUI.showSettingsSection('sync')">Voir les sources</button>`),
-          cleanup ? settingsRow("Archivage des éléments lus", "Un élément de la boîte de réception marqué « Lu » est archivé après ce nombre de jours (1 à 365).", `<input id="readItemDays" type="number" min="1" max="365" inputmode="numeric" value="${Number(cleanup.read_item_days) || 7}" onchange="HelixUI.saveReadItemDays(this)"> <span class="settings-value">jours</span>`, { forId: "readItemDays" }) : "",
-          settingsRow("Corbeille", "Les tâches, événements et éléments supprimés y restent 30 jours, puis sont effacés.", `<button class="btn" type="button" onclick="HelixUI.navigate('trash')">Ouvrir la corbeille</button>`),
-        ].join("")),
+        + settingsGroup("Agendas", settingsRow("Couleur des agendas", "Choisie source par source.", `<button class="btn" type="button" onclick="HelixUI.showSettingsSection('sync')">Voir les sources</button>`))
+        + cleanupBlock(cleanup, typeof notifyStatus?.morning_hour === "number" ? notifyStatus.morning_hour : null),
+      appearance: appearancePane(),
+      about: aboutPane(config),
       account: settingsGroup("", [
         settingsRow("Utilisateur", "Le compte connecté sur cet appareil.", `<span class="settings-value">${esc(state.user?.username || "Compte Helix")}</span>`),
         settingsRow("Session", "Ferme la session sur cet appareil.", `<button class="btn" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`),
@@ -4073,8 +4163,8 @@
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const shown = state.settingsSection || "general";
     // A save triggers a background re-render: carry the "Enregistré" lines over it.
-    const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
-    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "Notifications, sources, agenda et compte.")}
+    const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus", "cleanupSaveStatus", "appearanceSaveStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
+    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "Notifications, sources, rangement, apparence et compte.")}
       <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
         <nav class="settings-nav" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
           const [summary, alert] = summaries[id];
@@ -4092,6 +4182,8 @@
     saveLines.forEach(([id, text]) => { const line = document.getElementById(id); if (line && text) line.textContent = text; });
     bindNotifyForm();
     bindSyncSchedule();
+    bindCleanup();
+    bindAppearance();
   }
 
   const SYNC_INTERVALS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [360, "6 h"], [720, "12 h"], [1440, "24 h"]];
@@ -4550,6 +4642,11 @@
     history.replaceState(null, "", location.pathname + location.hash);
   }
 
+  // The chosen start page; a deep link read right after wins over it.
+  function applyStartPage() {
+    state.view = START_PREF();
+  }
+
   // Deep link /?task=<id> lands on Today; a task that is not on Today opens in Tâches.
   function focusTaskRow() {
     const id = state.focusTask;
@@ -4561,6 +4658,8 @@
   }
 
   async function boot() {
+    applyDisplayPrefs();
+    applyStartPage();
     readDeepLink();
     try {
       state.user = await api("/api/me");
@@ -4915,7 +5014,6 @@
     decideEvent,
     logout,
     markRead,
-    saveReadItemDays,
     navigate,
     openDocument,
     openItem,

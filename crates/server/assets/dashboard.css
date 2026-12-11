@@ -1905,3 +1905,9 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
   .note-panes, .note-panes[data-tab] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .note-panes[data-tab] .note-preview, .note-panes[data-tab] .note-body-input { display: block; }
 }
+
+/* ---------- Réglages: apparence, à propos (#27) ---------- */
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+.save-status.is-error { color: var(--danger); }
+.about-links { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.about-links a { display: inline-flex; align-items: center; min-height: 44px; }
