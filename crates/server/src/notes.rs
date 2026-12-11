@@ -1,0 +1,285 @@
+//! Notes (#26): Markdown notes with tags, pinning, full-text search, a
+//! sanitized preview (the docs viewer's renderer) and section settings.
+
+use crate::{AppError, AppState, documents_view};
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use helix_core::db;
+use helix_core::models::Note;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+const MAX_BODY: usize = 200_000;
+const MAX_TAGS: usize = 20;
+const SETTINGS_KEY: &str = "notes_settings";
+
+/// Lowercase, trimmed, no `#`, 1-40 chars, unique, at most 20.
+fn clean_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in raw {
+        let tag = tag.trim().trim_start_matches('#').trim().to_lowercase();
+        if tag.is_empty() || out.contains(&tag) {
+            continue;
+        }
+        if tag.chars().count() > 40 {
+            return Err(AppError::bad("une étiquette fait 40 caractères au maximum"));
+        }
+        out.push(tag);
+    }
+    if out.len() > MAX_TAGS {
+        return Err(AppError::bad("20 étiquettes au maximum par note"));
+    }
+    Ok(out)
+}
+
+fn clean_title(raw: &str) -> Result<String, AppError> {
+    let t = raw.trim();
+    if t.chars().count() > 160 {
+        return Err(AppError::bad("le titre fait 160 caractères au maximum"));
+    }
+    Ok(if t.is_empty() {
+        "Sans titre".into()
+    } else {
+        t.into()
+    })
+}
+
+fn clean_body(raw: &str) -> Result<(), AppError> {
+    if raw.len() > MAX_BODY {
+        return Err(AppError::bad(
+            "la note est trop longue (200 000 caractères)",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    q: Option<String>,
+    tag: Option<String>,
+    sort: Option<String>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Value>, AppError> {
+    let settings = load_settings(&state).await?;
+    let sort = q.sort.as_deref().unwrap_or(&settings.sort);
+    let order = match sort {
+        "title" => "n.pinned DESC, n.title COLLATE NOCASE ASC, n.id DESC",
+        "updated" => "n.pinned DESC, julianday(n.updated_at) DESC, n.id DESC",
+        _ => return Err(AppError::bad("tri invalide (updated ou title)")),
+    };
+    // Every word is a quoted prefix term: user text never reaches FTS syntax.
+    let fts = q.q.as_deref().map(|s| {
+        s.split_whitespace()
+            .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    let fts = fts.filter(|s| !s.is_empty());
+    let tag = q.tag.as_deref().map(|t| t.trim().to_lowercase());
+    let notes: Vec<Note> = sqlx::query_as(&format!(
+        "SELECT n.* FROM notes n
+         WHERE (? IS NULL OR n.id IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?))
+           AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(n.tags) WHERE value = ?))
+         ORDER BY {order} LIMIT 500"
+    ))
+    .bind(&fts)
+    .bind(&fts)
+    .bind(&tag)
+    .bind(&tag)
+    .fetch_all(&state.pool)
+    .await?;
+    let all_tags: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT value, count(*) FROM notes, json_each(notes.tags) GROUP BY value ORDER BY 2 DESC, 1",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(json!({
+        "notes": notes,
+        "tags": all_tags.into_iter().map(|(t, n)| json!({"tag": t, "count": n})).collect::<Vec<_>>(),
+        "sort": sort,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct NoteReq {
+    title: Option<String>,
+    #[serde(default)]
+    body_md: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    pinned: bool,
+    item_id: Option<i64>,
+    document_id: Option<i64>,
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    Json(req): Json<NoteReq>,
+) -> Result<Json<Note>, AppError> {
+    clean_body(&req.body_md)?;
+    let title = clean_title(req.title.as_deref().unwrap_or(""))?;
+    let tags = serde_json::to_string(&clean_tags(req.tags)?).map_err(AppError::internal)?;
+    let id = sqlx::query(
+        "INSERT INTO notes (item_id, document_id, title, body_md, tags, pinned) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(req.item_id)
+    .bind(req.document_id)
+    .bind(title)
+    .bind(&req.body_md)
+    .bind(tags)
+    .bind(req.pinned)
+    .execute(&state.pool)
+    .await?
+    .last_insert_rowid();
+    let note = load(&state, id).await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(note))
+}
+
+async fn load(state: &AppState, id: i64) -> Result<Note, AppError> {
+    sqlx::query_as("SELECT * FROM notes WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(AppError::not_found)
+}
+
+#[derive(Deserialize)]
+pub struct NotePatch {
+    title: Option<String>,
+    body_md: Option<String>,
+    tags: Option<Vec<String>>,
+    pinned: Option<bool>,
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(p): Json<NotePatch>,
+) -> Result<Json<Note>, AppError> {
+    if let Some(body) = &p.body_md {
+        clean_body(body)?;
+    }
+    let title = p.title.as_deref().map(clean_title).transpose()?;
+    let tags = p
+        .tags
+        .map(clean_tags)
+        .transpose()?
+        .map(|t| serde_json::to_string(&t))
+        .transpose()
+        .map_err(AppError::internal)?;
+    let done = sqlx::query(
+        "UPDATE notes SET title = coalesce(?, title), body_md = coalesce(?, body_md),
+         tags = coalesce(?, tags), pinned = coalesce(?, pinned),
+         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+    )
+    .bind(title)
+    .bind(&p.body_md)
+    .bind(tags)
+    .bind(p.pinned)
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::not_found());
+    }
+    let note = load(&state, id).await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(note))
+}
+
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    sqlx::query("DELETE FROM notes WHERE id = ?")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct RenderReq {
+    body_md: String,
+}
+
+/// Sanitized HTML of a draft, same renderer as the docs viewer (wikilinks included).
+pub async fn render(Json(req): Json<RenderReq>) -> Result<Json<Value>, AppError> {
+    clean_body(&req.body_md)?;
+    Ok(Json(
+        json!({ "html": documents_view::render_markdown(&req.body_md) }),
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(default)]
+struct NoteSettings {
+    /// "updated" or "title".
+    sort: String,
+    /// Markdown a new note starts with.
+    template: String,
+}
+
+impl Default for NoteSettings {
+    fn default() -> Self {
+        Self {
+            sort: "updated".into(),
+            template: String::new(),
+        }
+    }
+}
+
+async fn load_settings(state: &AppState) -> Result<NoteSettings, AppError> {
+    let raw = db::get_setting(&state.pool, SETTINGS_KEY)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(raw
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .filter(|s: &NoteSettings| matches!(s.sort.as_str(), "updated" | "title"))
+        .unwrap_or_default())
+}
+
+pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    Ok(Json(json!(load_settings(&state).await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsPatch {
+    sort: Option<String>,
+    template: Option<String>,
+}
+
+pub async fn put_settings(
+    State(state): State<AppState>,
+    Json(p): Json<SettingsPatch>,
+) -> Result<Json<Value>, AppError> {
+    let mut s = load_settings(&state).await?;
+    if let Some(sort) = p.sort {
+        if !matches!(sort.as_str(), "updated" | "title") {
+            return Err(AppError::bad("tri invalide (updated ou title)"));
+        }
+        s.sort = sort;
+    }
+    if let Some(template) = p.template {
+        if template.len() > 20_000 {
+            return Err(AppError::bad("le modèle est trop long (20 000 caractères)"));
+        }
+        s.template = template;
+    }
+    db::set_setting(
+        &state.pool,
+        SETTINGS_KEY,
+        &serde_json::to_string(&s).map_err(AppError::internal)?,
+    )
+    .await
+    .map_err(AppError::internal)?;
+    Ok(Json(json!(s)))
+}
