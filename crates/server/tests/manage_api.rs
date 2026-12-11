@@ -1579,7 +1579,7 @@ async fn health_lists_a_failing_source_first_and_needs_login() {
     let app = App::new(&temp).await;
     sqlx::query(
         "INSERT INTO sources (kind, name, config, last_status, last_error, last_sync_at)
-         VALUES ('ics', 'Moodle', '{}', 'error', 'HTTP 404', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+         VALUES ('ics', 'Moodle', '{}', 'error', 'le flux ICS a répondu 404 Not Found', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
     )
     .execute(&app.state.pool)
     .await
@@ -1588,7 +1588,15 @@ async fn health_lists_a_failing_source_first_and_needs_login() {
     assert_eq!(h["status"], "problems");
     assert_eq!(h["problems"][0]["id"], "source:Moodle");
     assert_eq!(h["problems"][0]["level"], "error");
-    assert_eq!(h["problems"][0]["detail"], "HTTP 404");
+    assert_eq!(h["problems"][0]["title"], "Moodle");
+    assert_eq!(
+        h["problems"][0]["detail"],
+        "Le calendrier est introuvable (HTTP 404)."
+    );
+    assert_eq!(
+        h["problems"][0]["technical"],
+        "le flux ICS a répondu 404 Not Found"
+    );
     assert_eq!(h["facts"]["failed_sends"], 0);
     let r = app.raw("GET", "/api/health", None, false).await;
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
@@ -2195,7 +2203,7 @@ async fn settings_expose_every_cleanup_delay_the_version_and_the_morning_hour() 
     assert_eq!(r["settings"]["morning_hour"], 8);
     // « À propos »: version of the binary; no update status file yet.
     let config = app.ok("GET", "/api/config", None).await;
-    assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(config["version"], helix_core::BUILD_VERSION);
     assert!(config["update"].is_null());
 }
 
@@ -2292,4 +2300,14 @@ fn by_name_of(list: &Value, name: &str) -> Value {
         .find(|s| s["name"] == name)
         .unwrap()
         .clone()
+}
+
+#[tokio::test]
+async fn health_report_accepts_refresh_flag() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let plain = app.ok("GET", "/api/health", None).await;
+    let refreshed = app.ok("GET", "/api/health?refresh=1", None).await;
+    assert!(plain["status"].is_string());
+    assert_eq!(refreshed["status"], plain["status"]);
 }

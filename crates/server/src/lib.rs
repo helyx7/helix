@@ -471,7 +471,7 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {
         "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
         // « À propos » (#27): version of this binary and the last automatic update run.
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": helix_core::BUILD_VERSION,
         "update": helix_core::health::read_update_status(&state.cfg.update.status_file),
         "ntfy_configured": state.notifier.ntfy_configured(),
         "sync_interval_minutes": helix_core::schedule::load_settings(&state.pool, &state.cfg.sync)
@@ -540,13 +540,23 @@ async fn readiness_report(
     ))
 }
 
+#[derive(Deserialize)]
+struct HealthQuery {
+    /// `refresh=1` skips the 60 s cache (the État du hub pane asks for it).
+    refresh: Option<String>,
+}
+
 /// What is wrong right now (#28): problems first, with the next step.
 async fn health_report(
     State(state): State<AppState>,
+    Query(q): Query<HealthQuery>,
 ) -> Result<Json<helix_core::health::Health>, AppError> {
-    Ok(Json(
-        helix_core::health::report(&state.cfg, &state.pool, Utc::now()).await,
-    ))
+    let report = if q.refresh.as_deref() == Some("1") {
+        state.engine.health_report_refresh().await
+    } else {
+        state.engine.health_report().await
+    };
+    Ok(Json(report))
 }
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {

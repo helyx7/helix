@@ -5,6 +5,7 @@
 //! et `helix doctor` affichent le même résultat.
 
 use crate::config::Config;
+use crate::readiness::{self, Check, Status};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -26,6 +27,8 @@ pub struct SourceFact {
     pub kind: String,
     pub enabled: bool,
     pub last_sync_at: Option<String>,
+    /// Finish time of the last successful run (`sync_runs`), if any.
+    pub last_success_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
 }
@@ -52,6 +55,14 @@ pub struct Facts {
     pub backup_age_days: Option<f64>,
     pub db_bytes: Option<u64>,
     pub update: Option<UpdateStatus>,
+    /// Migrations recorded as applied in `_sqlx_migrations`.
+    pub migrations_applied: i64,
+    /// Highest applied migration version.
+    pub migrations_latest: Option<i64>,
+    /// Migrations embedded in this build.
+    pub migrations_expected: i64,
+    /// Version of the running binary (`CARGO_PKG_VERSION`).
+    pub running_version: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -72,6 +83,18 @@ pub struct Problem {
     pub detail: String,
     /// Concrete next step, in French.
     pub action: String,
+    /// Raw error text (masked), shown collapsed as « Détail technique ».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub technical: Option<String>,
+}
+
+/// A configuration check that passes: shown collapsed, never as a problem.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PassingCheck {
+    pub label: String,
+    pub detail: String,
+    /// An optional service left unset (shown as « non configurée », not as a pass).
+    pub unset: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -81,7 +104,20 @@ pub struct Health {
     /// "Tout va bien" or "N problème(s)".
     pub summary: String,
     pub problems: Vec<Problem>,
+    /// Readiness checks that pass ("Configuration : N vérifications réussies").
+    pub passing: Vec<PassingCheck>,
     pub facts: Facts,
+}
+
+/// Readiness checks whose state is already a problem above: not repeated.
+const COVERED_BY_FACTS: &[&str] = &["disk", "backup", "sync", "sources", "scheduler"];
+
+/// Optional services: a warning here means « not configured », shown as info, never a problem.
+const OPTIONAL: &[&str] = &["moodle", "microsoft", "obsidian"];
+
+/// `3 envois`, `1 envoi`: French takes the singular at 0 and 1.
+fn counted(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n.abs() <= 1 { one } else { many })
 }
 
 /// Pure: the problems implied by the facts at `now`, errors first.
@@ -91,16 +127,24 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
     for source in facts.sources.iter().filter(|s| s.enabled) {
         let id = format!("source:{}", source.name);
         if source.last_status.as_deref() == Some("error") {
+            // The stored text is raw: say it in plain French, keep the raw text behind a disclosure.
+            let friendly = source.last_error.as_deref().map(crate::syncerr::explain);
             out.push(Problem {
                 id,
                 area: "sources",
+                technical: friendly
+                    .as_ref()
+                    .map(|f| f.detail.clone())
+                    .filter(|d| !d.trim().is_empty()),
                 level: Level::Error,
-                title: format!("Source en erreur : {}", source.name),
-                detail: source
-                    .last_error
-                    .clone()
-                    .unwrap_or_else(|| "la dernière synchro a échoué".into()),
-                action: "Réglages → Sources : vérifie la source, puis « Synchroniser »".into(),
+                title: source.name.clone(),
+                detail: friendly
+                    .as_ref()
+                    .map(|f| f.message.clone())
+                    .unwrap_or_else(|| "La dernière synchro a échoué.".into()),
+                action: friendly.map(|f| f.action).unwrap_or_else(|| {
+                    "Réglages → Sources : vérifie la source, puis « Synchroniser ».".into()
+                }),
             });
             continue;
         }
@@ -113,6 +157,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             None => out.push(Problem {
                 id,
                 area: "sources",
+                technical: None,
                 level: Level::Warning,
                 title: format!("Source jamais synchronisée : {}", source.name),
                 detail: "aucune synchro réussie pour cette source".into(),
@@ -121,6 +166,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             Some(t) if t < silent_before => out.push(Problem {
                 id,
                 area: "sources",
+                technical: None,
                 level: Level::Warning,
                 title: format!("Source muette : {}", source.name),
                 detail: format!("aucune synchro depuis {} h", (now - t).num_hours()),
@@ -134,11 +180,16 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "notifications:failed".into(),
             area: "notifications",
+            technical: None,
             level: Level::Warning,
             title: "Notifications en échec".into(),
             detail: format!(
-                "{} envoi(s) ntfy échoué(s) en {FAILED_WINDOW_HOURS} h",
-                facts.failed_sends
+                "{} en {FAILED_WINDOW_HOURS} h",
+                counted(
+                    facts.failed_sends,
+                    "envoi ntfy échoué",
+                    "envois ntfy échoués"
+                )
             ),
             action: "helix notify history, puis helix notify test".into(),
         });
@@ -147,6 +198,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "database:integrity".into(),
             area: "base",
+            technical: None,
             level: Level::Error,
             title: "Base de données abîmée".into(),
             detail: "la vérification d'intégrité SQLite échoue".into(),
@@ -157,6 +209,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "server:disk".into(),
             area: "serveur",
+            technical: None,
             level: Level::Error,
             title: "Disque presque plein".into(),
             detail: format!("{gb} Go libres sur le disque des données"),
@@ -167,6 +220,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         None => out.push(Problem {
             id: "server:backup".into(),
             area: "serveur",
+            technical: None,
             level: Level::Warning,
             title: "Aucune sauvegarde".into(),
             detail: "aucune sauvegarde locale trouvée".into(),
@@ -175,12 +229,48 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         Some(days) if days > BACKUP_MAX_DAYS => out.push(Problem {
             id: "server:backup".into(),
             area: "serveur",
+            technical: None,
             level: Level::Warning,
             title: "Sauvegarde ancienne".into(),
-            detail: format!("dernière sauvegarde il y a {} jours", days.floor()),
+            detail: format!(
+                "dernière sauvegarde il y a {}",
+                counted(days.floor() as i64, "jour", "jours")
+            ),
             action: "scripts/backup.sh, puis copie hors site".into(),
         }),
         Some(_) => {}
+    }
+    if facts.migrations_applied > facts.migrations_expected {
+        out.push(Problem {
+            id: "database:migrations-newer".into(),
+            area: "base",
+            technical: None,
+            level: Level::Error,
+            title: "Base plus récente que le programme".into(),
+            detail: format!(
+                "{} migrations appliquées, ce programme n'en connaît que {}",
+                facts.migrations_applied, facts.migrations_expected
+            ),
+            action: "Installer la version la plus récente de helix avec scripts/update.sh ; ne pas revenir à une version plus ancienne sur cette base".into(),
+        });
+    } else if facts.migrations_applied < facts.migrations_expected {
+        out.push(Problem {
+            id: "database:migrations".into(),
+            area: "base",
+            technical: None,
+            level: Level::Warning,
+            title: "Migrations de base en attente".into(),
+            detail: format!(
+                "{} sur {}",
+                counted(
+                    facts.migrations_applied,
+                    "migration appliquée",
+                    "migrations appliquées"
+                ),
+                facts.migrations_expected
+            ),
+            action: "Redémarrer helix : les migrations s'appliquent au démarrage".into(),
+        });
     }
     out.extend(update_problem(facts.update.as_ref(), now));
     out.sort_by_key(|p| p.level);
@@ -192,6 +282,7 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
     let problem = |title: String, detail: String| Problem {
         id: "update".into(),
         area: "serveur",
+        technical: None,
         level: Level::Warning,
         title,
         detail,
@@ -216,14 +307,62 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
     (age > UPDATE_MAX_DAYS).then(|| {
         problem(
             "Mise à jour automatique : pas de contrôle récent".into(),
-            format!("dernier contrôle il y a {} jours", age.floor()),
+            format!(
+                "dernier contrôle il y a {}",
+                counted(age.floor() as i64, "jour", "jours")
+            ),
         )
     })
 }
 
-/// Assemble the report: facts, problems and the one-line summary.
-pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
-    let problems = assess(&facts, now);
+/// Readiness checks that are not ok become problems (action from the check);
+/// the passing ones are returned for the collapsed list.
+pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
+    let mut problems = Vec::new();
+    let mut passing = Vec::new();
+    for check in checks {
+        let optional_unset = check.status == Status::Warn && OPTIONAL.contains(&check.id);
+        if check.status == Status::Ok || optional_unset {
+            passing.push(PassingCheck {
+                label: check.label.into(),
+                detail: if optional_unset {
+                    "non configuré".into()
+                } else {
+                    check.detail.clone()
+                },
+                unset: optional_unset,
+            });
+            continue;
+        }
+        if COVERED_BY_FACTS.contains(&check.id) {
+            continue;
+        }
+        problems.push(Problem {
+            id: format!("readiness:{}", check.id),
+            area: "configuration",
+            technical: None,
+            level: if check.status == Status::Missing {
+                Level::Error
+            } else {
+                Level::Warning
+            },
+            title: check.label.into(),
+            detail: check.detail.clone(),
+            action: check
+                .action
+                .clone()
+                .unwrap_or_else(|| "Voir Réglages → État du hub".into()),
+        });
+    }
+    (problems, passing)
+}
+
+/// Assemble the report: facts, readiness, problems and the one-line summary.
+pub fn assemble(facts: Facts, checks: &[Check], now: DateTime<Utc>) -> Health {
+    let (readiness_problems, passing) = readiness_split(checks);
+    let mut problems = assess(&facts, now);
+    problems.extend(readiness_problems);
+    problems.sort_by_key(|p| p.level);
     let (status, summary) = match problems.len() {
         0 => ("ok", "Tout va bien".to_string()),
         1 => ("problems", "1 problème".to_string()),
@@ -233,15 +372,23 @@ pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
         status,
         summary,
         problems,
+        passing,
         facts,
     }
 }
 
-/// One `sources` row: name, kind, enabled, last sync time, status, last error.
+/// Facts and problems only, without the readiness checks.
+pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
+    assemble(facts, &[], now)
+}
+
+/// One `sources` row: id, name, kind, enabled, last sync time, last success, status, last error.
 type SourceRow = (
+    i64,
     String,
     String,
     bool,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -250,8 +397,10 @@ type SourceRow = (
 /// Read the facts from the database and the data directory.
 pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Facts {
     let rows: Vec<SourceRow> = sqlx::query_as(
-        "SELECT name, kind, enabled, last_sync_at, last_status, last_error
-             FROM sources ORDER BY id",
+        "SELECT s.id, s.name, s.kind, s.enabled, s.last_sync_at,
+                (SELECT max(r.finished_at) FROM sync_runs r WHERE r.source_id = s.id AND r.status = 'ok'),
+                s.last_status, s.last_error
+             FROM sources s ORDER BY s.id",
     )
     .fetch_all(pool)
     .await
@@ -259,13 +408,16 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
     let sources = rows
         .into_iter()
         .map(
-            |(name, kind, enabled, last_sync_at, last_status, last_error)| SourceFact {
-                name,
-                kind,
-                enabled,
-                last_sync_at,
-                last_status,
-                last_error,
+            |(_id, name, kind, enabled, last_sync_at, last_success_at, last_status, last_error)| {
+                SourceFact {
+                    name,
+                    kind,
+                    enabled,
+                    last_sync_at,
+                    last_success_at,
+                    last_status,
+                    last_error,
+                }
             },
         )
         .collect();
@@ -294,6 +446,11 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         .await
         .unwrap_or_default();
     let integrity_ok = integrity.len() == 1 && integrity[0].0 == "ok";
+    let (migrations_applied, migrations_latest): (i64, Option<i64>) =
+        sqlx::query_as("SELECT count(*), max(version) FROM _sqlx_migrations WHERE success = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0, None));
     let data_dir = &cfg.paths.data_dir;
     Facts {
         sources,
@@ -305,6 +462,10 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         backup_age_days: crate::readiness::newest_backup_age_days(&data_dir.join("backups")),
         db_bytes: std::fs::metadata(cfg.db_path()).ok().map(|m| m.len()),
         update: read_update_status(&cfg.update.status_file),
+        migrations_applied,
+        migrations_latest,
+        migrations_expected: sqlx::migrate!("./migrations").migrations.len() as i64,
+        running_version: env!("HELIX_BUILD_VERSION").to_string(),
     }
 }
 
@@ -313,9 +474,11 @@ pub fn read_update_status(path: &std::path::Path) -> Option<UpdateStatus> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-/// Gather the facts and build the report.
+/// Gather the facts and the readiness checks, then build the report.
 pub async fn report(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Health {
-    build(gather(cfg, pool, now).await, now)
+    let facts = gather(cfg, pool, now).await;
+    let checks = readiness::check(cfg, pool).await.checks;
+    assemble(facts, &checks, now)
 }
 
 #[cfg(test)]
@@ -334,6 +497,7 @@ mod tests {
                 kind: "local".into(),
                 enabled: true,
                 last_sync_at: Some((now() - Duration::hours(1)).to_rfc3339()),
+                last_success_at: Some((now() - Duration::hours(1)).to_rfc3339()),
                 last_status: Some("ok".into()),
                 last_error: None,
             }],
@@ -345,6 +509,10 @@ mod tests {
             backup_age_days: Some(1.0),
             db_bytes: Some(1024),
             update: Some(update_at(now() - Duration::hours(2), "uptodate")),
+            migrations_applied: 18,
+            migrations_latest: Some(18),
+            migrations_expected: 18,
+            running_version: "0.1.0".into(),
         }
     }
 
@@ -419,12 +587,13 @@ mod tests {
     fn failing_and_silent_sources_are_reported_errors_first() {
         let mut f = healthy();
         f.sources[0].last_status = Some("error".into());
-        f.sources[0].last_error = Some("HTTP 404".into());
+        f.sources[0].last_error = Some("le flux ICS a répondu 404 Not Found".into());
         f.sources.push(SourceFact {
             name: "Moodle".into(),
             kind: "ics".into(),
             enabled: true,
             last_sync_at: Some((now() - Duration::hours(30)).to_rfc3339()),
+            last_success_at: Some((now() - Duration::hours(30)).to_rfc3339()),
             last_status: Some("ok".into()),
             last_error: None,
         });
@@ -433,6 +602,7 @@ mod tests {
             kind: "ics".into(),
             enabled: true,
             last_sync_at: None,
+            last_success_at: None,
             last_status: None,
             last_error: None,
         });
@@ -441,6 +611,7 @@ mod tests {
             kind: "ics".into(),
             enabled: false,
             last_sync_at: None,
+            last_success_at: None,
             last_status: Some("error".into()),
             last_error: Some("x".into()),
         });
@@ -449,12 +620,19 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Source en erreur : Cours",
+                "Cours",
                 "Source muette : Moodle",
                 "Source jamais synchronisée : Jamais",
             ]
         );
-        assert_eq!(report.problems[0].detail, "HTTP 404");
+        assert_eq!(
+            report.problems[0].detail,
+            "Le calendrier est introuvable (HTTP 404)."
+        );
+        assert_eq!(
+            report.problems[0].technical.as_deref(),
+            Some("le flux ICS a répondu 404 Not Found")
+        );
         assert_eq!(report.problems[1].detail, "aucune synchro depuis 30 h");
         assert_eq!(report.summary, "3 problèmes");
         assert_eq!(report.status, "problems");
@@ -478,8 +656,10 @@ mod tests {
                 "server:backup",
             ]
         );
-        assert_eq!(problems[2].detail, "2 envoi(s) ntfy échoué(s) en 24 h");
+        assert_eq!(problems[2].detail, "2 envois ntfy échoués en 24 h");
         assert_eq!(problems[3].detail, "dernière sauvegarde il y a 10 jours");
+        f.failed_sends = 1;
+        assert_eq!(assess(&f, now())[2].detail, "1 envoi ntfy échoué en 24 h");
     }
 
     #[test]
@@ -518,5 +698,145 @@ mod tests {
         assert_eq!(facts.failed_sends, 1);
         assert_eq!(facts.last_sent_at.as_deref(), Some(recent.as_str()));
         assert!(facts.integrity_ok);
+    }
+
+    #[test]
+    fn pending_migrations_are_a_warning() {
+        let mut f = healthy();
+        f.migrations_applied = 17;
+        let problems = assess(&f, now());
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].id, "database:migrations");
+        f.migrations_applied = 19;
+        let problems = assess(&f, now());
+        assert_eq!(problems[0].level, Level::Error);
+        assert_eq!(problems[0].id, "database:migrations-newer");
+        f.migrations_applied = 17;
+        assert_eq!(
+            assess(&f, now())[0].detail,
+            "17 migrations appliquées sur 18"
+        );
+    }
+
+    #[tokio::test]
+    async fn gather_reports_last_success_and_migrations() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let ok_at = (now() - Duration::hours(3)).to_rfc3339();
+        let source_id = sqlx::query("INSERT INTO sources (kind, name) VALUES ('ics', 'Moodle')")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES (?, ?, ?, 'ok')")
+            .bind(source_id)
+            .bind(&ok_at)
+            .bind(&ok_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES (?, ?, ?, 'error')")
+            .bind(source_id)
+            .bind((now() - Duration::hours(1)).to_rfc3339())
+            .bind((now() - Duration::hours(1)).to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let facts = gather(&Config::default(), &pool, now()).await;
+        assert_eq!(
+            facts.sources[0].last_success_at.as_deref(),
+            Some(ok_at.as_str())
+        );
+        assert_eq!(facts.migrations_applied, facts.migrations_expected);
+        assert!(facts.migrations_latest.is_some());
+        assert_eq!(facts.running_version, env!("HELIX_BUILD_VERSION"));
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    fn check(id: &'static str, status: Status) -> Check {
+        Check {
+            id,
+            label: "Sauvegarde hors site",
+            status,
+            detail: "détail".into(),
+            action: Some("copier".into()),
+        }
+    }
+
+    #[test]
+    fn non_ok_checks_become_problems_and_ok_ones_pass() {
+        let checks = [
+            check("offsite", Status::Warn),
+            check("ntfy", Status::Missing),
+            check("disk", Status::Missing),
+            check("account", Status::Ok),
+        ];
+        let (problems, passing) = readiness_split(&checks);
+        let ids: Vec<&str> = problems.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["readiness:offsite", "readiness:ntfy"]);
+        assert_eq!(problems[0].level, Level::Warning);
+        assert_eq!(problems[1].level, Level::Error);
+        assert_eq!(problems[0].action, "copier");
+        assert_eq!(passing.len(), 1);
+    }
+
+    #[test]
+    fn optional_services_left_unset_are_info_not_problems() {
+        let checks = [
+            check("moodle", Status::Warn),
+            check("microsoft", Status::Warn),
+            check("obsidian", Status::Warn),
+        ];
+        let (problems, passing) = readiness_split(&checks);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(passing.len(), 3);
+        assert!(
+            passing
+                .iter()
+                .all(|c| c.unset && c.detail == "non configuré")
+        );
+    }
+
+    #[test]
+    fn scheduler_failure_is_not_repeated_from_readiness() {
+        let checks = [check("scheduler", Status::Missing)];
+        let (problems, _) = readiness_split(&checks);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn assembled_report_counts_readiness_problems() {
+        let facts = Facts {
+            sources: vec![],
+            failed_sends: 0,
+            last_sent_at: None,
+            pending: 0,
+            integrity_ok: true,
+            disk_free_gb: Some(40),
+            backup_age_days: Some(1.0),
+            db_bytes: None,
+            update: Some(UpdateStatus {
+                at: Utc::now().to_rfc3339(),
+                result: "uptodate".into(),
+                version: "v0.1.0".into(),
+                message: String::new(),
+            }),
+            migrations_applied: 1,
+            migrations_latest: Some(1),
+            migrations_expected: 1,
+            running_version: "x".into(),
+        };
+        let now = Utc::now();
+        let report = assemble(facts, &[check("offsite", Status::Warn)], now);
+        assert_eq!(report.status, "problems");
+        assert_eq!(report.summary, "1 problème");
     }
 }
