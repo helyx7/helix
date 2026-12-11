@@ -2195,7 +2195,7 @@ async fn settings_expose_every_cleanup_delay_the_version_and_the_morning_hour() 
     assert_eq!(r["settings"]["morning_hour"], 8);
     // « À propos »: version of the binary; no update status file yet.
     let config = app.ok("GET", "/api/config", None).await;
-    assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(config["version"], helix_core::BUILD_VERSION);
     assert!(config["update"].is_null());
 }
 
@@ -2218,4 +2218,14 @@ async fn calendar_feed_stays_closed_without_a_configured_token() {
         let res = app.raw("GET", uri, None, false).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
     }
+}
+
+#[tokio::test]
+async fn health_report_accepts_refresh_flag() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let plain = app.ok("GET", "/api/health", None).await;
+    let refreshed = app.ok("GET", "/api/health?refresh=1", None).await;
+    assert!(plain["status"].is_string());
+    assert_eq!(refreshed["status"], plain["status"]);
 }

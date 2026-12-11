@@ -349,9 +349,10 @@ pub async fn enqueue_health_alerts(
     now: DateTime<Utc>,
 ) -> Result<usize> {
     use helix_core::health::Level;
+    // Readiness problems (`readiness:*`) show in the UI only: no push for them.
     let errors: Vec<&helix_core::health::Problem> = problems
         .iter()
-        .filter(|p| p.level == Level::Error)
+        .filter(|p| p.level == Level::Error && !p.id.starts_with("readiness:"))
         .collect();
     let watched: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT problem_id, first_seen, last_alert FROM health_alerts")
@@ -1482,6 +1483,32 @@ mod tests {
             detail: "HTTP 404".into(),
             action: "Réglages → Sources".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn readiness_problems_never_push_even_at_error_level() {
+        use helix_core::health::Level::Error;
+        let (url, _seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, _notifier) = setup(url).await;
+        let t0 = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+        let missing = vec![health_problem("readiness:ntfy", Error)];
+        assert_eq!(
+            enqueue_health_alerts(&pool, BASE, &missing, t0)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            enqueue_health_alerts(&pool, BASE, &missing, t0 + Duration::hours(2))
+                .await
+                .unwrap(),
+            0
+        );
+        let watched: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM health_alerts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(watched, 0, "readiness problems are not tracked either");
     }
 
     #[tokio::test]

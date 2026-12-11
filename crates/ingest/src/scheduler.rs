@@ -50,7 +50,7 @@ pub async fn run(engine: Arc<Engine>, run_on_start: bool) {
 /// Queue the ntfy alert for error problems that last; the notification worker sends it.
 async fn health_alerts(engine: &Engine) {
     let now = Utc::now();
-    let report = helix_core::health::report(&engine.cfg, &engine.pool, now).await;
+    let report = engine.health_report().await;
     if let Err(e) = crate::reminders::enqueue_health_alerts(
         &engine.pool,
         &engine.cfg.server.base_url,
