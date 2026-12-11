@@ -426,7 +426,7 @@ pub fn highlight(lang: &str, code: &str) -> Option<String> {
                         k += if triple { 3 } else { 1 };
                         break;
                     }
-                    Some('\n') if !triple && c != '`' && !spec.rust && c != '"' => break,
+                    Some('\n') if !triple && c != '`' && !spec.rust => break,
                     Some('\n') if !triple && c == '\'' => break,
                     _ => k += 1,
                 }
@@ -614,6 +614,35 @@ mod tests {
             !h.contains("tok-com"),
             "`#` inside a URL is not a comment: {h}"
         );
+    }
+
+    #[test]
+    fn double_quoted_strings_end_at_the_newline_outside_rust() {
+        // A missing closing quote must not swallow the next line (py, js, sh, json, yaml).
+        // Quotes are escaped in the output, so the expected text uses &quot;.
+        for lang in ["py", "js", "sh", "json", "yaml"] {
+            let h = highlight(lang, "x = \"abc\ny = 2").unwrap();
+            assert!(has(&h, "tok-str", "&quot;abc"), "{lang}: {h}");
+            assert!(
+                h.contains("\ny = "),
+                "{lang}: `y` must stay outside the string: {h}"
+            );
+        }
+        // Rust strings may span lines.
+        let rust = highlight("rs", "let s = \"abc\ndef\";").unwrap();
+        assert!(has(&rust, "tok-str", "&quot;abc\ndef&quot;"), "{rust}");
+        // Python triple quotes and JS template literals still span lines.
+        let py = highlight("py", "s = \"\"\"abc\ndef\"\"\"").unwrap();
+        assert!(
+            has(
+                &py,
+                "tok-str",
+                "&quot;&quot;&quot;abc\ndef&quot;&quot;&quot;"
+            ),
+            "{py}"
+        );
+        let js = highlight("js", "let s = `abc\ndef`;").unwrap();
+        assert!(has(&js, "tok-str", "`abc\ndef`"), "{js}");
     }
 
     #[test]
