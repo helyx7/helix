@@ -281,10 +281,17 @@ impl Config {
         // applying environment overrides. Environment is runtime-only: a dev
         // server started with HELIX_PORT=8790 must never rewrite the real
         // config and move the systemd service to another port.
-        let secrets = read_secret_files(&Self::secrets_dir());
-        let calendar_elsewhere = secret_value("HELIX_CALENDAR_TOKEN", &secrets).is_some();
+        let files = read_secret_files(&Self::secrets_dir());
+        let calendar_elsewhere = secret_value("HELIX_CALENDAR_TOKEN", &files.values).is_some();
         let mut needs_save = !exists;
-        if cfg.calendar.token.is_empty() && !calendar_elsewhere {
+        // A secrets file that exists but cannot be read is not "no token": the token may
+        // be in it. Generating one here would give the calendar a second, unknown URL.
+        if !files.broken.is_empty() {
+            tracing::error!(
+                "fichier de secrets illisible ou vide ({}) : aucun jeton généré, config.toml inchangé",
+                files.broken.join(", ")
+            );
+        } else if cfg.calendar.token.is_empty() && !calendar_elsewhere {
             cfg.calendar.token = random_hex(24);
             needs_save = true;
         }
@@ -293,7 +300,7 @@ impl Config {
         }
 
         cfg.apply_env();
-        cfg.apply_secrets(&secrets);
+        cfg.apply_secrets(&files.values);
         Ok(cfg)
     }
 
@@ -591,15 +598,35 @@ fn secret_value(key: &str, files: &std::collections::HashMap<String, String>) ->
         .or_else(|| files.get(key).cloned())
 }
 
+/// Secrets read from the files: values, and the names of files that exist but
+/// are unreadable, empty or hold no `KEY=VALUE` line.
+#[derive(Default)]
+struct SecretFiles {
+    values: std::collections::HashMap<String, String>,
+    broken: Vec<&'static str>,
+}
+
 /// `KEY=VALUE` lines of `ntfy.env` and `calendar.env` (the files systemd
 /// loads too), so a command run by hand sees the same secrets as the service.
-/// An unreadable or missing file is ignored.
-fn read_secret_files(dir: &Path) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
+/// A missing file is fine; one that is there but cannot be used is reported.
+fn read_secret_files(dir: &Path) -> SecretFiles {
+    let mut out = SecretFiles::default();
     for name in ["ntfy.env", "calendar.env"] {
-        let Ok(text) = fs::read_to_string(dir.join(name)) else {
-            continue;
+        let text = match fs::read_to_string(dir.join(name)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                out.broken.push(name);
+                continue;
+            }
         };
+        let has_setting = text
+            .lines()
+            .map(str::trim)
+            .any(|l| !l.is_empty() && !l.starts_with('#') && l.contains('='));
+        if !has_setting {
+            out.broken.push(name);
+        }
         for line in text.lines() {
             let Some((key, value)) = line.trim().split_once('=') else {
                 continue;
@@ -610,7 +637,7 @@ fn read_secret_files(dir: &Path) -> std::collections::HashMap<String, String> {
             }
             let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
             if !value.is_empty() {
-                out.insert(key.to_string(), value.to_string());
+                out.values.insert(key.to_string(), value.to_string());
             }
         }
     }
@@ -710,6 +737,35 @@ mod tests {
         ] {
             unsafe { std::env::remove_var(k) };
         }
+    }
+
+    #[test]
+    fn broken_secret_file_generates_no_token_and_leaves_config_alone() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let before = "[server]\nport = 8787\n";
+        for case in ["empty", "unparseable", "unreadable"] {
+            let dir = scratch(case);
+            let conf = dir.join("config.toml");
+            fs::write(&conf, before).unwrap();
+            let secret = dir.join("secrets/calendar.env");
+            match case {
+                "empty" => fs::write(&secret, "").unwrap(),
+                "unparseable" => fs::write(&secret, "this is not a setting\n").unwrap(),
+                // A directory cannot be read as text: the file is there but unreadable.
+                _ => fs::create_dir(&secret).unwrap(),
+            }
+            unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+            let cfg = Config::load().unwrap();
+            assert!(cfg.calendar.token.is_empty(), "{case}: no token generated");
+            assert_eq!(
+                fs::read_to_string(&conf).unwrap(),
+                before,
+                "{case}: config.toml unchanged"
+            );
+            let _ = fs::remove_dir_all(dir);
+        }
+        unsafe { std::env::remove_var("HELIX_CONFIG") };
     }
 
     #[test]
