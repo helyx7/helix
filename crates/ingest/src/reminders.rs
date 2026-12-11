@@ -1477,6 +1477,7 @@ mod tests {
     fn health_problem(id: &str, level: helix_core::health::Level) -> helix_core::health::Problem {
         helix_core::health::Problem {
             id: id.into(),
+            technical: None,
             area: "sources",
             level,
             title: format!("Source en erreur : {id}"),

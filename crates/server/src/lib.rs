@@ -1189,6 +1189,10 @@ fn outcome_json(o: &helix_ingest::SyncOutcome) -> Value {
         "skipped": o.skipped,
         "failed": o.failed,
         "error": o.error.as_deref().map(helix_ingest::manage::mask_urls),
+        "error_info": o
+            .error
+            .as_deref()
+            .map(|e| helix_core::syncerr::explain(&helix_ingest::manage::mask_urls(e))),
     })
 }
 

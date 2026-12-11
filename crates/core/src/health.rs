@@ -83,6 +83,9 @@ pub struct Problem {
     pub detail: String,
     /// Concrete next step, in French.
     pub action: String,
+    /// Raw error text (masked), shown collapsed as « Détail technique ».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub technical: Option<String>,
 }
 
 /// A configuration check that passes: shown collapsed, never as a problem.
@@ -124,16 +127,24 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
     for source in facts.sources.iter().filter(|s| s.enabled) {
         let id = format!("source:{}", source.name);
         if source.last_status.as_deref() == Some("error") {
+            // The stored text is raw: say it in plain French, keep the raw text behind a disclosure.
+            let friendly = source.last_error.as_deref().map(crate::syncerr::explain);
             out.push(Problem {
                 id,
                 area: "sources",
+                technical: friendly
+                    .as_ref()
+                    .map(|f| f.detail.clone())
+                    .filter(|d| !d.trim().is_empty()),
                 level: Level::Error,
-                title: format!("Source en erreur : {}", source.name),
-                detail: source
-                    .last_error
-                    .clone()
-                    .unwrap_or_else(|| "la dernière synchro a échoué".into()),
-                action: "Réglages → Sources : vérifie la source, puis « Synchroniser »".into(),
+                title: source.name.clone(),
+                detail: friendly
+                    .as_ref()
+                    .map(|f| f.message.clone())
+                    .unwrap_or_else(|| "La dernière synchro a échoué.".into()),
+                action: friendly.map(|f| f.action).unwrap_or_else(|| {
+                    "Réglages → Sources : vérifie la source, puis « Synchroniser ».".into()
+                }),
             });
             continue;
         }
@@ -146,6 +157,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             None => out.push(Problem {
                 id,
                 area: "sources",
+                technical: None,
                 level: Level::Warning,
                 title: format!("Source jamais synchronisée : {}", source.name),
                 detail: "aucune synchro réussie pour cette source".into(),
@@ -154,6 +166,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             Some(t) if t < silent_before => out.push(Problem {
                 id,
                 area: "sources",
+                technical: None,
                 level: Level::Warning,
                 title: format!("Source muette : {}", source.name),
                 detail: format!("aucune synchro depuis {} h", (now - t).num_hours()),
@@ -167,6 +180,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "notifications:failed".into(),
             area: "notifications",
+            technical: None,
             level: Level::Warning,
             title: "Notifications en échec".into(),
             detail: format!(
@@ -184,6 +198,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "database:integrity".into(),
             area: "base",
+            technical: None,
             level: Level::Error,
             title: "Base de données abîmée".into(),
             detail: "la vérification d'intégrité SQLite échoue".into(),
@@ -194,6 +209,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "server:disk".into(),
             area: "serveur",
+            technical: None,
             level: Level::Error,
             title: "Disque presque plein".into(),
             detail: format!("{gb} Go libres sur le disque des données"),
@@ -204,6 +220,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         None => out.push(Problem {
             id: "server:backup".into(),
             area: "serveur",
+            technical: None,
             level: Level::Warning,
             title: "Aucune sauvegarde".into(),
             detail: "aucune sauvegarde locale trouvée".into(),
@@ -212,6 +229,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         Some(days) if days > BACKUP_MAX_DAYS => out.push(Problem {
             id: "server:backup".into(),
             area: "serveur",
+            technical: None,
             level: Level::Warning,
             title: "Sauvegarde ancienne".into(),
             detail: format!(
@@ -226,6 +244,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "database:migrations-newer".into(),
             area: "base",
+            technical: None,
             level: Level::Error,
             title: "Base plus récente que le programme".into(),
             detail: format!(
@@ -238,6 +257,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         out.push(Problem {
             id: "database:migrations".into(),
             area: "base",
+            technical: None,
             level: Level::Warning,
             title: "Migrations de base en attente".into(),
             detail: format!(
@@ -262,6 +282,7 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
     let problem = |title: String, detail: String| Problem {
         id: "update".into(),
         area: "serveur",
+        technical: None,
         level: Level::Warning,
         title,
         detail,
@@ -319,6 +340,7 @@ pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
         problems.push(Problem {
             id: format!("readiness:{}", check.id),
             area: "configuration",
+            technical: None,
             level: if check.status == Status::Missing {
                 Level::Error
             } else {
@@ -565,7 +587,7 @@ mod tests {
     fn failing_and_silent_sources_are_reported_errors_first() {
         let mut f = healthy();
         f.sources[0].last_status = Some("error".into());
-        f.sources[0].last_error = Some("HTTP 404".into());
+        f.sources[0].last_error = Some("le flux ICS a répondu 404 Not Found".into());
         f.sources.push(SourceFact {
             name: "Moodle".into(),
             kind: "ics".into(),
@@ -598,12 +620,19 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Source en erreur : Cours",
+                "Cours",
                 "Source muette : Moodle",
                 "Source jamais synchronisée : Jamais",
             ]
         );
-        assert_eq!(report.problems[0].detail, "HTTP 404");
+        assert_eq!(
+            report.problems[0].detail,
+            "Le calendrier est introuvable (HTTP 404)."
+        );
+        assert_eq!(
+            report.problems[0].technical.as_deref(),
+            Some("le flux ICS a répondu 404 Not Found")
+        );
         assert_eq!(report.problems[1].detail, "aucune synchro depuis 30 h");
         assert_eq!(report.summary, "3 problèmes");
         assert_eq!(report.status, "problems");

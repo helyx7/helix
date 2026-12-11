@@ -1579,7 +1579,7 @@ async fn health_lists_a_failing_source_first_and_needs_login() {
     let app = App::new(&temp).await;
     sqlx::query(
         "INSERT INTO sources (kind, name, config, last_status, last_error, last_sync_at)
-         VALUES ('ics', 'Moodle', '{}', 'error', 'HTTP 404', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+         VALUES ('ics', 'Moodle', '{}', 'error', 'le flux ICS a répondu 404 Not Found', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
     )
     .execute(&app.state.pool)
     .await
@@ -1588,7 +1588,15 @@ async fn health_lists_a_failing_source_first_and_needs_login() {
     assert_eq!(h["status"], "problems");
     assert_eq!(h["problems"][0]["id"], "source:Moodle");
     assert_eq!(h["problems"][0]["level"], "error");
-    assert_eq!(h["problems"][0]["detail"], "HTTP 404");
+    assert_eq!(h["problems"][0]["title"], "Moodle");
+    assert_eq!(
+        h["problems"][0]["detail"],
+        "Le calendrier est introuvable (HTTP 404)."
+    );
+    assert_eq!(
+        h["problems"][0]["technical"],
+        "le flux ICS a répondu 404 Not Found"
+    );
     assert_eq!(h["facts"]["failed_sends"], 0);
     let r = app.raw("GET", "/api/health", None, false).await;
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
@@ -2218,6 +2226,80 @@ async fn calendar_feed_stays_closed_without_a_configured_token() {
         let res = app.raw("GET", uri, None, false).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
     }
+}
+
+#[tokio::test]
+async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query(
+        r#"INSERT INTO sources (id, kind, name, config, last_status, last_error)
+         VALUES (1, 'ics', 'Moodle', '{"url":"a"}', 'error', 'le flux ICS a répondu 404 Not Found'),
+                (2, 'local', 'Cours', '{"path":"b"}', 'error', 'parsing local source config'),
+                (3, 'ics', 'Ok', '{"url":"c"}', 'ok', NULL)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let sources = app.ok("GET", "/api/sources", None).await;
+    let by_name = |n: &str| {
+        sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    let moodle = by_name("Moodle");
+    assert_eq!(moodle["last_error_info"]["code"], "http_not_found");
+    assert_eq!(
+        moodle["last_error_info"]["message"],
+        "Le calendrier est introuvable (HTTP 404)."
+    );
+    assert_eq!(
+        moodle["last_error_info"]["detail"],
+        "le flux ICS a répondu 404 Not Found"
+    );
+    assert_eq!(
+        moodle["last_error"], "le flux ICS a répondu 404 Not Found",
+        "raw text kept for older clients"
+    );
+    assert_eq!(by_name("Cours")["last_error_info"]["code"], "config");
+    assert!(by_name("Ok")["last_error_info"].is_null());
+
+    // A feed URL with its token never reaches the detail.
+    sqlx::query("UPDATE sources SET last_error = 'error sending request for url (https://m.ex.ch/x?authtoken=SECRET): délai dépassé' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sources = app.ok("GET", "/api/sources", None).await;
+    let text = sources.to_string();
+    assert!(!text.contains("SECRET"), "{text}");
+    assert_eq!(
+        by_name_of(&sources, "Moodle")["last_error_info"]["code"],
+        "timeout"
+    );
+
+    // Statistics list the same wording for failed runs.
+    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'error', 'local folder does not exist: /srv/x')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stats = app.ok("GET", "/api/stats", None).await;
+    let err = &stats["imports"]["errors"][0];
+    assert_eq!(err["friendly"]["code"], "folder_missing");
+    assert_eq!(err["error"], "local folder does not exist: /srv/x");
+}
+
+fn by_name_of(list: &Value, name: &str) -> Value {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == name)
+        .unwrap()
+        .clone()
 }
 
 #[tokio::test]

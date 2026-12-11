@@ -138,7 +138,9 @@ pub struct SourceCount {
 pub struct SyncError {
     pub source: String,
     pub started_at: String,
+    /// Raw error text (masked when stored); the viewer shows `friendly` first.
     pub error: String,
+    pub friendly: crate::syncerr::Friendly,
 }
 
 #[derive(Debug, Serialize)]
@@ -447,14 +449,18 @@ async fn imports(
     .await?;
     let errors = errors
         .into_iter()
-        .map(|(source, started_at, error)| SyncError {
-            source,
-            started_at,
-            error: error
+        .map(|(source, started_at, error)| {
+            let error: String = error
                 .unwrap_or_default()
                 .chars()
                 .take(ERROR_MAX_CHARS)
-                .collect(),
+                .collect();
+            SyncError {
+                source,
+                started_at,
+                friendly: crate::syncerr::explain(&error),
+                error,
+            }
         })
         .collect();
 
