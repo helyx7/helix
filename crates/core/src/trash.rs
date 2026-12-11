@@ -44,7 +44,8 @@ pub async fn counts(pool: &SqlitePool) -> Result<(i64, i64)> {
     .await?;
     let (trash,): (i64,) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0)
-              + (SELECT count(*) FROM events WHERE trashed_at IS NOT NULL AND purged = 0)",
+              + (SELECT count(*) FROM events WHERE trashed_at IS NOT NULL AND purged = 0)
+              + (SELECT count(*) FROM items WHERE status = 'trashed')",
     )
     .fetch_one(pool)
     .await?;
@@ -76,6 +77,10 @@ pub async fn can_delete_for_good(pool: &SqlitePool, kind: &str, id: i64) -> Resu
         .bind(id)
         .fetch_optional(pool)
         .await?,
+        "item" => sqlx::query_as("SELECT (status = 'trashed') FROM items WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
         _ => None,
     };
     Ok(row.map(|(ok,)| ok != 0))
@@ -134,6 +139,18 @@ pub async fn delete_event_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
     Ok(true)
 }
 
+/// Delete an inbox item for good: its source still has it, so the row stays as
+/// a tombstone (`status = 'purged'`) that no list shows and sync never revives.
+pub async fn delete_item_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
+    let done = sqlx::query(
+        "UPDATE items SET status = 'purged', trashed_at = NULL WHERE id = ? AND status = 'trashed'",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// Empty the trash (trashed rows only). Returns how many rows went away.
 pub async fn empty(pool: &SqlitePool) -> Result<usize> {
     purge_older_than(pool, "1 = 1").await
@@ -170,6 +187,14 @@ async fn purge_older_than(pool: &SqlitePool, cond: &str) -> Result<usize> {
     .await?;
     for (id,) in events {
         count += delete_event_for_good(pool, id).await? as usize;
+    }
+    let items: Vec<(i64,)> = sqlx::query_as(&format!(
+        "SELECT id FROM items WHERE status = 'trashed' AND {cond}"
+    ))
+    .fetch_all(pool)
+    .await?;
+    for (id,) in items {
+        count += delete_item_for_good(pool, id).await? as usize;
     }
     Ok(count)
 }

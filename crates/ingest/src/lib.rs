@@ -1060,6 +1060,27 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn purged_inbox_item_stays_purged_when_the_source_changes_it() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, assignment("Devoir")).await.unwrap();
+        sqlx::query("UPDATE items SET status = 'purged' WHERE external_id = 'as-1'")
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        // The source changes the content: the row is refreshed, the tombstone is kept.
+        engine
+            .upsert(&source, assignment("Devoir 2"))
+            .await
+            .unwrap();
+        let (title, status): (String, String) =
+            sqlx::query_as("SELECT title, status FROM items WHERE external_id = 'as-1'")
+                .fetch_one(&engine.pool)
+                .await
+                .unwrap();
+        assert_eq!((title.as_str(), status.as_str()), ("Devoir 2", "purged"));
+    }
+
+    #[tokio::test]
     async fn sync_keeps_trash_archive_and_decisions_and_never_resurrects() {
         let (engine, source) = engine().await;
         let pool = &engine.pool;

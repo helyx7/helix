@@ -390,7 +390,8 @@ async fn imports(
     let since = midnight_utc(tz, first_day)?;
 
     let created: Vec<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT created_at, source_id FROM items WHERE julianday(created_at) >= julianday(?)",
+        "SELECT created_at, source_id FROM items \
+         WHERE julianday(created_at) >= julianday(?) AND status NOT IN ('trashed', 'purged')",
     )
     .bind(since.to_rfc3339())
     .fetch_all(pool)

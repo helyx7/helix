@@ -84,6 +84,11 @@ pub async fn cleanup_pass(engine: &Engine) {
         Ok(n) => tracing::info!("{n} événement(s) passé(s) archivé(s)"),
         Err(e) => tracing::warn!("archive past events failed: {e}"),
     }
+    match helix_core::inbox::archive_read(&engine.pool, now, settings.read_item_days).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("{n} élément(s) lu(s) archivé(s)"),
+        Err(e) => tracing::warn!("archive read items failed: {e}"),
+    }
 }
 
 /// Sync every enabled source and remember when it started (a slow or failing

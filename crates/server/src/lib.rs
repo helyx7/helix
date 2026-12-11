@@ -1,6 +1,7 @@
 mod documents_view;
 mod enrichment;
 mod events;
+mod inbox;
 mod tasks;
 mod trash;
 
@@ -227,6 +228,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health_report))
         .route("/api/dashboard", get(dashboard))
         .route("/api/stats", get(stats))
+        .route("/api/inbox", get(inbox::list))
+        .route("/api/inbox/action", post(inbox::action))
         .route("/api/items", get(list_items))
         .route("/api/items/{id}", get(get_item).patch(patch_item))
         .route("/api/events", get(events::list).post(events::create))
@@ -517,7 +520,7 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     let now = Utc::now().to_rfc3339();
     let totals: Totals = sqlx::query_as(
         "SELECT
-           (SELECT count(*) FROM items) AS items,
+           (SELECT count(*) FROM items WHERE status NOT IN ('trashed', 'purged')) AS items,
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
@@ -543,21 +546,21 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
 
     let by_category: Vec<CountRow> = sqlx::query_as(
         "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
-         FROM items GROUP BY 1 ORDER BY count DESC",
+         FROM items WHERE status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY count DESC",
     )
     .fetch_all(&state.pool)
     .await?;
 
     let by_source: Vec<CountRow> = sqlx::query_as(
         "SELECT s.name AS key, count(i.id) AS count
-         FROM sources s LEFT JOIN items i ON i.source_id = s.id
+         FROM sources s LEFT JOIN items i ON i.source_id = s.id AND i.status NOT IN ('trashed', 'purged')
          GROUP BY s.id ORDER BY count DESC",
     )
     .fetch_all(&state.pool)
     .await?;
 
     let by_kind: Vec<CountRow> = sqlx::query_as(
-        "SELECT kind AS key, count(*) AS count FROM items GROUP BY kind ORDER BY count DESC",
+        "SELECT kind AS key, count(*) AS count FROM items WHERE status NOT IN ('trashed', 'purged') GROUP BY kind ORDER BY count DESC",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -565,14 +568,14 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     let since = (Utc::now() - Duration::days(30)).to_rfc3339();
     let per_day: Vec<DayRow> = sqlx::query_as(
         "SELECT substr(created_at, 1, 10) AS day, count(*) AS count
-         FROM items WHERE created_at >= ? GROUP BY 1 ORDER BY 1",
+         FROM items WHERE created_at >= ? AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
     )
     .bind(since)
     .fetch_all(&state.pool)
     .await?;
 
     let upcoming: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= ? AND status != 'done'
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= ? AND status != 'done' AND status NOT IN ('trashed', 'purged')
          ORDER BY due_at LIMIT 8",
     )
     .bind(&now)
@@ -580,14 +583,14 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .await?;
 
     let overdue: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < ? AND status != 'done'
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < ? AND status != 'done' AND status NOT IN ('trashed', 'purged')
          ORDER BY due_at LIMIT 8",
     )
     .bind(&now)
     .fetch_all(&state.pool)
     .await?;
 
-    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items ORDER BY fetched_at DESC LIMIT 10")
+    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC LIMIT 10")
         .fetch_all(&state.pool)
         .await?;
 
@@ -612,6 +615,12 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     // Badges for the nav (also in `totals`).
     value["past_events"] = json!(past_events);
     value["trash"] = json!(trash_count);
+    value["inbox"] = json!(
+        helix_core::inbox::counts(&state.pool)
+            .await
+            .map_err(AppError::internal)?
+            .0
+    );
     let (settings, last, next) =
         schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -655,7 +664,8 @@ async fn list_items(
             .map(|s| format!("\"{}\"", s.replace('"', "\"\"")));
     let rows: Vec<Item> = sqlx::query_as(
         "SELECT * FROM items i
-         WHERE (? IS NULL OR i.category = ?)
+         WHERE i.status NOT IN ('trashed', 'purged')
+           AND (? IS NULL OR i.category = ?)
            AND (? IS NULL OR i.kind = ?)
            AND (? IS NULL OR i.status = ?)
            AND (? IS NULL OR i.id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?))

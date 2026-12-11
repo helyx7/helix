@@ -4,6 +4,7 @@ pub mod config;
 pub mod db;
 pub mod health;
 pub mod ics;
+pub mod inbox;
 pub mod models;
 pub mod notifications;
 pub mod readiness;

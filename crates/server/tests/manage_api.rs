@@ -1609,3 +1609,367 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .unwrap();
     assert!(at.is_some());
 }
+
+#[tokio::test]
+async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}'), (2, 'local', 'Dossier', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, src, kind, status, title) in [
+        (1, 1, "event", "new", "Cours de maths"),
+        (2, 2, "document", "new", "Fiche.pdf"),
+        (3, 1, "note", "new", "Note"),
+        (4, 1, "task", "read", "Rendu TP"),
+        (5, 1, "event", "archived", "Vieux cours"),
+        (6, 2, "event", "new", "Salle B"),
+    ] {
+        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(id)
+            .bind(src)
+            .bind(format!("e{id}"))
+            .bind(kind)
+            .bind(title)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    // Only new or read items of sortable kinds: documents and notes have their own views.
+    let inbox = app.ok("GET", "/api/inbox", None).await;
+    let mut listed = ids(&inbox["items"]);
+    listed.sort();
+    assert_eq!(listed, vec![1, 4, 6]);
+    assert_eq!(inbox["counts"], json!({"new": 2, "total": 3}));
+    assert_eq!(inbox["read_item_days"], 7);
+    let sources = inbox["sources"].as_array().unwrap();
+    let cours = sources.iter().find(|s| s["name"] == "Cours").unwrap();
+    assert_eq!(
+        (cours["count"].clone(), cours["new"].clone()),
+        (json!(2), json!(1))
+    );
+    let only_dossier = app.ok("GET", "/api/inbox?source=2", None).await;
+    assert_eq!(ids(&only_dossier["items"]), vec![6]);
+    assert_eq!(app.ok("GET", "/api/dashboard", None).await["inbox"], 2);
+
+    // Lu: still in the inbox, no longer counted as new.
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [1], "action": "read"})),
+        )
+        .await;
+    assert_eq!(r["count"], 1);
+    assert_eq!(
+        app.ok("GET", "/api/inbox", None).await["counts"],
+        json!({"new": 1, "total": 3})
+    );
+    let (read_at,): (Option<String>,) = sqlx::query_as("SELECT read_at FROM items WHERE id = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(read_at.is_some());
+
+    // Créer une tâche: a manual task linked to the item; the item is sorted.
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [4], "action": "task"})),
+        )
+        .await;
+    assert_eq!(r["count"], 1);
+    let (item_id, origin, due): (i64, String, Option<String>) =
+        sqlx::query_as("SELECT item_id, origin, due_at FROM tasks WHERE item_id = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((item_id, origin.as_str(), due), (4, "manual", None));
+
+    // Planifier: same, with a due day.
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [6], "action": "plan", "due_date": "2026-12-20"})),
+    )
+    .await;
+    let (due_all_day,): (bool,) = sqlx::query_as("SELECT due_all_day FROM tasks WHERE item_id = 6")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(due_all_day);
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 6")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "sorted");
+
+    // Archiver and Corbeille; the trashed item is listed in the Corbeille and restorable.
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [1], "action": "archive"})),
+    )
+    .await;
+    assert_eq!(app.ok("GET", "/api/inbox", None).await["items"], json!([]));
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [5], "action": "restore"})),
+    )
+    .await;
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [5], "action": "trash"})),
+    )
+    .await;
+    let trash = app.ok("GET", "/api/trash", None).await;
+    assert_eq!(ids(&trash["items"]), vec![5]);
+    assert_eq!(app.ok("GET", "/api/dashboard", None).await["trash"], 1);
+    app.ok("POST", "/api/trash/item/5/restore", None).await;
+    assert_eq!(
+        ids(&app.ok("GET", "/api/inbox", None).await["items"]),
+        vec![5]
+    );
+
+    // Trash, then delete for good: tombstone, never listed again.
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [5], "action": "trash"})),
+    )
+    .await;
+    app.ok("DELETE", "/api/trash/item/5", None).await;
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 5")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "purged");
+    assert_eq!(app.ok("GET", "/api/trash", None).await["items"], json!([]));
+
+    // Documents and notes never enter the inbox, even when asked to sort them.
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [2, 3], "action": "archive"})),
+        )
+        .await;
+    assert_eq!(r["count"], 0);
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [2, 3], "action": "trash"})),
+        )
+        .await;
+    assert_eq!(r["count"], 0);
+}
+
+#[tokio::test]
+async fn inbox_actions_are_validated() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [], "action": "read"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "supprimer"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": (1..=501).collect::<Vec<i64>>(), "action": "read"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "plan"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "plan", "due_date": "demain"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "read", "due_date": "2026-12-20"}),
+    )
+    .await;
+    // The read-after delay is a cleanup default (#54), 7 days, editable within 1-365.
+    assert_eq!(
+        app.ok("GET", "/api/defaults", None).await["read_item_days"],
+        7
+    );
+    let r = app
+        .ok("PUT", "/api/defaults", Some(json!({"read_item_days": 14})))
+        .await;
+    assert_eq!(r["read_item_days"], 14);
+    app.bad("PUT", "/api/defaults", json!({"read_item_days": 0}))
+        .await;
+}
+
+#[tokio::test]
+async fn trashed_and_purged_items_leave_every_item_list_and_count() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let soon = (Utc::now() + Duration::days(1)).to_rfc3339();
+    let past = (Utc::now() - Duration::days(1)).to_rfc3339();
+    for (id, status, due) in [
+        (1, "new", soon.clone()),
+        (2, "trashed", soon.clone()),
+        (3, "purged", past.clone()),
+    ] {
+        sqlx::query(
+            "INSERT INTO items (id, source_id, external_id, kind, title, status, due_at)
+             VALUES (?, 1, ?, 'task', 'Devoir', ?, ?)",
+        )
+        .bind(id)
+        .bind(format!("e{id}"))
+        .bind(status)
+        .bind(due)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let list = app.ok("GET", "/api/items", None).await;
+    assert_eq!(ids(&list), vec![1]);
+
+    let dash = app.ok("GET", "/api/dashboard", None).await;
+    assert_eq!(ids(&dash["upcoming"]), vec![1]);
+    assert_eq!(ids(&dash["recent"]), vec![1]);
+    assert!(ids(&dash["overdue"]).is_empty());
+    assert_eq!(dash["totals"]["items"], 1);
+
+    let stats = app.ok("GET", "/api/stats", None).await;
+    let imported: i64 = stats["imports"]["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["count"].as_i64().unwrap())
+        .sum();
+    assert_eq!(imported, 1);
+}
+
+#[tokio::test]
+async fn inbox_task_action_keeps_the_existing_task_and_restore_clears_the_decision() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (1, 1, 'e1', 'task', 'Rendu', 'new')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (existing,): (i64,) = sqlx::query_as(
+        "INSERT INTO tasks (item_id, title, managed_by_source, origin, position)
+         VALUES (1, 'Déjà là', 0, 'manual', 1) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // Turning the item into a task links the task that already exists: no second one.
+    let done = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [1], "action": "task"})),
+        )
+        .await;
+    assert_eq!(done["tasks"], json!([existing]));
+    let (tasks,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE item_id = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tasks, 1);
+
+    // An item decided, then trashed, comes back unsorted with no decision date.
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status, decided_at, trashed_at) VALUES (2, 1, 'e2', 'event', 'Cours', 'trashed', '2026-12-01T08:00:00Z', '2026-12-02T08:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.ok("POST", "/api/trash/item/2/restore", None).await;
+    let (status, decided): (String, Option<String>) =
+        sqlx::query_as("SELECT status, decided_at FROM items WHERE id = 2")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "new");
+    assert_eq!(decided, None);
+}
+
+#[tokio::test]
+async fn inbox_routes_need_a_session() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    assert_eq!(
+        app.raw("GET", "/api/inbox", None, false).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        app.raw(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [1], "action": "read"})),
+            false
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn source_item_count_leaves_out_trashed_and_purged_items() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, status) in [(1, "new"), (2, "trashed"), (3, "purged"), (4, "archived")] {
+        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (?, 1, ?, 'task', 'x', ?)")
+            .bind(id)
+            .bind(format!("e{id}"))
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let sources = app.ok("GET", "/api/sources", None).await;
+    let cours = sources
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "Cours")
+        .unwrap();
+    // New and archived still belong to the source; trashed and purged do not count.
+    assert_eq!(cours["items"], 2);
+}
