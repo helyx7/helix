@@ -33,6 +33,7 @@
     tagList: [],
     apiCaps: {},
     refreshPending: false,
+    healthProblems: 0, // count from /api/health, drives where Réglages opens
     taskIndex: new Map(), // tasks as last rendered, read by the edit form
     ptrBusy: false,
     counts: { trash: 0 },
@@ -351,6 +352,7 @@
 
   function setHealthDot(health) {
     const problems = health?.problems || [];
+    state.healthProblems = problems.length;
     const danger = problems.some((p) => p.level === "error");
     document.querySelectorAll("[data-health-dot]").forEach((node) => {
       node.hidden = problems.length === 0;
@@ -562,7 +564,8 @@
     if (view === "more") return openMoreMenu();
     commitPendingAction();
     state.view = view;
-    if (view === "settings") state.settingsSection = null;
+    // With problems pending, Réglages opens on État du hub (the dot's target).
+    if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
     root.querySelectorAll("[data-view]").forEach((button) => {
       const active = button.dataset.view === view;
       button.setAttribute("aria-current", active ? "page" : "false");
