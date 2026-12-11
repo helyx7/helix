@@ -1824,3 +1824,46 @@ async fn inbox_actions_are_validated() {
     app.bad("PUT", "/api/defaults", json!({"read_item_days": 0}))
         .await;
 }
+
+#[tokio::test]
+async fn trashed_and_purged_items_leave_every_item_list_and_count() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let soon = (Utc::now() + Duration::days(1)).to_rfc3339();
+    let past = (Utc::now() - Duration::days(1)).to_rfc3339();
+    for (id, status, due) in [
+        (1, "new", soon.clone()),
+        (2, "trashed", soon.clone()),
+        (3, "purged", past.clone()),
+    ] {
+        sqlx::query(
+            "INSERT INTO items (id, source_id, external_id, kind, title, status, due_at)
+             VALUES (?, 1, ?, 'task', 'Devoir', ?, ?)",
+        )
+        .bind(id)
+        .bind(format!("e{id}"))
+        .bind(status)
+        .bind(due)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let list = app.ok("GET", "/api/items", None).await;
+    assert_eq!(ids(&list), vec![1]);
+
+    let dash = app.ok("GET", "/api/dashboard", None).await;
+    assert_eq!(ids(&dash["upcoming"]), vec![1]);
+    assert_eq!(ids(&dash["recent"]), vec![1]);
+    assert!(ids(&dash["overdue"]).is_empty());
+    assert_eq!(dash["totals"]["items"], 1);
+
+    let stats = app.ok("GET", "/api/stats", None).await;
+    assert_eq!(stats["totals"]["items"], 1);
+    assert_eq!(stats["by_kind"], json!([{"key": "task", "count": 1}]));
+}
