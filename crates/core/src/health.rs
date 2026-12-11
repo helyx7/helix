@@ -5,6 +5,7 @@
 //! et `helix doctor` affichent le même résultat.
 
 use crate::config::Config;
+use crate::readiness::{self, Check, Status};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -84,6 +85,13 @@ pub struct Problem {
     pub action: String,
 }
 
+/// A configuration check that passes: shown collapsed, never as a problem.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PassingCheck {
+    pub label: String,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Health {
     /// "ok" or "problems".
@@ -91,8 +99,13 @@ pub struct Health {
     /// "Tout va bien" or "N problème(s)".
     pub summary: String,
     pub problems: Vec<Problem>,
+    /// Readiness checks that pass ("Configuration : N vérifications réussies").
+    pub passing: Vec<PassingCheck>,
     pub facts: Facts,
 }
+
+/// Readiness checks whose state is already a problem above: not repeated.
+const COVERED_BY_FACTS: &[&str] = &["disk", "backup", "sync", "sources"];
 
 /// `3 envois`, `1 envoi`: French takes the singular at 0 and 1.
 fn counted(n: i64, one: &str, many: &str) -> String {
@@ -204,7 +217,19 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         }),
         Some(_) => {}
     }
-    if facts.migrations_applied < facts.migrations_expected {
+    if facts.migrations_applied > facts.migrations_expected {
+        out.push(Problem {
+            id: "database:migrations-newer".into(),
+            area: "base",
+            level: Level::Error,
+            title: "Base plus récente que le programme".into(),
+            detail: format!(
+                "{} migrations appliquées, ce programme n'en connaît que {}",
+                facts.migrations_applied, facts.migrations_expected
+            ),
+            action: "Installer la version la plus récente de helix avec scripts/update.sh ; ne pas revenir à une version plus ancienne sur cette base".into(),
+        });
+    } else if facts.migrations_applied < facts.migrations_expected {
         out.push(Problem {
             id: "database:migrations".into(),
             area: "base",
@@ -264,9 +289,47 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
     })
 }
 
-/// Assemble the report: facts, problems and the one-line summary.
-pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
-    let problems = assess(&facts, now);
+/// Readiness checks that are not ok become problems (action from the check);
+/// the passing ones are returned for the collapsed list.
+pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
+    let mut problems = Vec::new();
+    let mut passing = Vec::new();
+    for check in checks {
+        if check.status == Status::Ok {
+            passing.push(PassingCheck {
+                label: check.label.into(),
+                detail: check.detail.clone(),
+            });
+            continue;
+        }
+        if COVERED_BY_FACTS.contains(&check.id) {
+            continue;
+        }
+        problems.push(Problem {
+            id: format!("readiness:{}", check.id),
+            area: "configuration",
+            level: if check.status == Status::Missing {
+                Level::Error
+            } else {
+                Level::Warning
+            },
+            title: check.label.into(),
+            detail: check.detail.clone(),
+            action: check
+                .action
+                .clone()
+                .unwrap_or_else(|| "Voir Réglages → État du hub".into()),
+        });
+    }
+    (problems, passing)
+}
+
+/// Assemble the report: facts, readiness, problems and the one-line summary.
+pub fn assemble(facts: Facts, checks: &[Check], now: DateTime<Utc>) -> Health {
+    let (readiness_problems, passing) = readiness_split(checks);
+    let mut problems = assess(&facts, now);
+    problems.extend(readiness_problems);
+    problems.sort_by_key(|p| p.level);
     let (status, summary) = match problems.len() {
         0 => ("ok", "Tout va bien".to_string()),
         1 => ("problems", "1 problème".to_string()),
@@ -276,8 +339,14 @@ pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
         status,
         summary,
         problems,
+        passing,
         facts,
     }
+}
+
+/// Facts and problems only, without the readiness checks.
+pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
+    assemble(facts, &[], now)
 }
 
 /// One `sources` row: id, name, kind, enabled, last sync time, last success, status, last error.
@@ -363,7 +432,7 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         migrations_applied,
         migrations_latest,
         migrations_expected: sqlx::migrate!("./migrations").migrations.len() as i64,
-        running_version: env!("CARGO_PKG_VERSION").to_string(),
+        running_version: env!("HELIX_BUILD_VERSION").to_string(),
     }
 }
 
@@ -372,9 +441,11 @@ pub fn read_update_status(path: &std::path::Path) -> Option<UpdateStatus> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-/// Gather the facts and build the report.
+/// Gather the facts and the readiness checks, then build the report.
 pub async fn report(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Health {
-    build(gather(cfg, pool, now).await, now)
+    let facts = gather(cfg, pool, now).await;
+    let checks = readiness::check(cfg, pool).await.checks;
+    assemble(facts, &checks, now)
 }
 
 #[cfg(test)]
@@ -596,7 +667,15 @@ mod tests {
         let problems = assess(&f, now());
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].id, "database:migrations");
-        assert_eq!(problems[0].detail, "17 migrations appliquées sur 18");
+        f.migrations_applied = 19;
+        let problems = assess(&f, now());
+        assert_eq!(problems[0].level, Level::Error);
+        assert_eq!(problems[0].id, "database:migrations-newer");
+        f.migrations_applied = 17;
+        assert_eq!(
+            assess(&f, now())[0].detail,
+            "17 migrations appliquées sur 18"
+        );
     }
 
     #[tokio::test]
@@ -634,6 +713,66 @@ mod tests {
         );
         assert_eq!(facts.migrations_applied, facts.migrations_expected);
         assert!(facts.migrations_latest.is_some());
-        assert_eq!(facts.running_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(facts.running_version, env!("HELIX_BUILD_VERSION"));
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    fn check(id: &'static str, status: Status) -> Check {
+        Check {
+            id,
+            label: "Sauvegarde hors site",
+            status,
+            detail: "détail".into(),
+            action: Some("copier".into()),
+        }
+    }
+
+    #[test]
+    fn non_ok_checks_become_problems_and_ok_ones_pass() {
+        let checks = [
+            check("offsite", Status::Warn),
+            check("ntfy", Status::Missing),
+            check("disk", Status::Missing),
+            check("account", Status::Ok),
+        ];
+        let (problems, passing) = readiness_split(&checks);
+        let ids: Vec<&str> = problems.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["readiness:offsite", "readiness:ntfy"]);
+        assert_eq!(problems[0].level, Level::Warning);
+        assert_eq!(problems[1].level, Level::Error);
+        assert_eq!(problems[0].action, "copier");
+        assert_eq!(passing.len(), 1);
+    }
+
+    #[test]
+    fn assembled_report_counts_readiness_problems() {
+        let facts = Facts {
+            sources: vec![],
+            failed_sends: 0,
+            last_sent_at: None,
+            pending: 0,
+            integrity_ok: true,
+            disk_free_gb: Some(40),
+            backup_age_days: Some(1.0),
+            db_bytes: None,
+            update: Some(UpdateStatus {
+                at: Utc::now().to_rfc3339(),
+                result: "uptodate".into(),
+                version: "v0.1.0".into(),
+                message: String::new(),
+            }),
+            migrations_applied: 1,
+            migrations_latest: Some(1),
+            migrations_expected: 1,
+            running_version: "x".into(),
+        };
+        let now = Utc::now();
+        let report = assemble(facts, &[check("offsite", Status::Warn)], now);
+        assert_eq!(report.status, "problems");
+        assert_eq!(report.summary, "1 problème");
     }
 }
