@@ -2198,3 +2198,24 @@ async fn settings_expose_every_cleanup_delay_the_version_and_the_morning_hour() 
     assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
     assert!(config["update"].is_null());
 }
+
+#[tokio::test]
+async fn calendar_feed_stays_closed_without_a_configured_token() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    cfg.calendar.token.clear();
+    let state = build_state(cfg).await.unwrap();
+    let app = App {
+        state: state.clone(),
+        router: router(state),
+        cookie: String::new(),
+    };
+    // Even an empty path segment cannot match an empty configured token.
+    for uri in ["/cal//helix.ics", "/cal/x/helix.ics"] {
+        let res = app.raw("GET", uri, None, false).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}

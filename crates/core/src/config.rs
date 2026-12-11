@@ -286,10 +286,14 @@ impl Config {
         let mut needs_save = !exists;
         // A secrets file that exists but cannot be read is not "no token": the token may
         // be in it. Generating one here would give the calendar a second, unknown URL.
-        if !files.broken.is_empty() {
+        for name in &files.broken {
             tracing::error!(
-                "fichier de secrets illisible ou vide ({}) : aucun jeton généré, config.toml inchangé",
-                files.broken.join(", ")
+                "fichier de secrets illisible, vide ou sans valeur : {name} (aucune valeur affichée)"
+            );
+        }
+        if files.broken.contains(&"calendar.env") {
+            tracing::error!(
+                "aucun jeton ICS généré ni écrit tant que calendar.env n'est pas corrigé"
             );
         } else if cfg.calendar.token.is_empty() && !calendar_elsewhere {
             cfg.calendar.token = random_hex(24);
@@ -606,12 +610,22 @@ struct SecretFiles {
     broken: Vec<&'static str>,
 }
 
+/// Names of the secret files that exist but cannot be used (for `helix doctor`).
+pub fn broken_secret_files() -> Vec<&'static str> {
+    read_secret_files(&Config::secrets_dir()).broken
+}
+
 /// `KEY=VALUE` lines of `ntfy.env` and `calendar.env` (the files systemd
 /// loads too), so a command run by hand sees the same secrets as the service.
 /// A missing file is fine; one that is there but cannot be used is reported.
 fn read_secret_files(dir: &Path) -> SecretFiles {
+    // Each file must give a non-empty value for its own variable; otherwise it is broken.
+    const EXPECTED: [(&str, &str); 2] = [
+        ("ntfy.env", "HELIX_NTFY_TOKEN"),
+        ("calendar.env", "HELIX_CALENDAR_TOKEN"),
+    ];
     let mut out = SecretFiles::default();
-    for name in ["ntfy.env", "calendar.env"] {
+    for (name, expected) in EXPECTED {
         let text = match fs::read_to_string(dir.join(name)) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -620,13 +634,7 @@ fn read_secret_files(dir: &Path) -> SecretFiles {
                 continue;
             }
         };
-        let has_setting = text
-            .lines()
-            .map(str::trim)
-            .any(|l| !l.is_empty() && !l.starts_with('#') && l.contains('='));
-        if !has_setting {
-            out.broken.push(name);
-        }
+        let mut provided = false;
         for line in text.lines() {
             let Some((key, value)) = line.trim().split_once('=') else {
                 continue;
@@ -638,7 +646,11 @@ fn read_secret_files(dir: &Path) -> SecretFiles {
             let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
             if !value.is_empty() {
                 out.values.insert(key.to_string(), value.to_string());
+                provided |= key == expected;
             }
+        }
+        if !provided {
+            out.broken.push(name);
         }
     }
     out
@@ -737,6 +749,49 @@ mod tests {
         ] {
             unsafe { std::env::remove_var(k) };
         }
+    }
+
+    #[test]
+    fn a_secret_file_without_its_value_is_broken_on_its_own() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = scratch("per-file");
+        let secrets = dir.join("secrets");
+        // Empty value for the expected key: broken. Other files are judged separately.
+        fs::write(secrets.join("ntfy.env"), "HELIX_NTFY_TOKEN=\n").unwrap();
+        assert_eq!(read_secret_files(&secrets).broken, vec!["ntfy.env"]);
+        fs::write(secrets.join("calendar.env"), "# rien d'utile\n").unwrap();
+        assert_eq!(
+            read_secret_files(&secrets).broken,
+            vec!["ntfy.env", "calendar.env"]
+        );
+        fs::write(
+            secrets.join("calendar.env"),
+            "HELIX_CALENDAR_TOKEN=cal_ok\n",
+        )
+        .unwrap();
+        let files = read_secret_files(&secrets);
+        assert_eq!(files.broken, vec!["ntfy.env"]);
+        assert_eq!(files.values.get("HELIX_CALENDAR_TOKEN").unwrap(), "cal_ok");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn broken_ntfy_file_does_not_block_calendar_token_generation() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = scratch("ntfy-only");
+        let conf = dir.join("config.toml");
+        fs::write(dir.join("secrets/ntfy.env"), "HELIX_NTFY_TOKEN=\n").unwrap();
+        unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+        let cfg = Config::load().unwrap();
+        assert_eq!(
+            cfg.calendar.token.len(),
+            48,
+            "calendar token still generated"
+        );
+        unsafe { std::env::remove_var("HELIX_CONFIG") };
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
