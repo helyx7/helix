@@ -7,7 +7,7 @@ use crate::tasks::{TASK_SELECT, TaskView, views};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, State};
-use helix_core::models::{Event, Task};
+use helix_core::models::{Event, Item, Task};
 use helix_core::trash;
 use serde_json::{Value, json};
 
@@ -50,6 +50,11 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     ))
     .fetch_all(pool)
     .await?;
+    let items: Vec<Item> = sqlx::query_as(
+        "SELECT * FROM items WHERE status = 'trashed' ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500",
+    )
+    .fetch_all(pool)
+    .await?;
     let event_views = |rows: &[Event]| -> Vec<EventView> {
         let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
         enrich(&state, &mut out);
@@ -62,6 +67,7 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
         "tasks": tasks,
         "events": event_views(&trashed),
         "archived": event_views(&archived),
+        "items": items,
         "done": done,
         "dismissed": dismissed,
         "purge_days": c.trash_days,
@@ -69,7 +75,7 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
 }
 
 fn kind_error() -> AppError {
-    AppError::bad("type invalide (task ou event)")
+    AppError::bad("type invalide (task, event ou item)")
 }
 
 pub async fn restore(
@@ -98,6 +104,14 @@ pub async fn restore(
             }
             changed
         }
+        // An inbox item comes back as unsorted.
+        "item" => sqlx::query(
+            "UPDATE items SET status = 'new', trashed_at = NULL WHERE id = ? AND status = 'trashed'",
+        )
+        .bind(id)
+        .execute(&state.pool)
+        .await?
+        .rows_affected(),
         _ => return Err(kind_error()),
     };
     if changed == 0 {
@@ -121,7 +135,7 @@ pub async fn delete_one(
     State(state): State<AppState>,
     Path((kind, id)): Path<(String, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    if kind != "task" && kind != "event" {
+    if !matches!(kind.as_str(), "task" | "event" | "item") {
         return Err(kind_error());
     }
     match trash::can_delete_for_good(&state.pool, &kind, id)
@@ -139,6 +153,7 @@ pub async fn delete_one(
     let found = match kind.as_str() {
         "task" => trash::delete_task_for_good(&state.pool, id).await,
         "event" => trash::delete_event_for_good(&state.pool, id).await,
+        "item" => trash::delete_item_for_good(&state.pool, id).await,
         _ => return Err(kind_error()),
     }
     .map_err(AppError::internal)?;

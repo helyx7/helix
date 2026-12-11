@@ -1,6 +1,7 @@
 mod documents_view;
 mod enrichment;
 mod events;
+mod inbox;
 mod tasks;
 mod trash;
 
@@ -227,6 +228,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health_report))
         .route("/api/dashboard", get(dashboard))
         .route("/api/stats", get(stats))
+        .route("/api/inbox", get(inbox::list))
+        .route("/api/inbox/action", post(inbox::action))
         .route("/api/items", get(list_items))
         .route("/api/items/{id}", get(get_item).patch(patch_item))
         .route("/api/events", get(events::list).post(events::create))
@@ -612,6 +615,12 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     // Badges for the nav (also in `totals`).
     value["past_events"] = json!(past_events);
     value["trash"] = json!(trash_count);
+    value["inbox"] = json!(
+        helix_core::inbox::counts(&state.pool)
+            .await
+            .map_err(AppError::internal)?
+            .0
+    );
     let (settings, last, next) =
         schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     let fmt = |d: DateTime<Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);

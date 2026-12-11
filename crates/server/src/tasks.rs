@@ -264,7 +264,7 @@ fn clean_check_text(raw: &str) -> Result<String, AppError> {
 
 /// `due_at` (ISO with offset) or `due_date` (YYYY-MM-DD, all-day = end of
 /// that local day). Returns (due_at UTC, all_day).
-fn resolve_due(
+pub(crate) fn resolve_due(
     due_at: Option<&str>,
     due_date: Option<&str>,
     tz: Tz,

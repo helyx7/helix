@@ -1,0 +1,204 @@
+//! Boîte de réception (#24): what the sources imported and nobody sorted yet.
+//! Actions: Lu, Créer une tâche, Planifier, Archiver, Corbeille (and Restaurer
+//! to undo). Documents and notes have their own views and never come here.
+
+use crate::tasks::{clean_title, resolve_due};
+use crate::{AppError, AppState};
+use axum::Json;
+use axum::extract::{Query, State};
+use helix_core::inbox::INBOX_WHERE;
+use helix_core::models::Item;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+pub struct InboxQuery {
+    source: Option<i64>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    Query(q): Query<InboxQuery>,
+) -> Result<Json<Value>, AppError> {
+    let items: Vec<Item> = sqlx::query_as(&format!(
+        "SELECT i.* FROM items i WHERE {INBOX_WHERE} AND (? IS NULL OR i.source_id = ?)
+         ORDER BY (i.status = 'new') DESC, julianday(i.fetched_at) DESC, i.id DESC LIMIT 500"
+    ))
+    .bind(q.source)
+    .bind(q.source)
+    .fetch_all(&state.pool)
+    .await?;
+    // Groups: one per source, items without a source under "Autres".
+    let sources: Vec<(Option<i64>, String, i64, i64)> = sqlx::query_as(&format!(
+        "SELECT i.source_id, coalesce(s.name, 'Autres'), count(*), coalesce(sum(i.status = 'new'), 0)
+         FROM items i LEFT JOIN sources s ON s.id = i.source_id
+         WHERE {INBOX_WHERE} GROUP BY i.source_id ORDER BY 2 COLLATE NOCASE"
+    ))
+    .fetch_all(&state.pool)
+    .await?;
+    let (new, total) = helix_core::inbox::counts(&state.pool)
+        .await
+        .map_err(AppError::internal)?;
+    let names: std::collections::HashMap<Option<i64>, String> = sources
+        .iter()
+        .map(|(id, name, _, _)| (*id, name.clone()))
+        .collect();
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|item| {
+            let name = names.get(&item.source_id).cloned().unwrap_or_default();
+            let mut v = serde_json::to_value(&item).unwrap_or_default();
+            v["source_name"] = json!(name);
+            v
+        })
+        .collect();
+    Ok(Json(json!({
+        "items": items,
+        "counts": { "new": new, "total": total },
+        "sources": sources.iter().map(|(id, name, count, new)| json!({
+            "id": id, "name": name, "count": count, "new": new
+        })).collect::<Vec<_>>(),
+        "read_item_days": helix_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+            .await
+            .map_err(AppError::internal)?
+            .read_item_days,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionBody {
+    ids: Vec<i64>,
+    action: String,
+    /// `plan`: the day (AAAA-MM-JJ) the task is due.
+    due_date: Option<String>,
+}
+
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+
+pub async fn action(
+    State(state): State<AppState>,
+    Json(body): Json<ActionBody>,
+) -> Result<Json<Value>, AppError> {
+    if body.ids.is_empty() {
+        return Err(AppError::bad("choisis au moins un élément"));
+    }
+    if body.ids.len() > 500 {
+        return Err(AppError::bad("500 éléments au maximum à la fois"));
+    }
+    let due = match (body.action.as_str(), body.due_date.as_deref()) {
+        ("plan", None) => return Err(AppError::bad("choisis un jour pour planifier")),
+        ("plan", Some(d)) => resolve_due(None, Some(d), state.notifier.timezone())?,
+        (_, Some(_)) => return Err(AppError::bad("la date ne sert qu'à planifier")),
+        _ => None,
+    };
+    // Only items the action applies to: documents and notes never move.
+    let in_inbox = format!("{INBOX_WHERE} AND i.id = ?");
+    let mut count = 0u64;
+    let mut tasks = Vec::new();
+    for id in &body.ids {
+        let changed = match body.action.as_str() {
+            "read" => sqlx::query(&format!(
+                "UPDATE items AS i SET status = 'read', read_at = {NOW}, updated_at = {NOW}
+                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = ?"
+            ))
+            .bind(id)
+            .execute(&state.pool)
+            .await?
+            .rows_affected(),
+            "archive" => sqlx::query(&format!(
+                "UPDATE items AS i SET status = 'archived', decided_at = {NOW}, updated_at = {NOW}
+                 WHERE {in_inbox}"
+            ))
+            .bind(id)
+            .execute(&state.pool)
+            .await?
+            .rows_affected(),
+            "trash" => sqlx::query(&format!(
+                "UPDATE items AS i SET status = 'trashed', trashed_at = {NOW}, updated_at = {NOW}
+                 WHERE {in_inbox}"
+            ))
+            .bind(id)
+            .execute(&state.pool)
+            .await?
+            .rows_affected(),
+            "restore" => sqlx::query(&format!(
+                "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL, updated_at = {NOW}
+                 WHERE id = ? AND status IN ('trashed', 'archived', 'sorted')
+                   AND kind NOT IN ('document', 'note')"
+            ))
+            .bind(id)
+            .execute(&state.pool)
+            .await?
+            .rows_affected(),
+            "task" | "plan" => match make_task(&state, *id, due.as_ref()).await? {
+                Some(task_id) => {
+                    tasks.push(task_id);
+                    1
+                }
+                None => 0,
+            },
+            _ => {
+                return Err(AppError::bad(
+                    "action invalide (read, task, plan, archive, trash, restore)",
+                ));
+            }
+        };
+        count += changed;
+    }
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true, "count": count, "tasks": tasks })))
+}
+
+/// A manual task linked to the item (title kept, due date for « Planifier »);
+/// the item is sorted. An item that already has a task is only sorted.
+async fn make_task(
+    state: &AppState,
+    id: i64,
+    due: Option<&(String, bool)>,
+) -> Result<Option<i64>, AppError> {
+    let found: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT i.title, i.summary, i.category FROM items i WHERE {INBOX_WHERE} AND i.id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((title, summary, category)) = found else {
+        return Ok(None);
+    };
+    let existing: Option<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE item_id = ? LIMIT 1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let mut tx = state.pool.begin().await?;
+    let task_id = match existing {
+        Some((task_id,)) => task_id,
+        None => {
+            let (task_id,): (i64,) = sqlx::query_as(&format!(
+                "INSERT INTO tasks
+                 (item_id, title, description, due_at, due_all_day, category, status,
+                  managed_by_source, origin, position, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 'open', 0, 'manual',
+                         (SELECT coalesce(max(position), 0) + 1 FROM tasks), {NOW})
+                 RETURNING id"
+            ))
+            .bind(id)
+            .bind(clean_title(&title.chars().take(240).collect::<String>())?)
+            .bind(summary)
+            .bind(due.map(|d| d.0.clone()))
+            .bind(due.is_some_and(|d| d.1))
+            .bind(category)
+            .fetch_one(&mut *tx)
+            .await?;
+            task_id
+        }
+    };
+    sqlx::query(&format!(
+        "UPDATE items SET status = 'sorted', decided_at = {NOW}, updated_at = {NOW} WHERE id = ?"
+    ))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(task_id))
+}

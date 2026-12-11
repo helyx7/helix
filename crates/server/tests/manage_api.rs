@@ -1609,3 +1609,218 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .unwrap();
     assert!(at.is_some());
 }
+
+#[tokio::test]
+async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}'), (2, 'local', 'Dossier', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, src, kind, status, title) in [
+        (1, 1, "event", "new", "Cours de maths"),
+        (2, 2, "document", "new", "Fiche.pdf"),
+        (3, 1, "note", "new", "Note"),
+        (4, 1, "task", "read", "Rendu TP"),
+        (5, 1, "event", "archived", "Vieux cours"),
+        (6, 2, "event", "new", "Salle B"),
+    ] {
+        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(id)
+            .bind(src)
+            .bind(format!("e{id}"))
+            .bind(kind)
+            .bind(title)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    // Only new or read items of sortable kinds: documents and notes have their own views.
+    let inbox = app.ok("GET", "/api/inbox", None).await;
+    let mut listed = ids(&inbox["items"]);
+    listed.sort();
+    assert_eq!(listed, vec![1, 4, 6]);
+    assert_eq!(inbox["counts"], json!({"new": 2, "total": 3}));
+    assert_eq!(inbox["read_item_days"], 7);
+    let sources = inbox["sources"].as_array().unwrap();
+    let cours = sources.iter().find(|s| s["name"] == "Cours").unwrap();
+    assert_eq!(
+        (cours["count"].clone(), cours["new"].clone()),
+        (json!(2), json!(1))
+    );
+    let only_dossier = app.ok("GET", "/api/inbox?source=2", None).await;
+    assert_eq!(ids(&only_dossier["items"]), vec![6]);
+    assert_eq!(app.ok("GET", "/api/dashboard", None).await["inbox"], 2);
+
+    // Lu: still in the inbox, no longer counted as new.
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [1], "action": "read"})),
+        )
+        .await;
+    assert_eq!(r["count"], 1);
+    assert_eq!(
+        app.ok("GET", "/api/inbox", None).await["counts"],
+        json!({"new": 1, "total": 3})
+    );
+    let (read_at,): (Option<String>,) = sqlx::query_as("SELECT read_at FROM items WHERE id = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(read_at.is_some());
+
+    // Créer une tâche: a manual task linked to the item; the item is sorted.
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [4], "action": "task"})),
+        )
+        .await;
+    assert_eq!(r["count"], 1);
+    let (item_id, origin, due): (i64, String, Option<String>) =
+        sqlx::query_as("SELECT item_id, origin, due_at FROM tasks WHERE item_id = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((item_id, origin.as_str(), due), (4, "manual", None));
+
+    // Planifier: same, with a due day.
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [6], "action": "plan", "due_date": "2026-12-20"})),
+    )
+    .await;
+    let (due_all_day,): (bool,) = sqlx::query_as("SELECT due_all_day FROM tasks WHERE item_id = 6")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(due_all_day);
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 6")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "sorted");
+
+    // Archiver and Corbeille; the trashed item is listed in the Corbeille and restorable.
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [1], "action": "archive"})),
+    )
+    .await;
+    assert_eq!(app.ok("GET", "/api/inbox", None).await["items"], json!([]));
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [5], "action": "restore"})),
+    )
+    .await;
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [5], "action": "trash"})),
+    )
+    .await;
+    let trash = app.ok("GET", "/api/trash", None).await;
+    assert_eq!(ids(&trash["items"]), vec![5]);
+    assert_eq!(app.ok("GET", "/api/dashboard", None).await["trash"], 1);
+    app.ok("POST", "/api/trash/item/5/restore", None).await;
+    assert_eq!(
+        ids(&app.ok("GET", "/api/inbox", None).await["items"]),
+        vec![5]
+    );
+
+    // Trash, then delete for good: tombstone, never listed again.
+    app.ok(
+        "POST",
+        "/api/inbox/action",
+        Some(json!({"ids": [5], "action": "trash"})),
+    )
+    .await;
+    app.ok("DELETE", "/api/trash/item/5", None).await;
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 5")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "purged");
+    assert_eq!(app.ok("GET", "/api/trash", None).await["items"], json!([]));
+
+    // Documents and notes never enter the inbox, even when asked to sort them.
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [2, 3], "action": "archive"})),
+        )
+        .await;
+    assert_eq!(r["count"], 0);
+    let r = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [2, 3], "action": "trash"})),
+        )
+        .await;
+    assert_eq!(r["count"], 0);
+}
+
+#[tokio::test]
+async fn inbox_actions_are_validated() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [], "action": "read"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "supprimer"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": (1..=501).collect::<Vec<i64>>(), "action": "read"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "plan"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "plan", "due_date": "demain"}),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/inbox/action",
+        json!({"ids": [1], "action": "read", "due_date": "2026-12-20"}),
+    )
+    .await;
+    // The read-after delay is a cleanup default (#54), 7 days, editable within 1-365.
+    assert_eq!(
+        app.ok("GET", "/api/defaults", None).await["read_item_days"],
+        7
+    );
+    let r = app
+        .ok("PUT", "/api/defaults", Some(json!({"read_item_days": 14})))
+        .await;
+    assert_eq!(r["read_item_days"], 14);
+    app.bad("PUT", "/api/defaults", json!({"read_item_days": 0}))
+        .await;
+}
