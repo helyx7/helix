@@ -41,6 +41,53 @@ existante : il remet le propriétaire de `/srv/helix` à root et laisse le conte
 place. Si `config.toml` manque, il le crée à `helix`, pour que le premier lancement
 puisse l'écrire.
 
+## Déplacer les jetons hors de config.toml (#33)
+
+Deux secrets ne doivent plus vivre dans `config.toml` : le jeton ntfy
+(`notifications.ntfy_token`) et le jeton de l'URL ICS (`calendar.token`). Helix lit
+chacun, par ordre de priorité : variable d'environnement, fichier de
+`/srv/helix/secrets/`, puis (ancien mode, toujours accepté) `config.toml`. Tant qu'un
+jeton reste dans `config.toml`, Helix l'utilise et écrit un avertissement dans le
+journal, sans jamais afficher la valeur ; `helix doctor` montre « Jetons hors de
+config.toml : non ».
+
+| Secret | Fichier (root:helix, 640) | Variable | Script |
+|---|---|---|---|
+| jeton ntfy | `/srv/helix/secrets/ntfy.env` | `HELIX_NTFY_TOKEN` | `scripts/ntfy-token.sh` |
+| jeton ICS | `/srv/helix/secrets/calendar.env` | `HELIX_CALENDAR_TOKEN` | `scripts/calendar-token.sh` |
+
+Le service charge les deux fichiers (`EnvironmentFile`), et les commandes lancées à la
+main (`helix doctor`, `helix connect`) les lisent aussi. Le service ne les écrit jamais :
+seuls les scripts, lancés en root, le font. Aucune valeur n'est affichée.
+
+À faire une fois, dans le CT 101 (`pct enter 101` depuis Proxmox), en root :
+
+```bash
+cd /root/helix               # le dépôt cloné sur le CT
+git pull --ff-only
+./scripts/update.sh          # (ou ./scripts/install.sh system) remet les droits (config.toml 640, data/ 750, secrets/ 750)
+./scripts/calendar-token.sh status
+./scripts/calendar-token.sh migrate   # jeton ICS : config.toml → secrets/calendar.env, restart
+./scripts/ntfy-token.sh set           # jeton ntfy : saisie masquée → secrets/ntfy.env, restart
+```
+
+Ensuite retire à la main la ligne `ntfy_token = "…"` de `/srv/helix/config.toml`
+(`nano`), puis `systemctl restart helix`. Vérifie :
+
+```bash
+runuser -u helix -- env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data helix doctor
+# attendu : « Jetons hors de config.toml : oui »
+stat -c '%U:%G %a %n' /srv/helix/config.toml /srv/helix/data /srv/helix/secrets /srv/helix/secrets/*
+# attendu : helix:helix 640 config.toml, helix:helix 750 data, root:helix 750 secrets, root:helix 640 *.env
+```
+
+**Révoquer l'URL ICS** (le lien fuit, ou tu changes d'appareil) :
+`./scripts/calendar-token.sh rotate`, puis lis la nouvelle adresse avec `helix connect`
+et réabonne les calendriers. L'ancienne adresse répond 404 aussitôt.
+
+Les sauvegardes (`backup.sh`) copient `config.toml` mais pas `secrets/` : garde une copie
+des deux fichiers `.env` dans ton gestionnaire de mots de passe.
+
 ## Configuration attendue sur CT 101 (`/srv/helix/config.toml`)
 
 ```toml

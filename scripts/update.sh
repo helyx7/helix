@@ -26,6 +26,16 @@ if [ -f /etc/systemd/system/helix.service ] && systemctl list-unit-files helix.s
   sudo install -Dm755 target/release/helix /usr/local/bin/helix
   # Reinstall the unit too, so changes in deploy/helix.service apply.
   sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
+  sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helix/calendar-token.sh
+  # Secrets (#33): same permissions as install.sh, values never printed.
+  if [ -d /srv/helix ]; then
+    sudo install -d -o root -g helix -m 750 /srv/helix/secrets
+    [ -e /srv/helix/config.toml ] && sudo chown helix:helix /srv/helix/config.toml && sudo chmod 640 /srv/helix/config.toml
+    [ -d /srv/helix/data ] && sudo chmod 750 /srv/helix/data
+    for f in ntfy.env calendar.env; do
+      [ -e "/srv/helix/secrets/$f" ] && sudo chown root:helix "/srv/helix/secrets/$f" && sudo chmod 640 "/srv/helix/secrets/$f"
+    done
+  fi
   sudo systemctl daemon-reload
   sudo systemctl restart helix
   echo "==> done"

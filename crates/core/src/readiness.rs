@@ -67,6 +67,31 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         None,
     ));
 
+    // Tokens belong in the secrets directory, not config.toml (#33). Only judged
+    // where that directory exists (the server); a desktop dev install keeps them in config.toml.
+    if Config::secrets_dir().is_dir() {
+        let legacy = cfg.secret_warnings();
+        checks.push(Check::new(
+            "secrets",
+            "Jetons hors de config.toml",
+            if legacy.is_empty() {
+                Status::Ok
+            } else {
+                Status::Warn
+            },
+            if legacy.is_empty() {
+                "oui".to_string()
+            } else {
+                format!("non : {}", legacy.join(" ; "))
+            },
+            if legacy.is_empty() {
+                None
+            } else {
+                Some("voir docs/SERVER.md, « Déplacer les jetons »")
+            },
+        ));
+    }
+
     let free = free_gb(&cfg.paths.data_dir);
     let (disk_status, disk_detail) = match free {
         Some(gb) if gb >= 10 => (
