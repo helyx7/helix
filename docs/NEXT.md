@@ -1,29 +1,38 @@
 # Helix — Next work
 
-Updated: 2026-12-02. Same list as the Obsidian note `Work/Helix/Helix Next.md`.
-All items are GitHub issues with the label `next-session`:
-`gh issue list -R helyx7/helix --label next-session`
+Updated: 2026-12-11. Same list as the Obsidian note `Work/Helix/Helix Next.md`.
+Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
 
-## Follow-ups from the 2026-12-02 review
-- #16 Obsidian: ticking a deadline `[x]` should finish the Helix task
-- #17 First start: no "late" pushes for Obsidian deadlines already past
-- #18 API: `DELETE /api/trash/{kind}/{id}` must refuse rows not in the trash
-- #19 API: apply `recent_done` with `view=all` (filter is in the JS today)
-- #20 UI nits: phone button alignment, « Prochain cours » label, red bar vs DESIGN.md
+## Done in the 2026-12-11 round
+- #24 Inbox triage · #26 Notes editor · #27 Réglages sections
+- #28 État du hub, with sync errors in plain French (`syncerr::explain`)
+- #29 Automatic statistics · #32 Password always hashed · #33 Tokens out of config.toml
+- #42 Recurring all-day reminders on the first import
+- #25 Syntax coloring in the document viewer: done, waiting to be merged
+- #30 Design audit: done, the P2 fixes are in progress
+- #60 Database: keep SQLite, see `docs/DATABASE-CHOICE.md`
+
+## Still open: dev work
 - #21 Flaky test `sources_api::local_folder_must_be_inside_allowed_roots_and_syncs`
-- #22 Removed tasks (« Retirées »): gone after 1 day + « Supprimer définitivement »
+- #30 Design overhaul: finish the P2 items
+- #38 Encrypted off-site backup (restic)
+- #40 Clean up old worktrees and uncommitted UI work
+- #34 Calendar security notes (ICS / CalDAV, DavMail): turn into tasks
 
-## UI round
-- #23 Agenda: done / trash actions, auto cleanup after 2 days
-- #24 Boîte de réception: real triage inbox (new only, actions, auto-archive)
-- #25 Documents: in-app viewer (Markdown, PDF, Excel, Word, images)
-- #26 Notes: editor with preview, organisation, settings, write to the vault
-- #27 Réglages: rebuilt with sections (desktop menu, phone screens)
-- #28 État du hub: real problems (sync, ntfy, disk, backups, updates)
-- #29 Automatic statistics on the data
-- #30 Overall design overhaul (desktop + phone)
+## Still open: waiting on the owner
+- Server steps: #44 rewrite Git history and publish the first signed tag ·
+  #45 re-clone the PC and the server afterwards · #46 regenerate the Moodle
+  export token · #48 grow the CT 101 disk
+- Older server items: #2 checklist (CT 101) · #3 ntfy account + Android ·
+  #4 Moodle ICS · #5 Microsoft Graph (employer approval) ·
+  #13 PC notes/documents copied to the server · #14 off-disk backup, update alerts, ports
+- Token migration on the server (see `docs/SERVER.md`):
+  `./scripts/calendar-token.sh migrate` and `./scripts/ntfy-token.sh migrate`,
+  then `status`; rotate the ICS token with `calendar-token.sh rotate`
 
-## Server / waiting on the user
-- #2 Server checklist (CT 101) · #3 ntfy account + Android · #4 Moodle ICS
-- #5 Microsoft Graph (employer approval) · #6 read-only agent endpoint (decide first)
-- #13 PC notes/documents auto copy to the server · #14 off-disk backup, update alerts, ports
+## Decisions needed
+- Notes: should Helix write notes back to the vault? Risk of a sync loop, so a design first
+- Notification statistics: what to count and show
+- État du hub: show the version from the build or compare with the latest GitHub release
+- #6 Read-only agent endpoint: decide first
+- #31 Greptile on pull requests: yes or no
