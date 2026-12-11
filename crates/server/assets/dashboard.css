@@ -22,6 +22,22 @@
   --text-soft: #e3d3d7;
   --muted: #bba7ad;          /* ≥ 7:1 on --surface */
   --faint: #9d878e;          /* ≥ 4.5:1 on --surface */
+  /* Code blocks (#25). Syntax colours are text tones plus Signal Red for keywords and muted data hues
+     (teal, blue, violet) for values and types. Amber, salmon and mint never colour code (DESIGN.md Status-Only Rule). */
+  --code-bg: #0d161e;        /* --text-soft on it: 12.7:1 */
+  --data-teal: hsl(185 45% 68%);
+  --data-blue: hsl(205 50% 74%);
+  --data-violet: hsl(285 45% 80%);
+  --tok-text: var(--text-soft);
+  --tok-kw: var(--accent);   /* 5.8:1 */
+  --tok-str: var(--data-teal);
+  --tok-num: var(--data-blue);
+  --tok-ty: var(--data-violet);
+  --tok-fn: var(--text);
+  --tok-key: var(--text);
+  --tok-attr: var(--muted);  /* 8:1 */
+  --tok-var: var(--text-soft);
+  --tok-com: var(--faint);   /* 5.5:1 */
   --accent: #ff5268;
   --accent-hover: #ff8292;
   --accent-soft: rgba(255, 82, 104, .12);
@@ -729,7 +745,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-viewer-foot .panel-title { margin: 0 0 6px; }
 .doc-viewer-foot .doc-related { margin: 0; }
 .doc-note { margin: 10px 0; color: #e2cdd1; font-size: 12px; line-height: 1.5; }
-.doc-frame { display: block; width: 100%; height: 100%; min-height: 60dvh; border: 1px solid var(--line); border-radius: 11px; background: #0d161e; }
+.doc-frame { display: block; width: 100%; height: 100%; min-height: 60dvh; border: 1px solid var(--line); border-radius: 11px; background: var(--code-bg); }
 .doc-zoom { display: block; width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
 .doc-zoom.is-zoomed { cursor: zoom-out; overflow: auto; }
 .doc-image { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 11px; }
@@ -740,8 +756,8 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-rendered h2 { font-size: 18px; margin: 16px 0 8px; }
 .doc-rendered h3 { font-size: 15px; margin: 14px 0 6px; }
 .doc-rendered a { color: #ff9aa8; }
-.doc-rendered code { padding: 1px 5px; border-radius: 5px; background: #0d161e; font-size: 12.5px; }
-.doc-rendered pre { overflow: auto; padding: 12px; border-radius: 10px; background: #0d161e; }
+.doc-rendered code { padding: 1px 5px; border-radius: 5px; background: var(--code-bg); font-size: 12.5px; }
+.doc-rendered pre { overflow: auto; padding: 12px; border-radius: 10px; background: var(--code-bg); }
 .doc-rendered pre code { padding: 0; background: transparent; }
 .doc-rendered blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #713340; color: var(--muted); }
 .doc-rendered table, .doc-table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 12.5px; }
@@ -758,7 +774,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-sheet-tab { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 12px; cursor: pointer; }
 .doc-sheet-tab[aria-selected="true"] { border-color: #713340; background: #391a22; color: #ffe5e8; }
 .doc-sheet-wrap { overflow: auto; max-width: 100%; }
-.doc-code { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: #0d161e; color: #e2cdd1; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-code { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--code-bg); color: var(--tok-text); font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (min-width: 1100px) {
   .doc-viewer { left: auto; width: min(560px, 44vw); border-left: 1px solid var(--line); box-shadow: -18px 0 40px rgba(0, 0, 0, .35); }
 }
@@ -1959,3 +1975,16 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 /* Table cards: the « … » move button floats over the card head. Only cards that have one keep room for it (#30 P2). */
 .task-card:has(> .move-menu) > .task-card-head { padding-inline-end: 32px; }
 @media (pointer: coarse) { .task-card:has(> .move-menu) > .task-card-head { padding-inline-end: calc(var(--tap) - 4px); } }
+/* ---------- Syntax coloring (#25): classes come from the server, no inline style ---------- */
+.tok-kw { color: var(--tok-kw); font-weight: 600; }   /* mots-clés */
+.tok-str { color: var(--tok-str); }                     /* chaînes */
+.tok-num { color: var(--tok-num); }                     /* nombres, true/false/null */
+.tok-com { color: var(--tok-com); font-style: italic; } /* commentaires */
+.tok-ty { color: var(--tok-ty); }                       /* types, sections */
+.tok-fn { color: var(--tok-fn); }                       /* appels de fonction */
+.tok-key { color: var(--tok-key); font-weight: 600; }   /* clés JSON, YAML, TOML */
+.tok-attr { color: var(--tok-attr); }                   /* attributs Rust */
+.tok-var { color: var(--tok-var); }                     /* variables shell */
+.doc-code-colored pre { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--code-bg); color: var(--tok-text); font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-code-colored code { padding: 0; background: transparent; font: inherit; }
+.doc-code.doc-code-colored { padding: 0; border: 0; background: none; }

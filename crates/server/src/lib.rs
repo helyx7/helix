@@ -1,6 +1,7 @@
 mod documents_view;
 mod enrichment;
 mod events;
+mod highlight;
 mod inbox;
 mod notes;
 mod tasks;
@@ -1143,12 +1144,13 @@ async fn document_view(
         Err(e) => return Err(AppError::internal(format!("{}: {e}", path.display()))),
     };
     let kind_owned = kind.to_string();
+    let title_owned = doc.title.clone();
     let rendered = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             // The permit lives as long as the parser, even after the timeout below gives up on it.
             let _permit = permit;
-            documents_view::render(&kind_owned, &bytes)
+            documents_view::render(&kind_owned, &title_owned, &bytes)
         }),
     )
     .await

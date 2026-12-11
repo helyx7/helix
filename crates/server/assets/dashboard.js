@@ -3396,8 +3396,13 @@
       if (sheets.length < 2) tabs.remove();
       show(0);
     } else if (kind === "text") {
-      body.innerHTML = `${note}<pre class="doc-code"></pre>`;
-      body.querySelector(".doc-code").textContent = view.text || "";
+      // `html` is the server-sanitized, colored copy (known languages); `text` is the plain fallback.
+      if (view.html) {
+        body.innerHTML = `${note}<div class="doc-code doc-code-colored">${view.html}</div>`;
+      } else {
+        body.innerHTML = `${note}<pre class="doc-code"></pre>`;
+        body.querySelector(".doc-code").textContent = view.text || "";
+      }
       if (view.truncated) body.insertAdjacentHTML("beforeend", '<p class="doc-note">Fichier coupé : seule la première partie est affichée.</p>');
     } else {
       body.innerHTML = fallback;

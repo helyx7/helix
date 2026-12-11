@@ -122,7 +122,8 @@ pub fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("th", &["align"])
         .add_tag_attributes("input", &["type", "checked", "disabled"])
         .add_tag_attributes("span", &["data-wikilink"])
-        .add_allowed_classes("span", &["doc-wikilink"]);
+        .add_allowed_classes("span", &["doc-wikilink"])
+        .add_allowed_classes("span", &crate::highlight::TOKEN_CLASSES);
     builder
 }
 
@@ -143,6 +144,8 @@ pub fn render_markdown(source: &str) -> String {
     options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     let mut in_code = false;
     let mut in_metadata = false;
+    // Fenced code: collected whole so a known language can be colored.
+    let mut fence: Option<(String, String)> = None;
     let mut events: Vec<Event> = Vec::new();
     // Consecutive text runs are joined first: `[[a|b]]` can arrive split over several events.
     let mut pending = String::new();
@@ -172,6 +175,35 @@ pub fn render_markdown(source: &str) -> String {
             _ => {}
         }
         if in_metadata {
+            continue;
+        }
+        // Inside a fence: gather the text, emit one block at the end.
+        if let Some((lang, code)) = fence.as_mut() {
+            match &event {
+                Event::Text(text) => code.push_str(text),
+                Event::End(TagEnd::CodeBlock) => {
+                    let body = match crate::highlight::highlight(lang, code) {
+                        Some(colored) => colored,
+                        None => escape_html(code),
+                    };
+                    events.push(Event::Html(
+                        format!("<pre><code>{body}</code></pre>\n").into(),
+                    ));
+                    fence = None;
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if let Event::Start(Tag::CodeBlock(kind)) = &event {
+            flush(&mut pending, &mut events);
+            let lang = match kind {
+                pulldown_cmark::CodeBlockKind::Fenced(info) => {
+                    info.split([' ', ',', '{']).next().unwrap_or("").to_string()
+                }
+                pulldown_cmark::CodeBlockKind::Indented => String::new(),
+            };
+            fence = Some((lang, String::new()));
             continue;
         }
         match event {
@@ -594,7 +626,7 @@ pub fn is_active_content(title: &str, mime: &str) -> bool {
 }
 
 /// Render one document for the viewer. Runs on a blocking thread; the caller sets the timeout.
-pub fn render(kind: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+pub fn render(kind: &str, title: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
     use serde_json::json;
     match kind {
         "markdown" => {
@@ -603,7 +635,11 @@ pub fn render(kind: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
         }
         "text" => {
             let (text, truncated) = text_preview(bytes);
-            Ok(json!({ "kind": kind, "text": text, "truncated": truncated }))
+            // Colored copy for the languages we know; `text` stays for the plain fallback.
+            let ext = title.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+            let html = crate::highlight::highlight(ext, &text)
+                .map(|h| sanitize_html(&format!("<pre><code>{h}</code></pre>")));
+            Ok(json!({ "kind": kind, "text": text, "html": html, "truncated": truncated }))
         }
         "csv" => {
             let table = csv_table(bytes)?;
@@ -987,5 +1023,38 @@ mod tests {
             "{html}"
         );
         assert!(html.ends_with("<p>Fin</p>"), "{html}");
+    }
+
+    #[test]
+    fn fenced_code_is_colored_and_still_sanitized() {
+        let md = "```rust\nfn main() { let x = 1; } // </span><script>alert(1)</script>\n```\n\n```\nplain <b>x</b>\n```\n\n```cobol\nMOVE 1\n```";
+        let html = render_markdown(md);
+        assert!(html.contains("<span class=\"tok-kw\">fn</span>"), "{html}");
+        assert!(html.contains("<span class=\"tok-num\">1</span>"), "{html}");
+        assert!(!html.contains("<script") && !html.contains("<b>"), "{html}");
+        assert!(html.contains("plain &lt;b&gt;x&lt;/b&gt;"), "{html}");
+        assert!(
+            html.contains("MOVE 1") && !html.contains("tok-kw\">MOVE"),
+            "{html}"
+        );
+        // A hand-written span with another class or a style is stripped.
+        let h = render_markdown(
+            "<span class=\"evil\" style=\"x:y\">a</span> <span class=\"tok-kw\" onclick=\"x()\">b</span>",
+        );
+        assert!(
+            !h.contains("evil") && !h.contains("style") && !h.contains("onclick"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn text_documents_get_a_colored_copy_by_extension() {
+        let v = render("text", "conf.toml", b"[a]\nport = 1\n").unwrap();
+        assert!(v["html"].as_str().unwrap().contains("tok-key"), "{v}");
+        assert_eq!(v["text"], "[a]\nport = 1\n");
+        let v = render("text", "notes.txt", b"hello").unwrap();
+        assert!(v["html"].is_null());
+        let v = render("text", "x.rs", b"let s = \"<img src=x onerror=alert(1)>\";").unwrap();
+        assert!(!v["html"].as_str().unwrap().contains("<img"), "{v}");
     }
 }
