@@ -1,9 +1,9 @@
+mod documents_view;
 mod enrichment;
 mod events;
 mod tasks;
 mod trash;
 
-use anyhow::Context;
 use axum::body::Body;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
@@ -121,6 +121,12 @@ impl AppError {
         Self {
             status: StatusCode::NOT_FOUND,
             message: "introuvable".into(),
+        }
+    }
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: msg.into(),
         }
     }
     pub fn bad_gateway(msg: impl Into<String>) -> Self {
@@ -256,6 +262,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/documents", get(list_documents))
         .route("/api/documents/{id}/file", get(document_file))
+        .route("/api/documents/{id}/view", get(document_view))
         .route("/api/notes", get(list_notes).post(create_note))
         .route("/api/notes/{id}", patch(update_note).delete(delete_note))
         .route("/api/sources", get(list_sources).post(create_source))
@@ -1069,9 +1076,18 @@ async fn list_documents(
     Ok(Json(documents))
 }
 
+#[derive(Deserialize)]
+struct DocumentFileQuery {
+    /// `1` forces a download instead of an inline view.
+    download: Option<u8>,
+}
+
+/// Raw file bytes. Served with `nosniff` and a locked-down CSP; anything that
+/// a browser could run (HTML, SVG, XML) is forced to download.
 async fn document_file(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    Query(query): Query<DocumentFileQuery>,
 ) -> Result<Response, AppError> {
     let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = ?")
         .bind(id)
@@ -1079,21 +1095,107 @@ async fn document_file(
         .await?
         .ok_or_else(AppError::not_found)?;
     let path = state.cfg.paths.data_dir.join(&doc.path);
-    let bytes = tokio::fs::read(&path)
-        .await
-        .with_context(|| format!("reading {}", path.display()))
-        .map_err(AppError::internal)?;
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(AppError::not_found()),
+        Err(e) => return Err(AppError::internal(format!("{}: {e}", path.display()))),
+    };
+    let length = file.metadata().await.map_err(AppError::internal)?.len();
     let mime = doc
         .mime
         .unwrap_or_else(|| "application/octet-stream".into());
+    let active = documents_view::is_active_content(&doc.title, &mime);
+    let mime_is_pdf = mime == "application/pdf";
+    let disposition = if query.download == Some(1) || active {
+        "attachment"
+    } else {
+        "inline"
+    };
     Response::builder()
         .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, length)
         .header(
             header::CONTENT_DISPOSITION,
-            format!("inline; filename=\"{}\"", doc.title.replace('"', "")),
+            documents_view::content_disposition(disposition, &doc.title),
         )
-        .body(Body::from(bytes))
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            // The PDF viewer needs plugin embedding, so PDFs skip the `sandbox` directive; everything else gets it.
+            // Trade-off (accepted, #25): PDFs run the browser's own PDF viewer on this origin. That is fine for a
+            // single-user hub serving its owner's files; revisit before serving PDFs from anyone else.
+            if mime_is_pdf { "default-src 'none'; object-src 'self'; frame-ancestors 'self'" } else { "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; sandbox" },
+        )
+        .header(header::CACHE_CONTROL, "private, no-cache")
+        .body(Body::from_stream(tokio_util::io::ReaderStream::new(file)))
         .map_err(AppError::internal)
+}
+
+/// Preview of a document, rendered on the server: `GET /api/documents/{id}/view`.
+/// Kinds: markdown (sanitized HTML), docx (sanitized HTML), xlsx/csv (tables),
+/// text (plain), pdf/image (the browser shows `/file`), other (download only).
+async fn document_view(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(AppError::not_found)?;
+    let mime = doc.mime.clone().unwrap_or_default();
+    let kind = documents_view::view_kind(&doc.title, &mime);
+    if matches!(kind, "pdf" | "image" | "other") {
+        return Ok(Json(json!({ "kind": kind })));
+    }
+    let path = state.cfg.paths.data_dir.join(&doc.path);
+    let missing = || {
+        Ok(Json(
+            json!({ "kind": kind, "note": "Fichier introuvable sur le disque. Lance une synchronisation." }),
+        ))
+    };
+    let size = match tokio::fs::metadata(&path).await {
+        Ok(meta) => meta.len() as usize,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
+        Err(e) => return Err(AppError::internal(format!("{}: {e}", path.display()))),
+    };
+    let limit = if matches!(kind, "markdown" | "text" | "csv") {
+        documents_view::MAX_TEXT_BYTES * 4
+    } else {
+        documents_view::MAX_RENDER_BYTES
+    };
+    if size > limit {
+        return Ok(Json(
+            json!({ "kind": kind, "note": documents_view::TOO_LARGE_NOTE }),
+        ));
+    }
+    // Take a render slot before loading the file, so waiting requests do not hold blobs in memory.
+    let Some(permit) = documents_view::render_slot(std::time::Duration::from_secs(5)).await else {
+        return Err(AppError::unavailable(
+            "Aperçu occupé. Réessaie dans un instant.",
+        ));
+    };
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
+        Err(e) => return Err(AppError::internal(format!("{}: {e}", path.display()))),
+    };
+    let kind_owned = kind.to_string();
+    let rendered = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || {
+            // The permit lives as long as the parser, even after the timeout below gives up on it.
+            let _permit = permit;
+            documents_view::render(&kind_owned, &bytes)
+        }),
+    )
+    .await
+    .map_err(|_| AppError::unavailable("L’aperçu prend trop de temps. Télécharge le fichier."))?
+    .map_err(AppError::internal)?;
+    match rendered {
+        Ok(value) => Ok(Json(value)),
+        Err(message) => Ok(Json(json!({ "kind": kind, "note": message }))),
+    }
 }
 
 async fn list_notes(State(state): State<AppState>) -> Result<Json<Vec<Note>>, AppError> {
