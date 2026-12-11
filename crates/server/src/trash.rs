@@ -106,7 +106,7 @@ pub async fn restore(
         }
         // An inbox item comes back as unsorted.
         "item" => sqlx::query(
-            "UPDATE items SET status = 'new', trashed_at = NULL WHERE id = ? AND status = 'trashed'",
+            "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL WHERE id = ? AND status = 'trashed'",
         )
         .bind(id)
         .execute(&state.pool)

@@ -1867,3 +1867,75 @@ async fn trashed_and_purged_items_leave_every_item_list_and_count() {
     assert_eq!(stats["totals"]["items"], 1);
     assert_eq!(stats["by_kind"], json!([{"key": "task", "count": 1}]));
 }
+
+#[tokio::test]
+async fn inbox_task_action_keeps_the_existing_task_and_restore_clears_the_decision() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (1, 1, 'e1', 'task', 'Rendu', 'new')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (existing,): (i64,) = sqlx::query_as(
+        "INSERT INTO tasks (item_id, title, managed_by_source, origin, position)
+         VALUES (1, 'Déjà là', 0, 'manual', 1) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // Turning the item into a task links the task that already exists: no second one.
+    let done = app
+        .ok(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [1], "action": "task"})),
+        )
+        .await;
+    assert_eq!(done["tasks"], json!([existing]));
+    let (tasks,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE item_id = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tasks, 1);
+
+    // An item decided, then trashed, comes back unsorted with no decision date.
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status, decided_at, trashed_at) VALUES (2, 1, 'e2', 'event', 'Cours', 'trashed', '2026-12-01T08:00:00Z', '2026-12-02T08:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.ok("POST", "/api/trash/item/2/restore", None).await;
+    let (status, decided): (String, Option<String>) =
+        sqlx::query_as("SELECT status, decided_at FROM items WHERE id = 2")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "new");
+    assert_eq!(decided, None);
+}
+
+#[tokio::test]
+async fn inbox_routes_need_a_session() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    assert_eq!(
+        app.raw("GET", "/api/inbox", None, false).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        app.raw(
+            "POST",
+            "/api/inbox/action",
+            Some(json!({"ids": [1], "action": "read"})),
+            false
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}

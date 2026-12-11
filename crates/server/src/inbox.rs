@@ -92,6 +92,8 @@ pub async fn action(
         (_, Some(_)) => return Err(AppError::bad("la date ne sert qu'à planifier")),
         _ => None,
     };
+    // One transaction for the whole batch: all of it applies, or none of it.
+    let mut tx = state.pool.begin().await?;
     // Only items the action applies to: documents and notes never move.
     let in_inbox = format!("{INBOX_WHERE} AND i.id = ?");
     let mut count = 0u64;
@@ -103,7 +105,7 @@ pub async fn action(
                  WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = ?"
             ))
             .bind(id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected(),
             "archive" => sqlx::query(&format!(
@@ -111,7 +113,7 @@ pub async fn action(
                  WHERE {in_inbox}"
             ))
             .bind(id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected(),
             "trash" => sqlx::query(&format!(
@@ -119,7 +121,7 @@ pub async fn action(
                  WHERE {in_inbox}"
             ))
             .bind(id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected(),
             "restore" => sqlx::query(&format!(
@@ -128,10 +130,10 @@ pub async fn action(
                    AND kind NOT IN ('document', 'note')"
             ))
             .bind(id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected(),
-            "task" | "plan" => match make_task(&state, *id, due.as_ref()).await? {
+            "task" | "plan" => match make_task(&mut tx, *id, due.as_ref()).await? {
                 Some(task_id) => {
                     tasks.push(task_id);
                     1
@@ -146,14 +148,17 @@ pub async fn action(
         };
         count += changed;
     }
+    tx.commit().await?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(json!({ "ok": true, "count": count, "tasks": tasks })))
 }
 
 /// A manual task linked to the item (title kept, due date for « Planifier »);
-/// the item is sorted. An item that already has a task is only sorted.
+/// the item is sorted. An item that already has a task is only sorted and
+/// keeps that task. The insert checks for an existing task in the same
+/// statement, so two actions on one item cannot both create a task.
 async fn make_task(
-    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     id: i64,
     due: Option<&(String, bool)>,
 ) -> Result<Option<i64>, AppError> {
@@ -161,44 +166,45 @@ async fn make_task(
         "SELECT i.title, i.summary, i.category FROM items i WHERE {INBOX_WHERE} AND i.id = ?"
     ))
     .bind(id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut **tx)
     .await?;
     let Some((title, summary, category)) = found else {
         return Ok(None);
     };
-    let existing: Option<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE item_id = ? LIMIT 1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?;
-    let mut tx = state.pool.begin().await?;
-    let task_id = match existing {
+    let title = clean_title(&title.chars().take(240).collect::<String>())?;
+    let created: Option<(i64,)> = sqlx::query_as(&format!(
+        "INSERT INTO tasks
+         (item_id, title, description, due_at, due_all_day, category, status,
+          managed_by_source, origin, position, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, 'open', 0, 'manual',
+                (SELECT coalesce(max(position), 0) + 1 FROM tasks), {NOW}
+         WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)
+         RETURNING id"
+    ))
+    .bind(id)
+    .bind(title)
+    .bind(summary)
+    .bind(due.map(|d| d.0.clone()))
+    .bind(due.is_some_and(|d| d.1))
+    .bind(category)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let task_id = match created {
         Some((task_id,)) => task_id,
         None => {
-            let (task_id,): (i64,) = sqlx::query_as(&format!(
-                "INSERT INTO tasks
-                 (item_id, title, description, due_at, due_all_day, category, status,
-                  managed_by_source, origin, position, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, 'open', 0, 'manual',
-                         (SELECT coalesce(max(position), 0) + 1 FROM tasks), {NOW})
-                 RETURNING id"
-            ))
-            .bind(id)
-            .bind(clean_title(&title.chars().take(240).collect::<String>())?)
-            .bind(summary)
-            .bind(due.map(|d| d.0.clone()))
-            .bind(due.is_some_and(|d| d.1))
-            .bind(category)
-            .fetch_one(&mut *tx)
-            .await?;
-            task_id
+            sqlx::query_as::<_, (i64,)>("SELECT id FROM tasks WHERE item_id = ? LIMIT 1")
+                .bind(id)
+                .fetch_one(&mut **tx)
+                .await?
+                .0
         }
     };
     sqlx::query(&format!(
         "UPDATE items SET status = 'sorted', decided_at = {NOW}, updated_at = {NOW} WHERE id = ?"
     ))
     .bind(id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
     Ok(Some(task_id))
 }
