@@ -9,6 +9,7 @@ pub mod notifications;
 pub mod readiness;
 pub mod recurrence;
 pub mod schedule;
+pub mod stats;
 pub mod trash;
 
 pub use config::Config;
