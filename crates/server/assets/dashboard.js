@@ -80,6 +80,13 @@
       "'": "&#39;",
     })[character]);
 
+  // Only web links become <a>: javascript:, file: or data: URLs from a source are shown as text.
+  const sourceLink = (url) => /^https?:\/\//i.test(String(url ?? ""))
+    ? `<a href="${esc(url)}" target="_blank" rel="noreferrer">Ouvrir la source</a>`
+    : `<span>${esc(url)}</span>`;
+  const ITEM_KIND_LABELS = { task: "Tâche", event: "Événement", assignment: "Devoir", note: "Note", document: "Document", mail: "Mail", message: "Message" };
+  const kindLabel = (kind) => ITEM_KIND_LABELS[kind] || kind || "";
+
   // Like api(), but a missing endpoint (older server) returns null instead of failing the page.
   // Only a 404 is swallowed; any other error is rethrown so the page shows its error state.
   async function optionalApi(path) {
@@ -841,7 +848,7 @@
         ${compact ? "" : `<div class="item-summary">${esc(item.summary || item.body_md || "Aucun aperçu disponible.").slice(0, 170)}</div>`}
         <div class="item-meta">
           <span class="tag">${esc(item.category || "À trier")}</span>
-          <span class="tag">${esc(item.kind)}</span>
+          <span class="tag">${esc(kindLabel(item.kind))}</span>
           ${item.due_at ? `<span class="tag ${isOverdue({status:"open",due_at:item.due_at}) ? "is-overdue" : ""}">${formatDate(item.due_at)}</span>` : ""}
         </div>
       </div>
@@ -2758,10 +2765,10 @@
       const dialog = document.createElement("dialog");
       dialog.className = "item-dialog";
       dialog.innerHTML = `<div class="dialog-panel">
-        <header class="dialog-head"><div><h2>${esc(item.title)}</h2><p>${esc(item.category || "À trier")} · ${esc(item.kind)}${item.author ? ` · ${esc(item.author)}` : ""}</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="this.closest('dialog').close();this.closest('dialog').remove()">${icons.close}<span>Fermer</span></button></header>
+        <header class="dialog-head"><div><h2>${esc(item.title)}</h2><p>${esc(item.category || "À trier")} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""}</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="this.closest('dialog').close();this.closest('dialog').remove()">${icons.close}<span>Fermer</span></button></header>
         <div class="dialog-body">
           <div class="prose">${esc(item.body_md || item.summary || "Pas de contenu détaillé.")}</div>
-          ${item.url ? `<p><a href="${esc(item.url)}" target="_blank" rel="noreferrer">Ouvrir la source</a></p>` : ""}
+          ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
           ${detail.documents?.length ? `<h3 class="panel-title">Documents</h3>${detail.documents.map((document) => `<p><a href="/api/documents/${Number(document.id)}/file" target="_blank" rel="noreferrer">${esc(document.title)}</a> · ${Math.round(document.size / 1024)} Ko</p>`).join("")}` : ""}
           ${detail.tasks?.length ? `<p class="panel-description">Une tâche est déjà liée à cet élément.</p>` : `<button class="btn btn-primary" type="button" onclick="HelixUI.createTaskFromItem(${Number(item.id)});this.closest('dialog').close();this.closest('dialog').remove()">${icons.add}<span>Créer une tâche depuis cet élément</span></button>`}
           <button class="btn btn-quiet" type="button" onclick="HelixUI.markRead(${Number(item.id)},this)">Marquer comme lu</button>
@@ -3015,9 +3022,9 @@
     const unread = item.status === "new";
     return `<article class="inbox-preview" data-preview="${Number(item.id)}">
       <header><h2 class="inbox-preview-title">${esc(item.title)}</h2>
-        <p class="inbox-preview-meta">${esc(item.source_name || "Autres")} · ${esc(item.kind)}${item.author ? ` · ${esc(item.author)}` : ""} · ${esc(formatDate(item.fetched_at))}${item.due_at ? ` · échéance ${esc(formatDate(item.due_at))}` : ""}</p></header>
+        <p class="inbox-preview-meta">${esc(item.source_name || "Autres")} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""} · ${esc(formatDate(item.fetched_at))}${item.due_at ? ` · échéance ${esc(formatDate(item.due_at))}` : ""}</p></header>
       <div class="prose inbox-preview-body">${esc(body)}</div>
-      ${item.url ? `<p><a href="${esc(item.url)}" target="_blank" rel="noreferrer">Ouvrir la source</a></p>` : ""}
+      ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
       ${sheet ? `<div class="inbox-actions is-sheet" data-id="${Number(item.id)}">
         ${unread ? '<button class="btn" type="button" data-act="read">Lu</button>' : ""}
         <button class="btn btn-primary" type="button" data-act="task">Créer une tâche</button>
@@ -3049,7 +3056,7 @@
     const row = (item) => `<div class="inbox-row${item.status === "new" ? " is-new" : ""}" data-id="${Number(item.id)}" aria-current="${item.id === inbox.active}">
         <label class="inbox-check"><input type="checkbox" ${inbox.selected.has(item.id) ? "checked" : ""} aria-label="Choisir « ${esc(item.title)} »"></label>
         <button class="inbox-open" type="button"><span class="inbox-title">${esc(item.title)}</span>
-          <span class="inbox-meta">${item.status === "new" ? '<span class="tag is-new">Nouveau</span>' : ""}<span class="tag">${esc(item.kind)}</span>${item.due_at ? `<span class="tag">${esc(formatDate(item.due_at, { dateOnly: true }))}</span>` : ""}<span>${esc(formatDate(item.fetched_at, { dateOnly: true }))}</span></span></button>
+          <span class="inbox-meta">${item.status === "new" ? '<span class="tag is-new">Nouveau</span>' : ""}<span class="tag">${esc(kindLabel(item.kind))}</span>${item.due_at ? `<span class="tag">${esc(formatDate(item.due_at, { dateOnly: true }))}</span>` : ""}<span>${esc(formatDate(item.fetched_at, { dateOnly: true }))}</span></span></button>
       </div>`;
     page.innerHTML = `${pageHeader("Boîte de réception", sub)}
       <div class="inbox-bar" role="toolbar" aria-label="Actions sur la sélection">
