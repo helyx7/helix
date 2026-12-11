@@ -1784,3 +1784,29 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .today-grid .panel > .panel-header + .source-row { border-top: 0; }
 /* Empty day: the summary strip is hidden instead of showing four zeros. */
 .overview-strip.is-empty { display: none; }
+
+/* État du hub: a small dot on the Réglages item, a summary, then one card per problem. Status colour carries text too. */
+.health-dot { display: inline-block; flex: 0 0 8px; width: 8px; height: 8px; margin-inline-start: auto; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 3px rgba(255, 209, 102, .14); }
+.health-dot.is-danger { background: var(--danger); box-shadow: 0 0 0 3px rgba(255, 133, 133, .16); }
+.health-dot[hidden] { display: none; }
+.health-state { display: flex; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-4); padding: var(--space-4); border: 1px solid var(--good-line); border-radius: var(--radius); background: var(--good-fill); }
+.health-state.is-warning { border-color: var(--warn-line); background: var(--warn-fill); }
+.health-state.is-error { border-color: var(--danger-line); background: var(--danger-fill); }
+.health-state-mark { display: inline-flex; flex: 0 0 22px; width: 22px; height: 22px; color: var(--good); }
+.health-state.is-warning .health-state-mark { color: var(--warn); }
+.health-state.is-error .health-state-mark { color: var(--danger); }
+.health-state-mark svg { width: 22px; height: 22px; }
+.health-state-title { display: block; color: var(--text); font-size: var(--fs-lg); font-weight: 690; }
+.health-state-copy { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--fs-xs); }
+.health-problems { display: grid; gap: var(--space-2); margin-bottom: var(--space-4); }
+.health-problem { display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-xs); background: var(--surface-raised); }
+.health-problem.is-error { border-color: var(--danger-line); background: var(--danger-fill); }
+.health-problem.is-warning { border-color: var(--warn-line); background: var(--warn-fill); }
+.health-problem-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.health-problem-head strong { color: var(--text); font-size: var(--fs-sm); font-weight: 650; overflow-wrap: anywhere; }
+.health-level { padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-size: var(--fs-2xs); font-weight: 650; }
+.health-problem.is-error .health-level { color: var(--danger-text); }
+.health-problem.is-warning .health-level { color: var(--warn-text); }
+.health-problem-detail { margin: 0; color: var(--text-soft); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.health-problem-action { margin: 0; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.health-problem-action span { color: var(--text-soft); font-weight: 650; }

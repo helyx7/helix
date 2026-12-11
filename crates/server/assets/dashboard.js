@@ -40,7 +40,7 @@
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v18";
+  const PWA_CACHE_VERSION = "helix-shell-v19";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -319,7 +319,7 @@
   }
 
   function navButton(view, label, icon, extra = "", withCount = false) {
-    const badge = view === "trash" || withCount ? badgeHtml(view) : "";
+    const badge = view === "trash" || withCount ? badgeHtml(view) : view === "settings" ? healthDotHtml() : "";
     return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
@@ -344,6 +344,25 @@
     if (dashboard) setBadge("trash", dashboard.trash ?? dashboard.totals?.trash ?? 0);
   }
 
+  // Discreet dot on Réglages while the hub has problems (détail: Réglages → État du hub).
+  function healthDotHtml() {
+    return `<span class="health-dot" data-health-dot hidden><span class="visually-hidden">, problèmes à régler</span></span>`;
+  }
+
+  function setHealthDot(health) {
+    const problems = health?.problems || [];
+    const danger = problems.some((p) => p.level === "error");
+    document.querySelectorAll("[data-health-dot]").forEach((node) => {
+      node.hidden = problems.length === 0;
+      node.classList.toggle("is-danger", danger);
+      node.classList.toggle("is-warn", !danger);
+    });
+  }
+
+  function loadHealthDot() {
+    optionalApi("/api/health").then((health) => { if (health) setHealthDot(health); }).catch(() => {});
+  }
+
   // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
   function setTaskBadge(tasks) {
     setBadge("tasks", tasks.filter((task) => task.status === "open").length);
@@ -357,6 +376,7 @@
     state.offlineTimer = null;
     setServerOnline(true);
     loadTaskCount();
+    loadHealthDot();
     root.innerHTML = `
       <div class="app-shell">
         <aside class="side-rail" aria-label="Navigation principale">
@@ -3349,22 +3369,66 @@
     state.settingsSection = section; // read when the view renders
   }
 
+  // Réglages → État du hub: one summary, each problem with its next step, then the facts behind them.
+  function healthPane(health, settings) {
+    const f = health.facts;
+    const problems = health.problems;
+    const ok = health.status === "ok";
+    const hasError = problems.some((p) => p.level === "error");
+    const problemRow = (p) => `<article class="health-problem is-${p.level === "error" ? "error" : "warning"}">
+        <div class="health-problem-head"><span class="health-level">${p.level === "error" ? "Erreur" : "À vérifier"}</span><strong>${esc(p.title)}</strong></div>
+        <p class="health-problem-detail">${esc(p.detail)}</p>
+        <p class="health-problem-action"><span>À faire :</span> ${esc(p.action)}</p>
+      </article>`;
+    const when = (value) => (value ? formatDate(value) : "jamais");
+    const kindLabel = { ics: "Calendrier ICS", local: "Dossier" };
+    const sourceRows = f.sources.length
+      ? f.sources.map((source) => settingsRow(esc(source.name), `${esc(kindLabel[source.kind] || source.kind)}${source.enabled ? "" : " · désactivée"}`,
+        `<span class="settings-value">Dernière synchro réussie : ${esc(when(source.last_success_at))}</span>`)).join("")
+      : settingsRow("Aucune source", "Ajoute un calendrier ou un dossier dans Sources.", "");
+    const disk = f.disk_free_gb === null || f.disk_free_gb === undefined ? "inconnu" : `${f.disk_free_gb} Go libres`;
+    const backup = f.backup_age_days === null || f.backup_age_days === undefined ? "aucune" : `il y a ${Math.floor(f.backup_age_days)} j`;
+    const update = f.update ? `${esc(f.update.result)} · ${esc(formatDate(f.update.at))}` : "aucune trace";
+    const dbSize = f.db_bytes ? formatBytes(f.db_bytes) : "inconnue";
+    return `<div class="health-state ${ok ? "is-ok" : hasError ? "is-error" : "is-warning"}">
+        <span class="health-state-mark" aria-hidden="true">${ok ? icons.check : icons.alert}</span>
+        <div><strong class="health-state-title">${esc(health.summary)}</strong>
+        <p class="health-state-copy">${ok ? "Sources, notifications, serveur et base sont en ordre." : "Chaque point ci-dessous dit quoi faire."}</p></div>
+      </div>
+      <div class="health-problems" id="healthProblems">${problems.map(problemRow).join("") || '<div class="empty-state"><strong>Rien à régler.</strong><p>Aucun problème détecté sur le hub.</p></div>'}</div>
+      ${settingsGroup("Sources", sourceRows)}
+      ${settingsGroup("Notifications", [
+        settingsRow("Échecs sur 24 h", "Envois ntfy échoués.", `<span class="settings-value">${f.failed_sends}</span>`),
+        settingsRow("En attente", "Notifications pas encore envoyées.", `<span class="settings-value">${f.pending}</span>`),
+        settingsRow("Dernier envoi réussi", "Dernière notification envoyée.", `<span class="settings-value">${esc(when(f.last_sent_at))}</span>`),
+      ].join(""))}
+      ${settingsGroup("Serveur", [
+        settingsRow("Disque des données", "Espace libre.", `<span class="settings-value">${esc(disk)}</span>`),
+        settingsRow("Dernière sauvegarde", "Sauvegarde locale.", `<span class="settings-value">${esc(backup)}</span>`),
+        settingsRow("Mise à jour automatique", "Dernier passage du service.", `<span class="settings-value">${update}</span>`),
+        settingsRow("Version en service", "Version du programme qui tourne.", `<span class="settings-value">${esc(f.running_version)}</span>`),
+        settingsRow("Version déployée", "Dernière version installée par la mise à jour automatique.", `<span class="settings-value">${esc(f.update?.version || "inconnue")}</span>`),
+      ].join(""))}
+      ${settingsGroup("Base", [
+        settingsRow("Migrations", "Schéma appliqué sur la base.", `<span class="settings-value">${f.migrations_applied} sur ${f.migrations_expected}</span>`),
+        settingsRow("Taille", "Fichier de la base SQLite.", `<span class="settings-value">${esc(dbSize)}</span>`),
+        settingsRow("Intégrité", "Vérification SQLite.", `<span class="settings-value">${f.integrity_ok ? "OK" : "Échec"}</span>`),
+      ].join(""))}
+      <details class="disclosure"><summary>Diagnostic technique</summary><p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary settings-dump">${esc(JSON.stringify(settings, null, 2))}</pre></details>`;
+  }
+
   async function viewSettings(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement des réglages");
-    const [config, sources, settings, readiness, notices, notifyStatus, syncSettings] = await Promise.all([
+    const [config, sources, settings, health, notices, notifyStatus, syncSettings] = await Promise.all([
       api("/api/config"),
       api("/api/sources"),
       api("/api/settings"),
-      api("/api/readiness"),
+      api("/api/health"),
       optionalApi("/api/notifications?limit=30"),
       loadNotifyStatus(),
       optionalApi("/api/sync/settings"),
     ]);
-    const readinessLabel = { ok: "Prêt", warn: "À vérifier", missing: "Manquant" };
-    const readinessRow = (check) => `<div class="settings-source"><span class="source-dot ${check.status === "missing" ? "is-error" : check.status === "ok" ? "" : "is-warn"}" aria-hidden="true"></span><span class="settings-source-copy"><span class="settings-source-name"><span class="visually-hidden">${readinessLabel[check.status] || "État"} : </span>${esc(check.label)}</span><span class="settings-source-detail">${esc(check.detail)}</span>${check.action ? `<span class="settings-source-detail">${esc(check.action)}</span>` : ""}</span></div>`;
-    const problems = readiness.checks.filter((check) => check.status !== "ok");
-    const passing = readiness.checks.filter((check) => check.status === "ok");
     const sourceErrors = sources.filter((source) => source.enabled && source.last_status === "error").length;
     const failedNotices = (notices || []).filter((notice) => notice.status === "failed").length;
     // Menu summaries: [text, is it a problem].
@@ -3375,7 +3439,7 @@
       sync: sourceErrors ? [plural(sourceErrors, "source en erreur", "sources en erreur"), true] : [plural(sources.length, "source")],
       agenda: ["Flux ICS, corbeille"],
       account: [state.user?.username || ""],
-      status: problems.length ? [`${problems.length} à régler`, readiness.missing > 0] : ["Tout est prêt"],
+      status: health.problems.length ? [`${plural(health.problems.length, "problème")} à régler`, true] : ["Tout va bien"],
     };
     const panes = {
       general: settingsGroup("", [
@@ -3395,11 +3459,9 @@
         settingsRow("Utilisateur", "Le compte connecté sur cet appareil.", `<span class="settings-value">${esc(state.user?.username || "Compte Helix")}</span>`),
         settingsRow("Session", "Ferme la session sur cet appareil.", `<button class="btn" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`),
       ].join("")),
-      status: `<p class="settings-intro">${plural(readiness.ok, "point prêt", "points prêts")} · ${readiness.warnings} à vérifier · ${plural(readiness.missing, "manquant")}</p>
-        <div class="activity-list">${problems.map(readinessRow).join("") || '<div class="empty-state"><strong>Tout est prêt.</strong><p>Aucun point à vérifier sur le hub.</p></div>'}</div>
-        ${passing.length ? `<details class="disclosure"><summary>Voir ${plural(passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="activity-list">${passing.map(readinessRow).join("")}</div></details>` : ""}
-        <details class="disclosure"><summary>Diagnostic technique</summary><p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary settings-dump">${esc(JSON.stringify(settings, null, 2))}</pre></details>`,
+      status: healthPane(health, settings),
     };
+    setHealthDot(health);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const shown = state.settingsSection || "general";
     // A save triggers a background re-render: carry the "Enregistré" lines over it.
