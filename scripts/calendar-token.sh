@@ -13,10 +13,26 @@ cfg=/srv/helix/config.toml
 
 in_config() { grep -Eq '^[[:space:]]*token[[:space:]]*=[[:space:]]*"[^"]+"' "$cfg" 2>/dev/null; }
 
+# Écritures atomiques : le nouveau contenu est préparé dans un fichier temporaire
+# du même dossier, puis renommé. Un arrêt en plein milieu ne laisse ni fichier
+# à moitié écrit ni config.toml vide.
 write_token() { # $1 = valeur ; écrit root:helix 640
   install -d -m 750 -o root -g helix "$dir"
-  ( umask 027; printf 'HELIX_CALENDAR_TOKEN=%s\n' "$1" > "$file" )
-  chown root:helix "$file"; chmod 640 "$file"
+  local tmp
+  tmp=$(mktemp "$dir/.calendar.env.XXXXXX")
+  printf 'HELIX_CALENDAR_TOKEN=%s\n' "$1" > "$tmp"
+  chown root:helix "$tmp"; chmod 640 "$tmp"
+  mv -f "$tmp" "$file"
+}
+
+# Vide la valeur du jeton dans config.toml. Le temporaire est dans /srv/helix (même
+# système de fichiers), garde le propriétaire et les droits de config.toml.
+blank_config_token() {
+  local tmp
+  tmp=$(mktemp /srv/helix/.config.toml.XXXXXX)
+  sed -E 's/^([[:space:]]*token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$tmp"
+  chown --reference="$cfg" "$tmp"; chmod --reference="$cfg" "$tmp"
+  mv -f "$tmp" "$cfg"
 }
 
 case "${1:-status}" in
@@ -28,19 +44,14 @@ case "${1:-status}" in
     in_config || { echo "Aucun jeton dans $cfg : rien à migrer."; exit 0; }
     tok=$(sed -nE 's/^[[:space:]]*token[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$cfg" | head -n1)
     write_token "$tok"; unset tok
-    # Vide la valeur sans changer propriétaire ni droits de config.toml.
-    tmp=$(mktemp); sed -E 's/^([[:space:]]*token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$tmp"
-    cat "$tmp" > "$cfg"; rm -f "$tmp"
+    blank_config_token
     systemctl restart helix
     echo "Jeton déplacé vers $file, config.toml nettoyé, helix redémarré."
     ;;
   rotate)
     write_token "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     # Une valeur restée dans config.toml serait ignorée (le fichier gagne), mais on la vide.
-    if in_config; then
-      tmp=$(mktemp); sed -E 's/^([[:space:]]*token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$tmp"
-      cat "$tmp" > "$cfg"; rm -f "$tmp"
-    fi
+    if in_config; then blank_config_token; fi
     systemctl restart helix
     echo "Nouveau jeton en place. L'ancienne URL ICS ne fonctionne plus : lis la nouvelle avec « helix connect »."
     ;;
