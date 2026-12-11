@@ -408,7 +408,7 @@ fn to_view(r: SourceRow) -> SourceView {
 
 const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last_sync_at, s.last_status,
         s.last_error, s.unreadable_note, s.created_at,
-        (SELECT count(*) FROM items i WHERE i.source_id = s.id) AS items,
+        (SELECT count(*) FROM items i WHERE i.source_id = s.id AND i.status NOT IN ('trashed', 'purged')) AS items,
         (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id WHERE i.source_id = s.id) AS events,
         (SELECT count(*) FROM documents d JOIN items i ON d.item_id = i.id WHERE i.source_id = s.id) AS documents,
         s.color

@@ -1939,3 +1939,32 @@ async fn inbox_routes_need_a_session() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn source_item_count_leaves_out_trashed_and_purged_items() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = app.state.pool.clone();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, status) in [(1, "new"), (2, "trashed"), (3, "purged"), (4, "archived")] {
+        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (?, 1, ?, 'task', 'x', ?)")
+            .bind(id)
+            .bind(format!("e{id}"))
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let sources = app.ok("GET", "/api/sources", None).await;
+    let cours = sources
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "Cours")
+        .unwrap();
+    // New and archived still belong to the source; trashed and purged do not count.
+    assert_eq!(cours["items"], 2);
+}
