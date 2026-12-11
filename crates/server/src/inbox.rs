@@ -10,6 +10,7 @@ use helix_core::inbox::INBOX_WHERE;
 use helix_core::models::Item;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::Connection;
 
 #[derive(Deserialize)]
 pub struct InboxQuery {
@@ -93,7 +94,10 @@ pub async fn action(
         _ => None,
     };
     // One transaction for the whole batch: all of it applies, or none of it.
-    let mut tx = state.pool.begin().await?;
+    // IMMEDIATE takes the write lock up front, so a read-then-write batch cannot
+    // fail with SQLITE_BUSY halfway through.
+    let mut conn = state.pool.acquire().await?;
+    let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
     // Only items the action applies to: documents and notes never move.
     let in_inbox = format!("{INBOX_WHERE} AND i.id = ?");
     let mut count = 0u64;
