@@ -54,8 +54,7 @@ Test manuel de bout en bout (sans toucher aux vraies données) :
 ```bash
 export HELIX_CONFIG=/tmp/helix-test/config.toml
 export HELIX_DATA_DIR=/tmp/helix-test/data
-export HELIX_PASSWORD=smoke-test-1234
-cargo run -p helix-cli -- user add admin
+printf '%s\n' smoke-test-1234 | cargo run -p helix-cli -- user add admin --password-stdin
 cargo run -p helix-cli -- source add-local "Notes" /tmp/helix-test/notes
 cargo run -p helix-cli -- sync
 cargo run -p helix-cli -- serve --port 8799
@@ -220,9 +219,10 @@ catégorie.
   (`overdue_key()`), reprise à l'identique en SQL par la migration 0008.
 - Événements journée entière : l'API reçoit une date de fin **incluse**,
   la base stocke une fin **exclusive** (minuit suivant), comme iCalendar.
-- `helix user add` demande le mot de passe en saisie invisible (deux fois). Ne
-  jamais le passer en argument ni le mettre dans `HELIX_PASSWORD` sur une
-  machine partagée.
+- `helix user add` demande le mot de passe en saisie invisible (deux fois). Il
+  n'existe aucune variable d'environnement pour le mot de passe. Pour un script :
+  `--password-stdin` (lit la première ligne de l'entrée standard). Ne jamais le
+  passer en argument sur une machine partagée.
 
 - Corbeille : `DELETE` d'une tâche ou d'un événement les met à la corbeille
   (`trashed_at`), purgée par le planificateur après `trash_days` (30 par défaut,

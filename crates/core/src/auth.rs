@@ -35,7 +35,7 @@ pub fn token_hash(token: &str) -> String {
 }
 
 pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> Result<User> {
-    if password.len() < 8 {
+    if password.chars().count() < 8 {
         return Err(anyhow!("le mot de passe doit faire au moins 8 caractères"));
     }
     let hash = hash_password(password)?;
@@ -123,4 +123,50 @@ pub async fn user_count(pool: &SqlitePool) -> Result<i64> {
         .fetch_one(pool)
         .await?;
     Ok(row.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn create_user_stores_an_argon2id_hash_never_the_password() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let password = "correct-horse-battery";
+        let user = create_user(&pool, "admin", password).await.unwrap();
+        let (stored,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = ?")
+            .bind(user.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(stored.starts_with("$argon2id$"), "stored: {stored}");
+        assert!(!stored.contains(password), "plain password in users row");
+        assert!(verify_password(&stored, password));
+        assert!(!verify_password(&stored, "wrong-password"));
+    }
+
+    async fn memory_pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn password_length_counts_characters_not_bytes() {
+        let pool = memory_pool().await;
+        // 8 accented letters: 16 bytes, 8 characters: accepted.
+        create_user(&pool, "ok", "éèàçùöüä").await.unwrap();
+        // 7 accented letters: 14 bytes, 7 characters: refused.
+        let err = create_user(&pool, "short", "éèàçùöü").await.unwrap_err();
+        assert!(err.to_string().contains("8 caractères"), "{err}");
+    }
 }
