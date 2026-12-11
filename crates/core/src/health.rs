@@ -26,6 +26,8 @@ pub struct SourceFact {
     pub kind: String,
     pub enabled: bool,
     pub last_sync_at: Option<String>,
+    /// Finish time of the last successful run (`sync_runs`), if any.
+    pub last_success_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
 }
@@ -52,6 +54,14 @@ pub struct Facts {
     pub backup_age_days: Option<f64>,
     pub db_bytes: Option<u64>,
     pub update: Option<UpdateStatus>,
+    /// Migrations recorded as applied in `_sqlx_migrations`.
+    pub migrations_applied: i64,
+    /// Highest applied migration version.
+    pub migrations_latest: Option<i64>,
+    /// Migrations embedded in this build.
+    pub migrations_expected: i64,
+    /// Version of the running binary (`CARGO_PKG_VERSION`).
+    pub running_version: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -182,6 +192,19 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
         }),
         Some(_) => {}
     }
+    if facts.migrations_applied < facts.migrations_expected {
+        out.push(Problem {
+            id: "database:migrations".into(),
+            area: "base",
+            level: Level::Warning,
+            title: "Migrations de base en attente".into(),
+            detail: format!(
+                "{} migration(s) appliquée(s) sur {}",
+                facts.migrations_applied, facts.migrations_expected
+            ),
+            action: "Redémarrer helix : les migrations s'appliquent au démarrage".into(),
+        });
+    }
     out.extend(update_problem(facts.update.as_ref(), now));
     out.sort_by_key(|p| p.level);
     out
@@ -237,11 +260,13 @@ pub fn build(facts: Facts, now: DateTime<Utc>) -> Health {
     }
 }
 
-/// One `sources` row: name, kind, enabled, last sync time, status, last error.
+/// One `sources` row: id, name, kind, enabled, last sync time, last success, status, last error.
 type SourceRow = (
+    i64,
     String,
     String,
     bool,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -250,8 +275,10 @@ type SourceRow = (
 /// Read the facts from the database and the data directory.
 pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Facts {
     let rows: Vec<SourceRow> = sqlx::query_as(
-        "SELECT name, kind, enabled, last_sync_at, last_status, last_error
-             FROM sources ORDER BY id",
+        "SELECT s.id, s.name, s.kind, s.enabled, s.last_sync_at,
+                (SELECT max(r.finished_at) FROM sync_runs r WHERE r.source_id = s.id AND r.status = 'ok'),
+                s.last_status, s.last_error
+             FROM sources s ORDER BY s.id",
     )
     .fetch_all(pool)
     .await
@@ -259,13 +286,16 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
     let sources = rows
         .into_iter()
         .map(
-            |(name, kind, enabled, last_sync_at, last_status, last_error)| SourceFact {
-                name,
-                kind,
-                enabled,
-                last_sync_at,
-                last_status,
-                last_error,
+            |(_id, name, kind, enabled, last_sync_at, last_success_at, last_status, last_error)| {
+                SourceFact {
+                    name,
+                    kind,
+                    enabled,
+                    last_sync_at,
+                    last_success_at,
+                    last_status,
+                    last_error,
+                }
             },
         )
         .collect();
@@ -294,6 +324,11 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         .await
         .unwrap_or_default();
     let integrity_ok = integrity.len() == 1 && integrity[0].0 == "ok";
+    let (migrations_applied, migrations_latest): (i64, Option<i64>) =
+        sqlx::query_as("SELECT count(*), max(version) FROM _sqlx_migrations WHERE success = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0, None));
     let data_dir = &cfg.paths.data_dir;
     Facts {
         sources,
@@ -305,6 +340,10 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         backup_age_days: crate::readiness::newest_backup_age_days(&data_dir.join("backups")),
         db_bytes: std::fs::metadata(cfg.db_path()).ok().map(|m| m.len()),
         update: read_update_status(&cfg.update.status_file),
+        migrations_applied,
+        migrations_latest,
+        migrations_expected: sqlx::migrate!("./migrations").migrations.len() as i64,
+        running_version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
 
@@ -334,6 +373,7 @@ mod tests {
                 kind: "local".into(),
                 enabled: true,
                 last_sync_at: Some((now() - Duration::hours(1)).to_rfc3339()),
+                last_success_at: Some((now() - Duration::hours(1)).to_rfc3339()),
                 last_status: Some("ok".into()),
                 last_error: None,
             }],
@@ -345,6 +385,10 @@ mod tests {
             backup_age_days: Some(1.0),
             db_bytes: Some(1024),
             update: Some(update_at(now() - Duration::hours(2), "uptodate")),
+            migrations_applied: 18,
+            migrations_latest: Some(18),
+            migrations_expected: 18,
+            running_version: "0.1.0".into(),
         }
     }
 
@@ -425,6 +469,7 @@ mod tests {
             kind: "ics".into(),
             enabled: true,
             last_sync_at: Some((now() - Duration::hours(30)).to_rfc3339()),
+            last_success_at: Some((now() - Duration::hours(30)).to_rfc3339()),
             last_status: Some("ok".into()),
             last_error: None,
         });
@@ -433,6 +478,7 @@ mod tests {
             kind: "ics".into(),
             enabled: true,
             last_sync_at: None,
+            last_success_at: None,
             last_status: None,
             last_error: None,
         });
@@ -441,6 +487,7 @@ mod tests {
             kind: "ics".into(),
             enabled: false,
             last_sync_at: None,
+            last_success_at: None,
             last_status: Some("error".into()),
             last_error: Some("x".into()),
         });
@@ -518,5 +565,53 @@ mod tests {
         assert_eq!(facts.failed_sends, 1);
         assert_eq!(facts.last_sent_at.as_deref(), Some(recent.as_str()));
         assert!(facts.integrity_ok);
+    }
+
+    #[test]
+    fn pending_migrations_are_a_warning() {
+        let mut f = healthy();
+        f.migrations_applied = 17;
+        let problems = assess(&f, now());
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].id, "database:migrations");
+        assert_eq!(problems[0].detail, "17 migration(s) appliquée(s) sur 18");
+    }
+
+    #[tokio::test]
+    async fn gather_reports_last_success_and_migrations() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let ok_at = (now() - Duration::hours(3)).to_rfc3339();
+        let source_id = sqlx::query("INSERT INTO sources (kind, name) VALUES ('ics', 'Moodle')")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES (?, ?, ?, 'ok')")
+            .bind(source_id)
+            .bind(&ok_at)
+            .bind(&ok_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES (?, ?, ?, 'error')")
+            .bind(source_id)
+            .bind((now() - Duration::hours(1)).to_rfc3339())
+            .bind((now() - Duration::hours(1)).to_rfc3339())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let facts = gather(&Config::default(), &pool, now()).await;
+        assert_eq!(
+            facts.sources[0].last_success_at.as_deref(),
+            Some(ok_at.as_str())
+        );
+        assert_eq!(facts.migrations_applied, facts.migrations_expected);
+        assert!(facts.migrations_latest.is_some());
+        assert_eq!(facts.running_version, env!("CARGO_PKG_VERSION"));
     }
 }
