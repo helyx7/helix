@@ -90,6 +90,8 @@ pub struct Problem {
 pub struct PassingCheck {
     pub label: String,
     pub detail: String,
+    /// An optional service left unset (shown as « non configurée », not as a pass).
+    pub unset: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -307,6 +309,7 @@ pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
                 } else {
                     check.detail.clone()
                 },
+                unset: optional_unset,
             });
             continue;
         }
@@ -766,7 +769,11 @@ mod readiness_tests {
         let (problems, passing) = readiness_split(&checks);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(passing.len(), 3);
-        assert!(passing.iter().all(|c| c.detail == "non configuré"));
+        assert!(
+            passing
+                .iter()
+                .all(|c| c.unset && c.detail == "non configuré")
+        );
     }
 
     #[test]

@@ -3402,7 +3402,7 @@
         <p class="health-state-copy">${ok ? "Sources, notifications, serveur et base sont en ordre." : "Chaque point ci-dessous dit quoi faire."}</p></div>
       </div>
       <div class="health-problems" id="healthProblems">${problems.map(problemRow).join("") || '<div class="empty-state"><strong>Rien à régler.</strong><p>Aucun problème détecté sur le hub.</p></div>'}</div>
-      ${health.passing?.length ? `<details class="disclosure"><summary>Configuration : ${plural(health.passing.length, "vérification réussie", "vérifications réussies")}</summary><div class="settings-block">${health.passing.map((c) => settingsRow(esc(c.label), esc(c.detail), "")).join("")}</div></details>` : ""}
+      ${health.passing?.length ? `<details class="disclosure"><summary>Configuration : ${plural(health.passing.filter((c) => !c.unset).length, "vérification réussie", "vérifications réussies")}${health.passing.some((c) => c.unset) ? ` · ${plural(health.passing.filter((c) => c.unset).length, "non configurée", "non configurées")}` : ""}</summary><div class="settings-block">${health.passing.map((c) => settingsRow(esc(c.label), esc(c.detail), "")).join("")}</div></details>` : ""}
       ${settingsGroup("Sources", sourceRows)}
       ${settingsGroup("Notifications", [
         settingsRow("Échecs sur 24 h", "Envois ntfy échoués.", `<span class="settings-value">${f.failed_sends}</span>`),
