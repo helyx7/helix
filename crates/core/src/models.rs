@@ -93,6 +93,9 @@ pub struct Note {
     pub document_id: Option<i64>,
     pub title: String,
     pub body_md: String,
+    /// JSON array of tags.
+    pub tags: String,
+    pub pinned: bool,
     pub created_at: String,
     pub updated_at: String,
 }

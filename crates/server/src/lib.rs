@@ -2,6 +2,7 @@ mod documents_view;
 mod enrichment;
 mod events;
 mod inbox;
+mod notes;
 mod tasks;
 mod trash;
 
@@ -266,8 +267,16 @@ pub fn router(state: AppState) -> Router {
         .route("/api/documents", get(list_documents))
         .route("/api/documents/{id}/file", get(document_file))
         .route("/api/documents/{id}/view", get(document_view))
-        .route("/api/notes", get(list_notes).post(create_note))
-        .route("/api/notes/{id}", patch(update_note).delete(delete_note))
+        .route("/api/notes", get(notes::list).post(notes::create))
+        .route("/api/notes/render", post(notes::render))
+        .route(
+            "/api/notes/settings",
+            get(notes::get_settings).put(notes::put_settings),
+        )
+        .route(
+            "/api/notes/{id}",
+            patch(notes::update).delete(notes::delete),
+        )
         .route("/api/sources", get(list_sources).post(create_source))
         .route("/api/sources/folders", get(source_folders))
         .route(
@@ -1115,84 +1124,6 @@ async fn document_view(
         Ok(value) => Ok(Json(value)),
         Err(message) => Ok(Json(json!({ "kind": kind, "note": message }))),
     }
-}
-
-async fn list_notes(State(state): State<AppState>) -> Result<Json<Vec<Note>>, AppError> {
-    let rows: Vec<Note> = sqlx::query_as("SELECT * FROM notes ORDER BY updated_at DESC LIMIT 300")
-        .fetch_all(&state.pool)
-        .await?;
-    Ok(Json(rows))
-}
-
-#[derive(Deserialize)]
-struct NoteReq {
-    title: String,
-    #[serde(default)]
-    body_md: String,
-    item_id: Option<i64>,
-    document_id: Option<i64>,
-}
-
-async fn create_note(
-    State(state): State<AppState>,
-    Json(req): Json<NoteReq>,
-) -> Result<Json<Note>, AppError> {
-    let id =
-        sqlx::query("INSERT INTO notes (item_id, document_id, title, body_md) VALUES (?, ?, ?, ?)")
-            .bind(req.item_id)
-            .bind(req.document_id)
-            .bind(&req.title)
-            .bind(&req.body_md)
-            .execute(&state.pool)
-            .await?
-            .last_insert_rowid();
-    let note: Note = sqlx::query_as("SELECT * FROM notes WHERE id = ?")
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
-    let _ = state.tx.send("refresh".into());
-    Ok(Json(note))
-}
-
-#[derive(Deserialize)]
-struct NotePatch {
-    title: Option<String>,
-    body_md: Option<String>,
-}
-
-async fn update_note(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-    Json(p): Json<NotePatch>,
-) -> Result<Json<Note>, AppError> {
-    sqlx::query(
-        "UPDATE notes SET title = coalesce(?, title), body_md = coalesce(?, body_md),
-         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
-    )
-    .bind(&p.title)
-    .bind(&p.body_md)
-    .bind(id)
-    .execute(&state.pool)
-    .await?;
-    let note: Note = sqlx::query_as("SELECT * FROM notes WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(AppError::not_found)?;
-    let _ = state.tx.send("refresh".into());
-    Ok(Json(note))
-}
-
-async fn delete_note(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<Value>, AppError> {
-    sqlx::query("DELETE FROM notes WHERE id = ?")
-        .bind(id)
-        .execute(&state.pool)
-        .await?;
-    let _ = state.tx.send("refresh".into());
-    Ok(Json(json!({ "ok": true })))
 }
 
 impl From<SourceError> for AppError {

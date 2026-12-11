@@ -879,7 +879,150 @@ async fn notes_create_and_delete() {
     let id = n["id"].as_i64().unwrap();
     app.ok("DELETE", &format!("/api/notes/{id}"), None).await;
     let list = app.ok("GET", "/api/notes", None).await;
-    assert!(list.as_array().unwrap().is_empty());
+    assert!(list["notes"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn notes_are_tagged_pinned_sorted_and_searchable() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let mut made = Vec::new();
+    for (title, body, tags) in [
+        ("Beta", "réseaux et **TCP**", json!(["Cours", "#réseau"])),
+        ("alpha", "recette de crêpes", json!(["cuisine"])),
+        ("Gamma", "notes de cours TCP", json!(["cours"])),
+    ] {
+        let n = app
+            .ok(
+                "POST",
+                "/api/notes",
+                Some(json!({"title": title, "body_md": body, "tags": tags})),
+            )
+            .await;
+        made.push(n["id"].as_i64().unwrap());
+    }
+    // Tags are normalised: lowercase, no #, unique.
+    let list = app.ok("GET", "/api/notes?sort=title", None).await;
+    let titles: Vec<&str> = list["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["alpha", "Beta", "Gamma"],
+        "title sort ignores case"
+    );
+    let tags: Vec<(String, i64)> = list["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["tag"].as_str().unwrap().to_string(),
+                t["count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(tags[0], ("cours".to_string(), 2));
+    assert!(tags.contains(&("réseau".to_string(), 1)));
+    // Tag filter and full-text search (title, body and tags; prefix match).
+    assert_eq!(
+        ids(&app.ok("GET", "/api/notes?tag=cours&sort=title", None).await["notes"]),
+        vec![made[0], made[2]]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/notes?q=tcp&sort=title", None).await["notes"]),
+        vec![made[0], made[2]]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/notes?q=cr%C3%AApes", None).await["notes"]),
+        vec![made[1]]
+    );
+    assert_eq!(
+        ids(&app.ok("GET", "/api/notes?q=cuis", None).await["notes"]),
+        vec![made[1]]
+    );
+    // Search follows edits and deletions; odd input never breaks the query.
+    app.ok(
+        "PATCH",
+        &format!("/api/notes/{}", made[1]),
+        Some(json!({"body_md": "pizza"})),
+    )
+    .await;
+    assert!(ids(&app.ok("GET", "/api/notes?q=cr%C3%AApes", None).await["notes"]).is_empty());
+    assert_eq!(
+        ids(&app.ok("GET", "/api/notes?q=pizza", None).await["notes"]),
+        vec![made[1]]
+    );
+    app.ok("GET", "/api/notes?q=%22%20OR%20*%20(", None).await;
+    // Pinned notes come first, whatever the sort.
+    app.ok(
+        "PATCH",
+        &format!("/api/notes/{}", made[2]),
+        Some(json!({"pinned": true})),
+    )
+    .await;
+    assert_eq!(
+        ids(&app.ok("GET", "/api/notes?sort=title", None).await["notes"])[0],
+        made[2]
+    );
+    app.ok("DELETE", &format!("/api/notes/{}", made[2]), None)
+        .await;
+    assert!(ids(&app.ok("GET", "/api/notes?q=tcp", None).await["notes"]) == vec![made[0]]);
+    app.bad("PATCH", &format!("/api/notes/{}", made[0]), json!({"tags": vec!["x"; 21].iter().enumerate().map(|(i, _)| format!("t{i}")).collect::<Vec<_>>()})).await;
+    let (s, _) = app.call("GET", "/api/notes?sort=zzz", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = app
+        .call("PATCH", "/api/notes/9999", Some(json!({"title": "x"})))
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn note_preview_is_sanitized_and_settings_are_validated() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let r = app
+        .ok("POST", "/api/notes/render", Some(json!({"body_md": "# Titre\n\nVoir [[Autre note]] <script>alert(1)</script> [x](javascript:alert(1))"})))
+        .await;
+    let html = r["html"].as_str().unwrap();
+    assert!(html.contains("<h1>Titre</h1>"), "{html}");
+    assert!(html.contains("data-wikilink=\"Autre note\""), "{html}");
+    assert!(
+        !html.contains("<script") && !html.contains("javascript:"),
+        "{html}"
+    );
+    // Section settings: default sort and template.
+    assert_eq!(
+        app.ok("GET", "/api/notes/settings", None).await,
+        json!({"sort": "updated", "template": ""})
+    );
+    let r = app
+        .ok(
+            "PUT",
+            "/api/notes/settings",
+            Some(json!({"sort": "title", "template": "## Idée\n"})),
+        )
+        .await;
+    assert_eq!(r["sort"], "title");
+    assert_eq!(
+        app.ok("GET", "/api/notes/settings", None).await["template"],
+        "## Idée\n"
+    );
+    app.bad("PUT", "/api/notes/settings", json!({"sort": "random"}))
+        .await;
+    let (status, _) = app
+        .call("PUT", "/api/notes/settings", Some(json!({"colour": "red"})))
+        .await;
+    assert!(status.is_client_error());
+    // The saved default sort applies when none is asked for.
+    app.ok("POST", "/api/notes", Some(json!({"title": "b"})))
+        .await;
+    app.ok("POST", "/api/notes", Some(json!({"title": "a"})))
+        .await;
+    assert_eq!(app.ok("GET", "/api/notes", None).await["sort"], "title");
 }
 
 #[tokio::test]
@@ -1972,4 +2115,46 @@ async fn source_item_count_leaves_out_trashed_and_purged_items() {
         .unwrap();
     // New and archived still belong to the source; trashed and purged do not count.
     assert_eq!(cours["items"], 2);
+}
+
+#[tokio::test]
+async fn note_title_sort_ignores_accents_and_case() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    for title in ["Zèbre", "Étude", "alpha", "École"] {
+        app.ok(
+            "POST",
+            "/api/notes",
+            Some(json!({"title": title, "body_md": "x"})),
+        )
+        .await;
+    }
+    let list = app.ok("GET", "/api/notes?sort=title", None).await;
+    let titles: Vec<&str> = list["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["alpha", "École", "Étude", "Zèbre"]);
+}
+
+#[tokio::test]
+async fn note_body_limit_counts_characters() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // 200 000 accented letters: 400 000 bytes, but within the 200 000-character limit.
+    let at_limit = "é".repeat(200_000);
+    app.ok(
+        "POST",
+        "/api/notes",
+        Some(json!({"title": "Limite", "body_md": at_limit})),
+    )
+    .await;
+    app.bad(
+        "POST",
+        "/api/notes",
+        json!({"title": "Trop", "body_md": "é".repeat(200_001)}),
+    )
+    .await;
 }
