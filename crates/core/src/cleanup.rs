@@ -10,7 +10,8 @@ use sqlx::SqlitePool;
 
 pub const KEY: &str = "cleanup";
 /// Keys a client may set, in display order.
-pub const KEYS: [&str; 4] = [
+pub const KEYS: [&str; 5] = [
+    "read_item_days",
     "retired_task_days",
     "done_task_days",
     "past_event_days",
@@ -20,6 +21,8 @@ pub const KEYS: [&str; 4] = [
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CleanupSettings {
+    /// Days a read inbox item stays before it is archived (1 to 365).
+    pub read_item_days: i64,
     /// Days a retired task stays in the lists before the Corbeille (1 to 30).
     pub retired_task_days: i64,
     /// Days a done task stays struck through in the lists (1 to 30).
@@ -33,6 +36,7 @@ pub struct CleanupSettings {
 impl Default for CleanupSettings {
     fn default() -> Self {
         Self {
+            read_item_days: 7,
             retired_task_days: 3,
             done_task_days: 1,
             past_event_days: 2,
@@ -45,8 +49,9 @@ impl CleanupSettings {
     /// Check one value. Errors are French, user-facing.
     pub fn check(key: &str, value: i64) -> Result<(), String> {
         match key {
-            "trash_days" if (1..=365).contains(&value) => Ok(()),
+            "trash_days" | "read_item_days" if (1..=365).contains(&value) => Ok(()),
             "trash_days" => Err("corbeille : entre 1 et 365 jours".into()),
+            "read_item_days" => Err("archivage des éléments lus : entre 1 et 365 jours".into()),
             "retired_task_days" | "done_task_days" | "past_event_days"
                 if (1..=30).contains(&value) =>
             {
@@ -61,6 +66,7 @@ impl CleanupSettings {
 
     fn get(&self, key: &str) -> i64 {
         match key {
+            "read_item_days" => self.read_item_days,
             "retired_task_days" => self.retired_task_days,
             "done_task_days" => self.done_task_days,
             "past_event_days" => self.past_event_days,
@@ -70,6 +76,7 @@ impl CleanupSettings {
 
     fn set(&mut self, key: &str, value: i64) {
         match key {
+            "read_item_days" => self.read_item_days = value,
             "retired_task_days" => self.retired_task_days = value,
             "done_task_days" => self.done_task_days = value,
             "past_event_days" => self.past_event_days = value,
@@ -138,6 +145,8 @@ mod tests {
         assert!(CleanupSettings::check("past_event_days", 0).is_err());
         assert!(CleanupSettings::check("trash_days", 365).is_ok());
         assert!(CleanupSettings::check("trash_days", 366).is_err());
+        assert!(CleanupSettings::check("read_item_days", 7).is_ok());
+        assert!(CleanupSettings::check("read_item_days", 0).is_err());
         assert!(CleanupSettings::check("nope", 1).is_err());
     }
 
