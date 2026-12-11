@@ -1609,3 +1609,13 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .unwrap();
     assert!(at.is_some());
 }
+
+#[tokio::test]
+async fn health_report_accepts_refresh_flag() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let plain = app.ok("GET", "/api/health", None).await;
+    let refreshed = app.ok("GET", "/api/health?refresh=1", None).await;
+    assert!(plain["status"].is_string());
+    assert_eq!(refreshed["status"], plain["status"]);
+}

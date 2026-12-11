@@ -504,11 +504,23 @@ async fn readiness_report(
     ))
 }
 
+#[derive(Deserialize)]
+struct HealthQuery {
+    /// `refresh=1` skips the 60 s cache (the État du hub pane asks for it).
+    refresh: Option<String>,
+}
+
 /// What is wrong right now (#28): problems first, with the next step.
 async fn health_report(
     State(state): State<AppState>,
+    Query(q): Query<HealthQuery>,
 ) -> Result<Json<helix_core::health::Health>, AppError> {
-    Ok(Json(state.engine.health_report().await))
+    let report = if q.refresh.as_deref() == Some("1") {
+        state.engine.health_report_refresh().await
+    } else {
+        state.engine.health_report().await
+    };
+    Ok(Json(report))
 }
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {

@@ -3431,7 +3431,7 @@
       api("/api/config"),
       api("/api/sources"),
       api("/api/settings"),
-      api("/api/health"),
+      api("/api/health?refresh=1"),
       optionalApi("/api/notifications?limit=30"),
       loadNotifyStatus(),
       optionalApi("/api/sync/settings"),
