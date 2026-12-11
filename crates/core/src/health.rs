@@ -105,7 +105,10 @@ pub struct Health {
 }
 
 /// Readiness checks whose state is already a problem above: not repeated.
-const COVERED_BY_FACTS: &[&str] = &["disk", "backup", "sync", "sources"];
+const COVERED_BY_FACTS: &[&str] = &["disk", "backup", "sync", "sources", "scheduler"];
+
+/// Optional services: a warning here means « not configured », shown as info, never a problem.
+const OPTIONAL: &[&str] = &["moodle", "microsoft", "obsidian"];
 
 /// `3 envois`, `1 envoi`: French takes the singular at 0 and 1.
 fn counted(n: i64, one: &str, many: &str) -> String {
@@ -295,10 +298,15 @@ pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
     let mut problems = Vec::new();
     let mut passing = Vec::new();
     for check in checks {
-        if check.status == Status::Ok {
+        let optional_unset = check.status == Status::Warn && OPTIONAL.contains(&check.id);
+        if check.status == Status::Ok || optional_unset {
             passing.push(PassingCheck {
                 label: check.label.into(),
-                detail: check.detail.clone(),
+                detail: if optional_unset {
+                    "non configuré".into()
+                } else {
+                    check.detail.clone()
+                },
             });
             continue;
         }
@@ -746,6 +754,26 @@ mod readiness_tests {
         assert_eq!(problems[1].level, Level::Error);
         assert_eq!(problems[0].action, "copier");
         assert_eq!(passing.len(), 1);
+    }
+
+    #[test]
+    fn optional_services_left_unset_are_info_not_problems() {
+        let checks = [
+            check("moodle", Status::Warn),
+            check("microsoft", Status::Warn),
+            check("obsidian", Status::Warn),
+        ];
+        let (problems, passing) = readiness_split(&checks);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(passing.len(), 3);
+        assert!(passing.iter().all(|c| c.detail == "non configuré"));
+    }
+
+    #[test]
+    fn scheduler_failure_is_not_repeated_from_readiness() {
+        let checks = [check("scheduler", Status::Missing)];
+        let (problems, _) = readiness_split(&checks);
+        assert!(problems.is_empty(), "{problems:?}");
     }
 
     #[test]
