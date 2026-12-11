@@ -13,23 +13,26 @@ bin=/usr/local/bin/helix
 cfg=/srv/helix/config.toml
 data=/srv/helix/data
 
+# Fichier temporaire en cours : supprimé à la sortie, même après une erreur.
+TMP_FILE=""
+cleanup_tmp() { if [ -n "$TMP_FILE" ]; then rm -f -- "$TMP_FILE"; fi; }
+trap cleanup_tmp EXIT
+
 # Écriture atomique : fichier temporaire dans le même dossier, puis renommage.
 write_token() { # $1 = valeur ; écrit root:helix 640
   install -d -m 750 -o root -g helix "$dir"
-  local tmp
-  tmp=$(mktemp "$dir/.ntfy.env.XXXXXX")
-  printf 'HELIX_NTFY_TOKEN=%s\n' "$1" > "$tmp"
-  chown root:helix "$tmp"; chmod 640 "$tmp"
-  mv -f "$tmp" "$file"
+  TMP_FILE=$(mktemp "$dir/.ntfy.env.XXXXXX")
+  printf 'HELIX_NTFY_TOKEN=%s\n' "$1" > "$TMP_FILE"
+  chown root:helix "$TMP_FILE"; chmod 640 "$TMP_FILE"
+  mv -f "$TMP_FILE" "$file"; TMP_FILE=""
 }
 
 # Vide la valeur du jeton dans config.toml, en gardant propriétaire et droits.
 blank_config_token() {
-  local tmp
-  tmp=$(mktemp /srv/helix/.config.toml.XXXXXX)
-  sed -E 's/^([[:space:]]*ntfy_token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$tmp"
-  chown --reference="$cfg" "$tmp"; chmod --reference="$cfg" "$tmp"
-  mv -f "$tmp" "$cfg"
+  TMP_FILE=$(mktemp /srv/helix/.config.toml.XXXXXX)
+  sed -E 's/^([[:space:]]*ntfy_token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$TMP_FILE"
+  chown --reference="$cfg" "$TMP_FILE"; chmod --reference="$cfg" "$TMP_FILE"
+  mv -f "$TMP_FILE" "$cfg"; TMP_FILE=""
 }
 
 case "${1:-status}" in

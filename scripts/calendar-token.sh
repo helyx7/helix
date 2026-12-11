@@ -13,26 +13,29 @@ cfg=/srv/helix/config.toml
 
 in_config() { grep -Eq '^[[:space:]]*token[[:space:]]*=[[:space:]]*"[^"]+"' "$cfg" 2>/dev/null; }
 
+# Fichier temporaire en cours : supprimé à la sortie, même après une erreur.
+TMP_FILE=""
+cleanup_tmp() { if [ -n "$TMP_FILE" ]; then rm -f -- "$TMP_FILE"; fi; }
+trap cleanup_tmp EXIT
+
 # Écritures atomiques : le nouveau contenu est préparé dans un fichier temporaire
 # du même dossier, puis renommé. Un arrêt en plein milieu ne laisse ni fichier
 # à moitié écrit ni config.toml vide.
 write_token() { # $1 = valeur ; écrit root:helix 640
   install -d -m 750 -o root -g helix "$dir"
-  local tmp
-  tmp=$(mktemp "$dir/.calendar.env.XXXXXX")
-  printf 'HELIX_CALENDAR_TOKEN=%s\n' "$1" > "$tmp"
-  chown root:helix "$tmp"; chmod 640 "$tmp"
-  mv -f "$tmp" "$file"
+  TMP_FILE=$(mktemp "$dir/.calendar.env.XXXXXX")
+  printf 'HELIX_CALENDAR_TOKEN=%s\n' "$1" > "$TMP_FILE"
+  chown root:helix "$TMP_FILE"; chmod 640 "$TMP_FILE"
+  mv -f "$TMP_FILE" "$file"; TMP_FILE=""
 }
 
 # Vide la valeur du jeton dans config.toml. Le temporaire est dans /srv/helix (même
 # système de fichiers), garde le propriétaire et les droits de config.toml.
 blank_config_token() {
-  local tmp
-  tmp=$(mktemp /srv/helix/.config.toml.XXXXXX)
-  sed -E 's/^([[:space:]]*token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$tmp"
-  chown --reference="$cfg" "$tmp"; chmod --reference="$cfg" "$tmp"
-  mv -f "$tmp" "$cfg"
+  TMP_FILE=$(mktemp /srv/helix/.config.toml.XXXXXX)
+  sed -E 's/^([[:space:]]*token[[:space:]]*=[[:space:]]*)"[^"]+"/\1""/' "$cfg" > "$TMP_FILE"
+  chown --reference="$cfg" "$TMP_FILE"; chmod --reference="$cfg" "$TMP_FILE"
+  mv -f "$TMP_FILE" "$cfg"; TMP_FILE=""
 }
 
 case "${1:-status}" in
