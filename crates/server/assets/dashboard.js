@@ -39,8 +39,8 @@
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
-  const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v18";
+  const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
+  const PWA_CACHE_VERSION = "helix-shell-v19";
 
   const icons = {
     helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -51,6 +51,7 @@
     documents: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3.8v4h4M9 12h6M9 15.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     notes: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 11.5h8M8 15h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m15.2 18.5 4.1-4.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     settings: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" stroke="currentColor" stroke-width="1.7"/><path d="m19.4 13.5 1.1.8-1.4 2.4-1.3-.5a7.5 7.5 0 0 1-1.7 1l-.2 1.4h-2.8l-.2-1.4a7.5 7.5 0 0 1-1.7-1l-1.3.5-1.4-2.4 1.1-.8a7 7 0 0 1 0-2l-1.1-.8 1.4-2.4 1.3.5a7.5 7.5 0 0 1 1.7-1l.2-1.4h2.8l.2 1.4a7.5 7.5 0 0 1 1.7 1l1.3-.5 1.4 2.4-1.1.8a7 7 0 0 1 0 2Z" transform="translate(-1.7 -1.5)" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+    stats: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20V4.5M4 20h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8.5 16v-4M12.5 16V8M16.5 16v-6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
     more: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/></svg>',
     add: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
     sync: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.2 9a6.5 6.5 0 0 1 10.9-2L20 9M4 15l2.9 2a6.5 6.5 0 0 0 10.9-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -375,6 +376,7 @@
             <div class="nav-label">Retrouver</div>
             ${navButton("documents", "Documents", "documents")}
             ${navButton("notes", "Notes", "notes")}
+            ${navButton("stats", "Statistiques", "stats")}
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
@@ -548,7 +550,7 @@
       button.setAttribute("aria-current", active ? "page" : "false");
     });
     // The phone tab bar has no tab for these views: mark "Plus" as the current place.
-    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "trash", "settings"].includes(view) ? "page" : "false");
+    root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "stats", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
     const primary = root.querySelector("#topbarPrimary span");
@@ -586,6 +588,7 @@
       inbox: viewInbox,
       documents: viewDocuments,
       notes: viewNotes,
+      stats: viewStats,
       trash: viewTrash,
       settings: viewSettings,
     };
@@ -3311,6 +3314,184 @@
     });
   }
 
+  // Statistiques: numbers computed by GET /api/stats. Charts are inline SVG (no library, no inline styles).
+  // A series without any value shows a calm empty state instead of an empty chart.
+  function statDay(iso) {
+    const [, month = "", day = ""] = String(iso).split("-");
+    return `${day}/${month}`;
+  }
+
+  function statNumber(value, digits = 0) {
+    return Number(value || 0).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+  }
+
+  // bars: [{ label, title, value, current }]. Returns "" when every value is zero.
+  function statBarChart(bars, { name, unit = "", digits = 0 }) {
+    const max = Math.max(0, ...bars.map((bar) => Number(bar.value) || 0));
+    if (max <= 0) return "";
+    const width = 320;
+    const height = 168;
+    const top = 26;
+    const bottom = 26;
+    const plot = height - top - bottom;
+    const baseline = top + plot;
+    const slot = width / bars.length;
+    const barWidth = Math.min(26, slot * 0.62);
+    const body = bars.map((bar, index) => {
+      const value = Number(bar.value) || 0;
+      const x = index * slot + (slot - barWidth) / 2;
+      const center = index * slot + slot / 2;
+      const h = value > 0 ? Math.max(2, (value / max) * plot) : 0;
+      const shown = `${statNumber(value, digits)}${unit}`;
+      const rect = h
+        ? `<rect class="chart-bar${bar.current ? " is-current" : ""}" x="${x.toFixed(1)}" y="${(baseline - h).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}" rx="3"><title>${esc(bar.title)} : ${esc(shown)}</title></rect>`
+        : "";
+      return `${rect}<text class="chart-value" x="${center.toFixed(1)}" y="${(baseline - h - 6).toFixed(1)}" text-anchor="middle">${esc(value ? shown : "0")}</text><text class="chart-label" x="${center.toFixed(1)}" y="${height - 6}" text-anchor="middle">${esc(bar.label)}</text>`;
+    }).join("");
+    const summary = bars.map((bar) => `${bar.title} ${statNumber(bar.value, digits)}${unit}`).join(", ");
+    // Scrolls sideways on narrow screens: the svg never shrinks below 320px, so its text stays 12px.
+    return `<div class="chart-scroll"><svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${name} : ${summary}`)}"><line class="chart-base" x1="0" x2="${width}" y1="${baseline}" y2="${baseline}"/>${body}</svg></div>`;
+  }
+
+  // A thin horizontal meter; `share` is 0 to 1 of the longest row.
+  function statMeter(share) {
+    const pct = Math.max(0, Math.min(100, share * 100));
+    return `<svg class="meter" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="meter-track" x="0" y="0" width="100" height="8"/><rect class="meter-fill" x="0" y="0" width="${pct.toFixed(2)}" height="8"/></svg>`;
+  }
+
+  function statPanel(title, description, body, count = "", countClass = "") {
+    return `<section class="panel stats-panel">
+      <header class="panel-header"><div><h2 class="panel-title">${title}</h2><p class="panel-description">${description}</p></div>${count !== "" ? `<span class="panel-count ${countClass}">${esc(String(count))}</span>` : ""}</header>
+      ${body}
+    </section>`;
+  }
+
+  function statEmpty(title, text) {
+    return `<div class="empty-state"><strong>${title}</strong><p>${text}</p></div>`;
+  }
+
+  function statDelay(days) {
+    if (days === null || days === undefined) return "—";
+    if (Math.abs(days) < 0.05) return "À l’heure";
+    return `${days > 0 ? "+" : ""}${statNumber(days, 1)} j`;
+  }
+
+  function statTasksPanel(tasks) {
+    const weeks = tasks.done_per_week || [];
+    const done = weeks.reduce((sum, week) => sum + (Number(week.count) || 0), 0);
+    const bars = weeks.map((week, index) => ({
+      label: statDay(week.week_start),
+      title: `Semaine du ${statDay(week.week_start)}`,
+      value: week.count,
+      current: index === weeks.length - 1,
+    }));
+    const chart = statBarChart(bars, { name: "Tâches terminées par semaine" });
+    const delay = tasks.avg_done_delay_days;
+    const delayText = tasks.done_delay_sample
+      ? `${delay > 0.05 ? "En moyenne, tu termines " + statNumber(delay, 1) + " j après l’échéance" : delay < -0.05 ? "En moyenne, tu termines " + statNumber(-delay, 1) + " j avant l’échéance" : "Tu termines tes tâches le jour de l’échéance"} (90 derniers jours, ${plural(tasks.done_delay_sample, "tâche")}).`
+      : "Délai moyen : pas encore de tâche terminée avec une échéance.";
+    const categories = tasks.by_category || [];
+    const categoryList = categories.length
+      ? `<h3 class="stats-subtitle">Par catégorie</h3><ul class="stats-list">${categories.map((c) => `<li><span class="stats-name">${esc(c.category)}</span><span class="stats-figures">${statNumber(c.open)} ouverte${c.open > 1 ? "s" : ""} · ${statNumber(c.done)} terminée${c.done > 1 ? "s" : ""}</span></li>`).join("")}</ul>`
+      : statEmpty("Pas encore de tâches classées.", "Ajoute une catégorie à une tâche pour la voir ici.");
+    return statPanel(
+      "Tâches",
+      "Terminées par semaine, sur 8 semaines.",
+      `${chart || statEmpty("Aucune tâche terminée sur 8 semaines.", "Les tâches que tu termines apparaissent ici, semaine par semaine.")}
+       <p class="stats-note">${delayText}</p>
+       ${categoryList}`,
+      done,
+    );
+  }
+
+  function statCoursesPanel(courses) {
+    const weeks = courses.weeks || [];
+    const current = Math.floor(weeks.length / 2); // the server returns 4 weeks back, this one, 4 forward
+    const total = weeks.reduce((sum, week) => sum + (Number(week.hours) || 0), 0);
+    const chart = statBarChart(weeks.map((week, index) => ({
+      label: statDay(week.week_start),
+      title: `Semaine du ${statDay(week.week_start)}`,
+      value: week.hours,
+      current: index === current,
+    })), { name: "Heures de cours par semaine", unit: " h", digits: 1 });
+    const modules = courses.modules || [];
+    const max = Math.max(0, ...modules.map((m) => Number(m.hours) || 0));
+    const moduleList = modules.length
+      ? `<h3 class="stats-subtitle">Par module</h3><ul class="stats-list">${modules.map((m) => `<li class="stats-meter"><div class="stats-meter-head"><span class="stats-name">${esc(m.module)}</span><span class="stats-figures">${statNumber(m.hours, 1)} h</span></div>${statMeter(max ? m.hours / max : 0)}</li>`).join("")}</ul>`
+      : statEmpty("Aucun cours planifié sur ces 9 semaines.", "Les événements avec une heure de début et de fin sont comptés. Les journées entières ne le sont pas.");
+    const unparsed = Number(courses.unparsed_series) || 0;
+    const unparsedNote = unparsed > 0
+      ? `<p class="stats-note">${unparsed} série${unparsed > 1 ? "s" : ""} de cours n’a pas pu être lue (règle de répétition inconnue) : ${unparsed > 1 ? "elles comptent" : "elle compte"} une seule fois.</p>`
+      : "";
+    return statPanel(
+      "Cours",
+      "Heures planifiées, 4 semaines avant et 4 semaines après.",
+      `${chart || statEmpty("Aucune heure de cours sur cette période.", "Ajoute ou synchronise ton agenda pour voir la charge ici.")}
+       ${moduleList}${unparsedNote}`,
+      total ? `${statNumber(total, 1)} h` : "",
+    );
+  }
+
+  function statImportsPanel(imports) {
+    const days = imports.days || [];
+    const imported = days.reduce((sum, day) => sum + (Number(day.count) || 0), 0);
+    const chart = statBarChart(days.map((day, index) => ({
+      label: String(day.day).split("-")[2] || "",
+      title: statDay(day.day),
+      value: day.count,
+      current: index === days.length - 1,
+    })), { name: "Éléments importés par jour" });
+    const sources = imports.by_source || [];
+    const sourceList = sources.length
+      ? `<h3 class="stats-subtitle">Par source</h3><ul class="stats-list">${sources.map((s) => `<li><span class="stats-name">${esc(s.source)}</span><span class="stats-figures">${statNumber(s.count)}</span></li>`).join("")}</ul>`
+      : "";
+    const errors = imports.errors || [];
+    const errorBlock = errors.length
+      ? `<h3 class="stats-subtitle">Erreurs de synchro</h3><div class="stats-errors">${errors.map((e) => `<article class="stats-error"><strong>${esc(e.source)}</strong><time datetime="${esc(e.started_at)}">${esc(formatDate(e.started_at))}</time><p>${esc(e.error || "Erreur sans détail.")}</p></article>`).join("")}</div>`
+      : `<p class="stats-ok">Aucune erreur de synchro sur 14 jours.</p>`;
+    return statPanel(
+      "Imports",
+      "Éléments reçus par jour, sur 14 jours, et état des synchros.",
+      `${chart || statEmpty("Aucun élément importé sur 14 jours.", "Les nouveaux éléments de tes sources apparaissent ici après une synchro.")}
+       ${sourceList}
+       ${errorBlock}`,
+      imported ? plural(imported, "élément") : "",
+      errors.length ? "is-danger" : "",
+    );
+  }
+
+  function statLibraryPanel(library) {
+    const tiles = [
+      ["Documents", library.documents, library.documents_added],
+      ["Notes", library.notes, library.notes_added],
+    ];
+    const body = `<div class="stats-tiles">${tiles.map(([name, total, added]) => `<div class="stats-tile"><span class="stats-name">${esc(name)}</span><strong class="stat-value">${statNumber(total)}</strong><span class="stats-figures">+${statNumber(added)} sur ${library.added_days} jours</span></div>`).join("")}</div>`;
+    return statPanel("Bibliothèque", "Documents et notes, avec leur croissance récente.", body);
+  }
+
+  async function viewStats(seq = state.refreshSeq) {
+    const page = document.getElementById("pageView");
+    showSkeleton(page, "Chargement des statistiques");
+    const stats = await api("/api/stats");
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    const t = stats.tasks;
+    const doneTotal = (t.done_per_week || []).reduce((sum, week) => sum + (Number(week.count) || 0), 0);
+    const strip = `<nav class="overview-strip stats-strip" aria-label="Chiffres clés">
+        <div class="overview-cell"><span class="overview-label"><strong>Terminées</strong><span>8 dernières semaines</span></span><span class="overview-value">${statNumber(doneTotal)}</span></div>
+        <div class="overview-cell ${t.overdue ? "is-danger" : ""}"><span class="overview-label"><strong>En retard</strong><span>Échéance dépassée</span></span><span class="overview-value">${statNumber(t.overdue)}</span></div>
+        <div class="overview-cell"><span class="overview-label"><strong>Ouvertes</strong><span>À faire</span></span><span class="overview-value">${statNumber(t.open)}</span></div>
+        <div class="overview-cell"><span class="overview-label"><strong>Délai moyen</strong><span>Par rapport à l’échéance</span></span><span class="overview-value">${esc(statDelay(t.avg_done_delay_days))}</span></div>
+      </nav>`;
+    page.innerHTML = `${pageHeader("Statistiques", "Calculées toutes seules à partir de tes tâches, agendas, imports et documents. Rien à saisir.")}
+      ${strip}
+      <div class="stats-grid">
+        ${statTasksPanel(t)}
+        ${statCoursesPanel(stats.courses)}
+        ${statImportsPanel(stats.imports)}
+        ${statLibraryPanel(stats.library)}
+      </div>`;
+  }
+
   // Réglages: a section menu beside one open section (phone: the menu, then one screen per section).
   // Every section stays in the DOM, so the forms keep their handlers and their typed values.
   const SETTINGS_SECTIONS = [
@@ -3818,9 +3999,10 @@
 
   async function openMoreMenu() {
     const dialog = document.getElementById("moreDialog");
-    dialog.innerHTML = `<header class="dialog-head"><div><h2>Autres espaces</h2><p>Documents, notes et réglages.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('moreDialog').close()">${icons.close}<span>Fermer</span></button></header>
+    dialog.innerHTML = `<header class="dialog-head"><div><h2>Autres espaces</h2><p>Documents, notes, statistiques et réglages.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('moreDialog').close()">${icons.close}<span>Fermer</span></button></header>
       ${navButton("documents", "Documents", "documents")}
       ${navButton("notes", "Notes", "notes")}
+      ${navButton("stats", "Statistiques", "stats")}
       ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
       <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`;
@@ -4134,7 +4316,7 @@
   // ---------- Command palette (Ctrl+K, "/") and shortcuts ----------
   const PALETTE_VIEWS = [
     ["today", "Aujourd’hui", "today"], ["tasks", "Tâches", "tasks"], ["calendar", "Agenda", "calendar"],
-    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["trash", "Corbeille", "trash"], ["settings", "Réglages", "settings"],
+    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["stats", "Statistiques", "stats"], ["trash", "Corbeille", "trash"], ["settings", "Réglages", "settings"],
   ];
 
   function typingTarget(target) {
