@@ -3349,7 +3349,8 @@
       return `${rect}<text class="chart-value" x="${center.toFixed(1)}" y="${(baseline - h - 6).toFixed(1)}" text-anchor="middle">${esc(value ? shown : "0")}</text><text class="chart-label" x="${center.toFixed(1)}" y="${height - 6}" text-anchor="middle">${esc(bar.label)}</text>`;
     }).join("");
     const summary = bars.map((bar) => `${bar.title} ${statNumber(bar.value, digits)}${unit}`).join(", ");
-    return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${name} : ${summary}`)}"><line class="chart-base" x1="0" x2="${width}" y1="${baseline}" y2="${baseline}"/>${body}</svg>`;
+    // Scrolls sideways on narrow screens: the svg never shrinks below 320px, so its text stays 12px.
+    return `<div class="chart-scroll"><svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${name} : ${summary}`)}"><line class="chart-base" x1="0" x2="${width}" y1="${baseline}" y2="${baseline}"/>${body}</svg></div>`;
   }
 
   // A thin horizontal meter; `share` is 0 to 1 of the longest row.
@@ -3418,11 +3419,15 @@
     const moduleList = modules.length
       ? `<h3 class="stats-subtitle">Par module</h3><ul class="stats-list">${modules.map((m) => `<li class="stats-meter"><div class="stats-meter-head"><span class="stats-name">${esc(m.module)}</span><span class="stats-figures">${statNumber(m.hours, 1)} h</span></div>${statMeter(max ? m.hours / max : 0)}</li>`).join("")}</ul>`
       : statEmpty("Aucun cours planifié sur ces 9 semaines.", "Les événements avec une heure de début et de fin sont comptés. Les journées entières ne le sont pas.");
+    const unparsed = Number(courses.unparsed_series) || 0;
+    const unparsedNote = unparsed > 0
+      ? `<p class="stats-note">${unparsed} série${unparsed > 1 ? "s" : ""} de cours n’a pas pu être lue (règle de répétition inconnue) : ${unparsed > 1 ? "elles comptent" : "elle compte"} une seule fois.</p>`
+      : "";
     return statPanel(
       "Cours",
       "Heures planifiées, 4 semaines avant et 4 semaines après.",
       `${chart || statEmpty("Aucune heure de cours sur cette période.", "Ajoute ou synchronise ton agenda pour voir la charge ici.")}
-       ${moduleList}`,
+       ${moduleList}${unparsedNote}`,
       total ? `${statNumber(total, 1)} h` : "",
     );
   }
