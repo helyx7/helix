@@ -3512,6 +3512,16 @@
       const name = document.querySelector(`.note-row[data-id="${id}"] .note-row-name`);
       if (name) name.textContent = saved.title;
     }
+    if ("body_md" in patch) {
+      // Same excerpt as the list render, from the body now held (a newer typed body wins).
+      const row = document.querySelector(`.note-row[data-id="${id}"] .note-row-excerpt`);
+      const body = notesUI.notes[at >= 0 ? at : -1]?.body_md ?? saved.body_md ?? "";
+      if (row) row.textContent = noteExcerpt(body) || "Note vide";
+    }
+  }
+
+  function noteExcerpt(body) {
+    return (body || "").replace(/[#*_`>\[\]-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 110);
   }
 
   function requeueNoteFields(id, patch) {
@@ -3644,7 +3654,7 @@
         : '<div class="empty-state"><strong>Pas encore de notes.</strong><p>Crée une note pour garder une décision ou une idée importante.</p></div>';
     }
     return notesUI.notes.map((note) => {
-      const excerpt = (note.body_md || "").replace(/[#*_`>\[\]-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 110);
+      const excerpt = noteExcerpt(note.body_md);
       return `<button class="note-row" type="button" data-id="${Number(note.id)}" aria-current="${note.id === notesUI.active}">
         <span class="note-row-title">${note.pinned ? `<span class="note-pin" role="img" aria-label="Épinglée">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(note.title)}</span></span>
         <span class="note-row-excerpt">${esc(excerpt) || "Note vide"}</span>
