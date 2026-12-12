@@ -1135,7 +1135,7 @@ mod tests {
     #[test]
     fn private_lan_addresses_are_local_only() {
         for url in [
-            "https://192.0.2.x",
+            "https://10.0.0.51",
             "https://helix.home.lan",
             "https://10.0.0.5:8443",
             "https://[fd00::5]",
