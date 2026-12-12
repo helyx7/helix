@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn wireguard_alone_is_a_remote_path_but_not_https() {
-        let r = remote_checks("http://192.0.2.x:8787", true, false, false);
+        let r = remote_checks("http://10.0.0.51:8787", true, false, false);
         assert_eq!(
             statuses(&r),
             [Status::Missing, Status::Warn, Status::Ok, Status::Ok]

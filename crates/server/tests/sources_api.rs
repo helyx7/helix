@@ -462,7 +462,7 @@ async fn private_feed_addresses_are_refused_by_default() {
     let (app, cookie, _root) = setup(&temp).await;
     for url in [
         "https://127.0.0.1/cal.ics",
-        "https://192.0.2.x/cal.ics",
+        "https://10.0.0.51/cal.ics",
         "https://nas.local/cal.ics",
         "webcal://localhost/cal.ics",
     ] {

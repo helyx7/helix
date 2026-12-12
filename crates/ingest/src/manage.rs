@@ -478,9 +478,9 @@ mod tests {
         assert!(normalize_ics_url("file:///etc/passwd", false).is_err());
         assert!(normalize_ics_url("pas une url", false).is_err());
         assert!(normalize_ics_url("", false).is_err());
-        assert!(normalize_ics_url("https://192.0.2.x/cal.ics", false).is_err());
+        assert!(normalize_ics_url("https://10.0.0.51/cal.ics", false).is_err());
         assert!(normalize_ics_url("https://nas.local/cal.ics", false).is_err());
-        assert!(normalize_ics_url("https://192.0.2.x/cal.ics", true).is_ok());
+        assert!(normalize_ics_url("https://10.0.0.51/cal.ics", true).is_ok());
     }
 
     #[test]
