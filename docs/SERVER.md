@@ -212,6 +212,13 @@ Sans cette séparation, la rétention `forget --prune` du CT peut effacer les sn
 
 ### Mise en place (une fois, sur le CT 101, root)
 
+Si la cible est le disque USB branché sur l'hôte pve : le monter dans le CT
+(point de montage `mp0` sur `/mnt/usb` côté Proxmox), puis donner l'écriture au
+service — `ProtectSystem=strict` le rend lecture seule dans le namespace de
+l'unité. Le drop-in `deploy/helix-offsite.service.d/usb-readwrite.conf`
+(`ReadWritePaths=/mnt/usb`) est installé par `scripts/install.sh` (mode system) ;
+après une modification, refaire `scripts/install.sh` puis `systemctl daemon-reload`.
+
 ```bash
 apt install restic rclone                       # CT Debian 13
 install -m 600 -o root -g root /dev/null /etc/helix/restic.env
@@ -239,8 +246,11 @@ cat /var/lib/helix-backup/status.json          # résultat de la sauvegarde loca
 cat /var/lib/helix-backup/offsite.json         # résultat de la copie hors site
 ```
 
-Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`, et
-`/srv/helix/davmail` s'il existe (config et jeton DavMail). Rétention : 7 jours
+Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`,
+`/srv/helix/davmail` s'il existe (config et jeton DavMail), `/srv/helix/vault`
+(cours et notes du PC) et `/srv/helix/data/documents` (documents uploadés) s'ils
+existent — ces deux derniers n'ont pas de copie locale, la copie hors site est la
+seule. Rétention : 7 jours
 quotidiens, 4 semaines hebdomadaires (`restic forget --prune`), sauf avec
 `HELIX_OFFSITE_PRUNE=no` (voir la recommandation ci-dessus). Si restic échoue,
 `helix-offsite.service` échoue et l'alerte ntfy part.
