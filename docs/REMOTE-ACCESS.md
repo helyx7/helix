@@ -10,7 +10,7 @@ pour l'instant.**
 Sur l'hôte Proxmox (une fois Tailscale connecté au tailnet) :
 
 ```bash
-tailscale serve --bg --https=443 http://<IP du CT>:8787   # ex. 192.0.2.x
+tailscale serve --bg --https=443 http://<IP du CT>:8787   # ex. 192.0.2.51
 tailscale serve status
 ```
 
@@ -53,7 +53,7 @@ Les deux peuvent tourner en même temps sans conflit.
 ## Pourquoi HTTPS est obligatoire
 
 Une PWA ne s'installe que depuis une origine sécurisée. `http://100.x.y.z` ou
-`http://192.168.1.x` ne suffit pas. Trois solutions, par ordre de simplicité :
+`http://10.0.0.x` ne suffit pas. Trois solutions, par ordre de simplicité :
 
 | Solution | Certificat | Changement routeur | Coût |
 |---|---|---|---|
@@ -100,7 +100,7 @@ DNS = 10.0.0.x
 [Peer]
 PublicKey = <server.pub>
 Endpoint = helix.example.ch:51820
-AllowedIPs = 10.0.0.x/24, 192.0.2.x/24
+AllowedIPs = 10.0.0.x/24, <réseau local>
 PersistentKeepalive = 25
 ```
 

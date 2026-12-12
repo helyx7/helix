@@ -347,7 +347,7 @@ mod tests {
             "https://127.0.0.1/x.ics",
             "https://10.1.2.3/x.ics",
             "https://172.20.0.1/x.ics",
-            "https://192.0.2.x/x.ics",
+            "https://10.0.0.50/x.ics",
             "https://169.254.169.254/latest",
             "https://100.100.1.1/x.ics",
             "https://[::1]/x.ics",

@@ -41,8 +41,8 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - config keys → `crates/core/src/config.rs`
 
 ## Live deployment
-- Proxmox CT 101 `helix` (Debian 13 LXC) at `192.0.2.x`, on host `pve` (`192.0.2.x`). Host docs: `~/tools/proxmox` (repo `helyx7/proxmox-homelab`).
-- HTTPS: https://pve.<tailnet>.ts.net (`tailscale serve` on the Proxmox host, tailnet only). LAN: http://192.0.2.x:8787.
+- Proxmox CT 101 `helix` (Debian 13 LXC) at `192.0.2.51`, on host `pve` (`192.0.2.50`). Host docs: `~/tools/proxmox` (repo `helyx7/proxmox-homelab`).
+- HTTPS: https://pve.<tailnet>.ts.net (`tailscale serve` on the Proxmox host, tailnet only). LAN: http://192.0.2.51:8787.
 - Source `/root/helix` (read-only deploy key), binary `/usr/local/bin/helix`, unit `helix.service`, data + config `/srv/helix` (`config.toml`, `data/`).
 - Update (in the CT via `pct enter 101`):
   1. snapshot first on the host: `pct snapshot 101 <name>`
@@ -61,5 +61,5 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `gh` must be on account **helyx7**.
 
 ## History & next
-- Session history + decisions: Obsidian `~/vault/Work/Helix/Helix History.md` (this map is linked there as `Helix MAP.md`).
-- Open work: `docs/NEXT.md` (same list as `~/vault/Work/Helix/Helix Next.md`; issues labelled `next-session`).
+- Session history + decisions: the project notes (outside this repo) (this map is linked there as `Helix MAP.md`).
+- Open work: `docs/NEXT.md` (same list kept in the owner's notes; issues labelled `next-session`).

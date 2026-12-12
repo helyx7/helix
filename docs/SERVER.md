@@ -1,7 +1,7 @@
 # Helix — serveur unique (Proxmox CT 101)
 
 Helix tourne **uniquement** sur le conteneur LXC 101 `helix` du serveur Proxmox
-(`192.0.2.x`, repo `helyx7/proxmox-homelab`). Le PC portable ne fait **plus**
+(`192.0.2.51`, repo `helyx7/proxmox-homelab`). Le PC portable ne fait **plus**
 tourner Helix : pas de service, pas de synchro, pas de base locale active.
 
 ## Qui fait quoi
@@ -12,7 +12,7 @@ tourner Helix : pas de service, pas de synchro, pas de base locale active.
 | Service `helix.service` | CT 101 (système) | serveur web, synchro, rappels |
 | Synchro ICS (Outlook, Moodle) | CT 101 | tourne sur le serveur, jamais sur le PC |
 | Notifications ntfy | CT 101 → ntfy.sh → téléphone | voir [NTFY.md](NTFY.md) |
-| Accès HTTPS | `tailscale serve` sur l'hôte `pve` → `192.0.2.x:8787` | URL unique : `https://pve.<tailnet>.ts.net` |
+| Accès HTTPS | `tailscale serve` sur l'hôte `pve` → `192.0.2.51:8787` | URL unique : `https://pve.<tailnet>.ts.net` |
 | Appareils (PC, téléphone) | navigateur / PWA | **clients seulement**, aucune donnée stockée |
 
 Le PC et le téléphone ouvrent `https://pve.<tailnet>.ts.net`. Quand le PC est
