@@ -1,13 +1,46 @@
-# Helvyx
+<p align="center">
+  <img src="docs/brand/banner.svg" alt="Helvyx — Tes échéances, tes cours, tes notes" width="100%">
+</p>
 
-Hub personnel auto-hébergé : agrège Outlook, Teams, SharePoint, Moodle et un
-vault Obsidian, puis expose un tableau de bord web/PWA, un calendrier, des
-documents annotables, des notes et des notifications.
+<p align="center">
+  <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
+  <img alt="Version 0.0.0.1" src="https://img.shields.io/badge/version-0.0.0.1-ff5268">
+  <a href="https://github.com/helyx7/helix/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helix/actions/workflows/ci.yml/badge.svg"></a>
+</p>
 
-Backend Rust (axum + SQLite) ; interface web/PWA sans dépendances npm, embarquée
-dans le binaire Rust. L'app s'installe depuis Chrome/Android et Safari/iOS.
-Le shell reste fixe comme une application ; les longues listes défilent dans le
-contenu, sans défilement global de la page.
+**Helvyx** réunit tes échéances, tes cours et tes notes dans un seul tableau de bord,
+hébergé sur ton propre serveur.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/today-desktop.png" alt="Vue Aujourd’hui sur ordinateur"></td>
+    <td width="50%"><img src="docs/screenshots/tasks-desktop.png" alt="Vue Tâches en tableau"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/note-desktop.png" alt="Note Markdown avec liens et tâches"></td>
+    <td width="50%"><img src="docs/screenshots/palette.png" alt="Palette de commandes Ctrl K"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/today-phone.png" alt="Vue Aujourd’hui sur téléphone" width="300"></td>
+  </tr>
+</table>
+
+## Ce que fait Helvyx
+
+- **Aujourd’hui d’abord** : ce qui est à décider, ce qui reste à faire, l’agenda du jour.
+- **Tâches** en liste ou en tableau, avec une saisie rapide en français : `demain 16h30 #cours !2`.
+- **Agenda** alimenté par les fichiers ICS (Outlook, Moodle) et des dossiers locaux.
+- **Notes en Markdown** avec `[[liens]]`, encadrés, cases à cocher et rétroliens.
+- **Documents** à consulter et annoter dans le navigateur.
+- **Rappels** sur ton téléphone via ntfy, avec les boutons « Terminer » et « Reporter ».
+- **Application installable** (PWA) sur Chrome, Android, Safari et iOS, avec vue hors ligne.
+
+Démarrage rapide : voir [Installation](#installation).
+
+Rust (axum + SQLite) côté serveur, interface web sans dépendances npm, embarquée dans le binaire.
+
+**Licence** : code sous [GNU AGPL-3.0-or-later](LICENSE). Le nom et le logo Helvyx ne sont pas
+couverts par la licence : voir [TRADEMARKS.md](TRADEMARKS.md).
 
 ## État
 
