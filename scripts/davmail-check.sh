@@ -24,7 +24,7 @@ else
 fi
 
 echo "2/3 Connexion IMAP (curl demande le mot de passe) :"
-if curl -sS --max-time 30 --user "$addr" imap://127.0.0.1:1143/; then
+if curl -sS --max-time 300 --user "$addr" imap://127.0.0.1:1143/; then
   echo "    OK : liste des dossiers ci-dessus"
 else
   echo "    NON : connexion IMAP refusée (mot de passe DavMail ou jeton)."
