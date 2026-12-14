@@ -2119,3 +2119,12 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .shortcut-list > div:first-child { border-top: 0; }
 .shortcut-list dt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
 .shortcut-list dd { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+
+/* WP-B: Today progress and relative due labels (round 3, items 2 and 3). */
+.today-progress { display: grid; gap: 6px; margin: 0 0 var(--space-3); }
+.today-progress-text { margin: 0; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.today-progress-text strong.is-done { color: var(--good); font-weight: 650; }
+.today-progress-track { height: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--line); }
+.today-progress-track > span { display: block; height: 100%; border-radius: inherit; background: var(--good); transition: width .2s ease; }
+@media (prefers-reduced-motion: reduce) { .today-progress-track > span { transition: none; } }
+html.reduce-motion .today-progress-track > span { transition: none; }
