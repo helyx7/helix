@@ -61,6 +61,12 @@ if [ "$MODE" = "system" ]; then
   sudo install -m644 deploy/helix-backup.service deploy/helix-offsite.service deploy/helix-backup.timer \
     deploy/helix-update.service deploy/helix-update.timer deploy/helix-alert@.service \
     /etc/systemd/system/
+  # Drop-in for the off-site unit (#38): ProtectSystem=strict makes the USB key
+  # (mp0 bind) read-only in the unit namespace; restic needs to write there.
+  if [ -d deploy/helix-offsite.service.d ]; then
+    sudo install -d -m 755 /etc/systemd/system/helix-offsite.service.d
+    sudo install -m644 deploy/helix-offsite.service.d/*.conf /etc/systemd/system/helix-offsite.service.d/
+  fi
   sudo systemctl daemon-reload
   sudo systemctl enable --now helix-backup.timer helix-update.timer
   # enable --now does not restart a running service: after an update the old

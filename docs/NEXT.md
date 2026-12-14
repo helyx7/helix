@@ -15,7 +15,6 @@ Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
 ## Still open: dev work
 - #21 Flaky test `sources_api::local_folder_must_be_inside_allowed_roots_and_syncs`
 - #30 Design overhaul: finish the P2 items
-- #38 Encrypted off-site backup (restic)
 - #40 Clean up old worktrees and uncommitted UI work
 - #34 Calendar security notes (ICS / CalDAV, DavMail): turn into tasks
 
@@ -23,6 +22,8 @@ Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
 - Server steps: #44 rewrite Git history and publish the first signed tag ·
   #45 re-clone the PC and the server afterwards · #46 regenerate the Moodle
   export token · #48 grow the CT 101 disk
+- #38 off-site backup: PR #61 (vault + documents included, USB drop-in) —
+  merge, deploy on `<CT>`, then the vault lands in the next off-site copy
 - Older server items: #2 checklist (CT 101) · #3 ntfy account + Android ·
   #4 Moodle ICS · #5 Microsoft Graph (employer approval) ·
   #13 PC notes/documents copied to the server · #14 off-disk backup, update alerts, ports

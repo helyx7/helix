@@ -199,7 +199,7 @@ le journal (il ne tombe pas en échec).
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
 | kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
-| Disque USB branché sur l'hôte pve | `/mnt/usb/restic` | à monter dans le CT 101 (point de montage) |
+| Disque USB branché sur l'hôte Proxmox | `/mnt/usb/restic` | à monter dans le conteneur (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
 **Recommandé : dépôt en ajout seul (append-only).** Un dépôt où l'écrivain ne peut
@@ -211,6 +211,13 @@ depuis une autre machine, avec des identifiants séparés et qui ne sont pas sur
 Sans cette séparation, la rétention `forget --prune` du CT peut effacer les snapshots.
 
 ### Mise en place (une fois, sur le CT 101, root)
+
+Si la cible est le disque USB branché sur l'hôte Proxmox : le monter dans le CT
+(point de montage `mp0` sur `/mnt/usb` côté Proxmox), puis donner l'écriture au
+service — `ProtectSystem=strict` le rend lecture seule dans le namespace de
+l'unité. Le drop-in `deploy/helix-offsite.service.d/usb-readwrite.conf`
+(`ReadWritePaths=-/mnt/usb`) est installé par `scripts/install.sh` (mode system) ;
+après une modification, refaire `scripts/install.sh` puis `systemctl daemon-reload`.
 
 ```bash
 apt install restic rclone                       # CT Debian 13
@@ -239,8 +246,11 @@ cat /var/lib/helix-backup/status.json          # résultat de la sauvegarde loca
 cat /var/lib/helix-backup/offsite.json         # résultat de la copie hors site
 ```
 
-Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`, et
-`/srv/helix/davmail` s'il existe (config et jeton DavMail). Rétention : 7 jours
+Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`,
+`/srv/helix/davmail` s'il existe (config et jeton DavMail), `/srv/helix/vault`
+(cours et notes du PC) et `/srv/helix/data/documents` (documents uploadés) s'ils
+existent — ces deux derniers n'ont pas de copie locale, la copie hors site est la
+seule. Rétention : 7 jours
 quotidiens, 4 semaines hebdomadaires (`restic forget --prune`), sauf avec
 `HELIX_OFFSITE_PRUNE=no` (voir la recommandation ci-dessus). Si restic échoue,
 `helix-offsite.service` échoue et l'alerte ntfy part.
@@ -271,8 +281,10 @@ cp "$(ls -1t $R/data/backups/helix-*.db | head -1)" /srv/helix/data/helix.db
 tar -C /srv/helix/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
 cp $R/config.toml /srv/helix/config.toml
 [ -d $R/davmail ] && cp -a $R/davmail /srv/helix/
+[ -d $R/vault ] && cp -a $R/vault /srv/helix/
+[ -d $R/data/documents ] && cp -a $R/data/documents /srv/helix/data/
 
-chown -R helix:helix /srv/helix/data /srv/helix/config.toml
+chown -R helix:helix /srv/helix/data /srv/helix/vault /srv/helix/config.toml
 chmod 600 /srv/helix/config.toml /srv/helix/data/helix.db
 systemctl start helix                                      # 4. redémarrer
 sudo -u helix env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data \
