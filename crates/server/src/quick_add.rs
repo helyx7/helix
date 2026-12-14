@@ -1,0 +1,551 @@
+//! Quick add: one line of French text becomes a task or an event (`POST /api/quick-add`).
+//! The parser is pure (fixed `now` in tests); the handler hands the result to the
+//! existing task and event creation, so validation and storage stay in one place.
+
+use crate::events::{self, EventCreate};
+use crate::tasks::{self, TaskCreate};
+use crate::{AppError, AppState};
+use axum::Json;
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::StatusCode;
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc, Weekday};
+use chrono_tz::Tz;
+use helix_core::recurrence::to_utc;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Task,
+    Event,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum When {
+    /// A whole day (task due date).
+    Day(NaiveDate),
+    /// A local date and time.
+    At(NaiveDateTime),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Quick {
+    pub kind: Kind,
+    pub title: String,
+    /// Task: due date or time. Event: start.
+    pub when: Option<When>,
+    /// Event only: local end time.
+    pub end: Option<NaiveDateTime>,
+    pub tags: Vec<String>,
+    /// 0..=3, as tasks store it. "!" and "urgent" give 3.
+    pub priority: i64,
+}
+
+/// A token: the original text, and its lowercase, accent-free form for matching.
+struct Tok<'a> {
+    orig: &'a str,
+    n: String,
+}
+
+enum Piece {
+    Day(NaiveDate),
+    Time(NaiveTime),
+    Range(NaiveTime, NaiveTime),
+    Tag(String),
+    Urgent,
+}
+
+/// Parse one line of French. Times are local to `tz`; a time with no date goes to
+/// today, or tomorrow when it has already passed. A time range makes an event.
+pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
+    let local_now = now.with_timezone(&tz).naive_local();
+    let today = local_now.date();
+    let toks: Vec<Tok> = text
+        .split_whitespace()
+        .map(|orig| Tok {
+            orig,
+            n: normalize(orig),
+        })
+        .collect();
+
+    let mut kept: Vec<&str> = Vec::new();
+    let mut day: Option<NaiveDate> = None;
+    let mut start: Option<NaiveTime> = None;
+    let mut end: Option<NaiveTime> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut priority = 0;
+
+    let mut i = 0;
+    while i < toks.len() {
+        let found = piece_at(&toks, i, today).or_else(|| filler_at(&toks, i, today));
+        let Some((used, piece)) = found else {
+            kept.push(toks[i].orig);
+            i += 1;
+            continue;
+        };
+        match piece {
+            Piece::Day(d) => {
+                day.get_or_insert(d);
+            }
+            Piece::Time(t) => {
+                start.get_or_insert(t);
+            }
+            Piece::Range(a, b) => {
+                start = Some(a);
+                end = (b > a).then_some(b);
+            }
+            Piece::Tag(t) => tags.push(t),
+            Piece::Urgent => priority = 3,
+        }
+        i += used;
+    }
+
+    let title = kept.join(" ");
+    let date = match (day, start) {
+        (Some(d), _) => d,
+        // A bare time that has already passed means the next occurrence.
+        (None, Some(s)) if today.and_time(s) < local_now => today + Duration::days(1),
+        _ => today,
+    };
+    match (start, end) {
+        (Some(s), Some(e)) => Quick {
+            kind: Kind::Event,
+            title,
+            when: Some(When::At(date.and_time(s))),
+            end: Some(date.and_time(e)),
+            tags,
+            priority,
+        },
+        (Some(s), None) => Quick {
+            kind: Kind::Task,
+            title,
+            when: Some(When::At(date.and_time(s))),
+            end: None,
+            tags,
+            priority,
+        },
+        (None, _) => Quick {
+            kind: Kind::Task,
+            title,
+            when: day.map(When::Day),
+            end: None,
+            tags,
+            priority,
+        },
+    }
+}
+
+/// Lowercase, accents folded, trailing sentence punctuation dropped.
+fn normalize(token: &str) -> String {
+    let folded: String = token
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' => 'o',
+            'û' | 'ù' | 'ü' => 'u',
+            'ç' => 'c',
+            '’' => '\'',
+            c => c,
+        })
+        .collect();
+    folded
+        .trim_end_matches([',', ';', ':', '?', '.'])
+        .to_string()
+}
+
+/// A piece starting at token `i`: how many tokens it uses, and what it means.
+fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
+    let t = &toks[i];
+    let n = t.n.as_str();
+
+    // "!" and "urgent" (also "urgent!", "!!").
+    if n.trim_end_matches('!') == "urgent" || (!n.is_empty() && n.chars().all(|c| c == '!')) {
+        return Some((1, Piece::Urgent));
+    }
+    if let Some(tag) = tag_of(t.orig) {
+        return Some((1, Piece::Tag(tag)));
+    }
+    // "14h-16h" in one token.
+    if let Some((a, b)) = split_range(n) {
+        return Some((1, Piece::Range(a, b)));
+    }
+    if let Some(a) = parse_time(n) {
+        // "14h - 16h", "14h à 16h", "14:00-16:00" spaced out.
+        let sep_ok = toks
+            .get(i + 1)
+            .is_some_and(|sep| matches!(sep.n.as_str(), "-" | "–" | "a"));
+        if let (true, Some(b)) = (sep_ok, toks.get(i + 2).and_then(|x| parse_time(&x.n))) {
+            return Some((3, Piece::Range(a, b)));
+        }
+        return Some((1, Piece::Time(a)));
+    }
+
+    match n {
+        "aujourd'hui" | "aujourdhui" => return Some((1, Piece::Day(today))),
+        "demain" => return Some((1, Piece::Day(today + Duration::days(1)))),
+        "apres-demain" | "apresdemain" => return Some((1, Piece::Day(today + Duration::days(2)))),
+        _ => {}
+    }
+    if let Some(wd) = weekday_of(n) {
+        // Bare weekday: the next one, today included. "... prochain": never today.
+        let mut days = (wd.num_days_from_monday() as i64
+            - today.weekday().num_days_from_monday() as i64)
+            .rem_euclid(7);
+        let next = toks
+            .get(i + 1)
+            .is_some_and(|x| matches!(x.n.as_str(), "prochain" | "prochaine"));
+        if next {
+            if days == 0 {
+                days = 7;
+            }
+            return Some((2, Piece::Day(today + Duration::days(days))));
+        }
+        return Some((1, Piece::Day(today + Duration::days(days))));
+    }
+    if let Some(d) = numeric_date(n, today) {
+        return Some((1, Piece::Day(d)));
+    }
+    // "18 décembre" or "18 décembre 2027".
+    let day_no = num(n).filter(|d| (1..=31).contains(d));
+    if let (Some(day_no), Some(month)) = (day_no, toks.get(i + 1).and_then(|x| month_of(&x.n))) {
+        let year = toks.get(i + 2).and_then(|y| year_of(&y.n));
+        let used = if year.is_some() { 3 } else { 2 };
+        return full_date(day_no, month, year, today).map(|d| (used, Piece::Day(d)));
+    }
+    None
+}
+
+/// A filler word ("le", "de", "vers", "à") just before a date or time is dropped with it.
+/// "le 18" alone is the 18th of this month, or of next month when that day has passed.
+fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
+    let word = toks[i].n.as_str();
+    if !matches!(word, "le" | "de" | "vers" | "a") {
+        return None;
+    }
+    if let Some((used, piece)) = piece_at(toks, i + 1, today) {
+        return Some((used + 1, piece));
+    }
+    if word == "le" {
+        let day_no = toks
+            .get(i + 1)
+            .and_then(|x| num(&x.n))
+            .filter(|d| (1..=31).contains(d))?;
+        return day_of_month(day_no, today).map(|d| (2, Piece::Day(d)));
+    }
+    None
+}
+
+fn tag_of(orig: &str) -> Option<String> {
+    let rest = orig
+        .strip_prefix('#')?
+        .trim_end_matches([',', ';', ':', '.', '!', '?']);
+    let ok = !rest.is_empty()
+        && rest
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    ok.then(|| rest.to_string())
+}
+
+fn split_range(n: &str) -> Option<(NaiveTime, NaiveTime)> {
+    let (a, b) = n.split_once(['-', '–'])?;
+    Some((parse_time(a)?, parse_time(b)?))
+}
+
+/// "14h", "14h30", "14:30". Hours 0–23, minutes 0–59.
+fn parse_time(n: &str) -> Option<NaiveTime> {
+    let (h, m) = if let Some((h, m)) = n.split_once(':') {
+        (num(h)?, num(m)?)
+    } else {
+        let (h, m) = n.split_once('h')?;
+        (num(h)?, if m.is_empty() { 0 } else { num(m)? })
+    };
+    NaiveTime::from_hms_opt(h, m, 0)
+}
+
+/// "18.12", "18/12", "18/12/2027", "18.12.27".
+fn numeric_date(n: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let parts: Vec<&str> = n.split(['/', '.']).collect();
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
+    }
+    let day_no = num(parts[0])?;
+    let month = num(parts[1])?;
+    let year = match parts.get(2) {
+        None => None,
+        Some(y) => Some(year_of(y)?),
+    };
+    full_date(day_no, month, year, today)
+}
+
+fn year_of(s: &str) -> Option<i32> {
+    match s.len() {
+        2 => Some(2000 + num(s)? as i32),
+        4 => Some(num(s)? as i32),
+        _ => None,
+    }
+}
+
+/// Without a year: this year, or next year when the date has already passed.
+fn full_date(day_no: u32, month: u32, year: Option<i32>, today: NaiveDate) -> Option<NaiveDate> {
+    match year {
+        Some(y) => NaiveDate::from_ymd_opt(y, month, day_no),
+        None => {
+            let d = NaiveDate::from_ymd_opt(today.year(), month, day_no)?;
+            if d < today {
+                NaiveDate::from_ymd_opt(today.year() + 1, month, day_no)
+            } else {
+                Some(d)
+            }
+        }
+    }
+}
+
+/// Day of the current month, or of next month when that day has passed.
+fn day_of_month(day_no: u32, today: NaiveDate) -> Option<NaiveDate> {
+    let d = NaiveDate::from_ymd_opt(today.year(), today.month(), day_no)?;
+    if d >= today {
+        return Some(d);
+    }
+    let (y, m) = if today.month() == 12 {
+        (today.year() + 1, 1)
+    } else {
+        (today.year(), today.month() + 1)
+    };
+    NaiveDate::from_ymd_opt(y, m, day_no)
+}
+
+fn weekday_of(n: &str) -> Option<Weekday> {
+    Some(match n {
+        "lundi" => Weekday::Mon,
+        "mardi" => Weekday::Tue,
+        "mercredi" => Weekday::Wed,
+        "jeudi" => Weekday::Thu,
+        "vendredi" => Weekday::Fri,
+        "samedi" => Weekday::Sat,
+        "dimanche" => Weekday::Sun,
+        _ => return None,
+    })
+}
+
+fn month_of(n: &str) -> Option<u32> {
+    Some(match n {
+        "janvier" => 1,
+        "fevrier" => 2,
+        "mars" => 3,
+        "avril" => 4,
+        "mai" => 5,
+        "juin" => 6,
+        "juillet" => 7,
+        "aout" => 8,
+        "septembre" => 9,
+        "octobre" => 10,
+        "novembre" => 11,
+        "decembre" => 12,
+        _ => return None,
+    })
+}
+
+/// Digits only, at most 4 of them.
+fn num(s: &str) -> Option<u32> {
+    if s.is_empty() || s.len() > 4 || !s.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+// ---------- handler ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuickAddBody {
+    text: String,
+}
+
+/// Returns `{"kind": "task", "task": …}` or `{"kind": "event", "event": …}`.
+pub async fn create(
+    State(state): State<AppState>,
+    body: Result<Json<QuickAddBody>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let Json(req) =
+        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let tz = state.notifier.timezone();
+    let parsed = parse_quick_add(&req.text, Utc::now(), tz);
+    match parsed.kind {
+        Kind::Task => {
+            let (due_at, due_date) = match parsed.when {
+                Some(When::At(t)) => (Some(local_rfc3339(tz, t)?), None),
+                Some(When::Day(d)) => (None, Some(d.format("%Y-%m-%d").to_string())),
+                None => (None, None),
+            };
+            let body: TaskCreate = serde_json::from_value(json!({
+                "title": parsed.title,
+                "due_at": due_at,
+                "due_date": due_date,
+                "tags": parsed.tags,
+                "priority": parsed.priority,
+            }))
+            .map_err(|_| AppError::bad("texte invalide"))?;
+            let (status, Json(task)) = tasks::create(State(state.clone()), Ok(Json(body))).await?;
+            Ok((status, Json(json!({ "kind": "task", "task": task }))))
+        }
+        Kind::Event => {
+            let Some(When::At(start)) = parsed.when else {
+                return Err(AppError::bad("heure de début manquante"));
+            };
+            let body: EventCreate = serde_json::from_value(json!({
+                "title": parsed.title,
+                "start_at": local_rfc3339(tz, start)?,
+                "end_at": parsed.end.map(|e| local_rfc3339(tz, e)).transpose()?,
+            }))
+            .map_err(|_| AppError::bad("texte invalide"))?;
+            let (status, Json(event)) =
+                events::create(State(state.clone()), Ok(Json(body))).await?;
+            Ok((status, Json(json!({ "kind": "event", "event": event }))))
+        }
+    }
+}
+
+fn local_rfc3339(tz: Tz, local: NaiveDateTime) -> Result<String, AppError> {
+    let at = to_utc(tz, local).ok_or_else(|| AppError::bad("date invalide"))?;
+    Ok(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TZ: Tz = chrono_tz::Europe::Zurich;
+
+    // Monday 2026-12-14, 10:00 in Zurich.
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn show(q: &Quick) -> String {
+        let kind = match q.kind {
+            Kind::Task => "task",
+            Kind::Event => "event",
+        };
+        let when = match &q.when {
+            None => "-".to_string(),
+            Some(When::Day(d)) => d.to_string(),
+            Some(When::At(t)) => t.format("%Y-%m-%d %H:%M").to_string(),
+        };
+        let end = q
+            .end
+            .map(|e| format!(" -> {}", e.format("%H:%M")))
+            .unwrap_or_default();
+        let tags = if q.tags.is_empty() {
+            String::new()
+        } else {
+            format!(" #{}", q.tags.join(" #"))
+        };
+        let prio = if q.priority > 0 {
+            format!(" p{}", q.priority)
+        } else {
+            String::new()
+        };
+        format!("{kind} | {} | {when}{end}{tags}{prio}", q.title)
+    }
+
+    #[test]
+    fn table() {
+        let cases: &[(&str, &str)] = &[
+            ("Acheter du pain", "task | Acheter du pain | -"),
+            (
+                "Rendre le devoir demain",
+                "task | Rendre le devoir | 2026-12-15",
+            ),
+            ("Réviser après-demain", "task | Réviser | 2026-12-16"),
+            (
+                "Mail au prof aujourd'hui",
+                "task | Mail au prof | 2026-12-14",
+            ),
+            ("Dentiste lundi", "task | Dentiste | 2026-12-14"),
+            ("Dentiste mardi", "task | Dentiste | 2026-12-15"),
+            ("Dentiste lundi prochain", "task | Dentiste | 2026-12-21"),
+            ("Revue vendredi prochain", "task | Revue | 2026-12-18"),
+            ("Payer le 18", "task | Payer | 2026-12-18"),
+            ("Payer le 3", "task | Payer | 2027-01-03"),
+            ("Déclaration 18.12", "task | Déclaration | 2026-12-18"),
+            ("Facture 18/12/2027", "task | Facture | 2027-12-18"),
+            ("Remise 18 décembre", "task | Remise | 2026-12-18"),
+            ("Remise le 18 janvier", "task | Remise | 2027-01-18"),
+            ("Appel 14h", "task | Appel | 2026-12-14 14:00"),
+            ("Appel demain 14:30", "task | Appel | 2026-12-15 14:30"),
+            (
+                "Cours demain 14h-16h",
+                "event | Cours | 2026-12-15 14:00 -> 16:00",
+            ),
+            (
+                "Labo de 14h à 16h",
+                "event | Labo | 2026-12-14 14:00 -> 16:00",
+            ),
+            (
+                "Sport 14h30-15h30 #sport",
+                "event | Sport | 2026-12-14 14:30 -> 15:30 #sport",
+            ),
+            (
+                "Réunion jeudi 9h - 10h",
+                "event | Réunion | 2026-12-17 09:00 -> 10:00",
+            ),
+            (
+                "Rapport urgent demain #cours #projet",
+                "task | Rapport | 2026-12-15 #cours #projet p3",
+            ),
+            ("Appeler maman !", "task | Appeler maman | - p3"),
+            ("Acheter 3 pains", "task | Acheter 3 pains | -"),
+            ("Café 9h", "task | Café | 2026-12-15 09:00"),
+            ("Cours 25.12 14h", "task | Cours | 2026-12-25 14:00"),
+            ("Note le 20/12 8h30", "task | Note | 2026-12-20 08:30"),
+            ("Lire le livre", "task | Lire le livre | -"),
+            ("Sortie 31.02", "task | Sortie 31.02 | -"),
+            (
+                "Dîner 19h-21h30 vendredi",
+                "event | Dîner | 2026-12-18 19:00 -> 21:30",
+            ),
+            ("Revue 14h-13h", "task | Revue | 2026-12-14 14:00"),
+            (
+                "Réunion à 14h #equipe",
+                "task | Réunion | 2026-12-14 14:00 #equipe",
+            ),
+            ("Tâche #", "task | Tâche # | -"),
+        ];
+        for (input, expected) in cases {
+            let got = show(&parse_quick_add(input, now(), TZ));
+            assert_eq!(&got, expected, "input: {input}");
+        }
+        assert!(cases.len() >= 20);
+    }
+
+    #[test]
+    fn bare_time_already_passed_goes_to_tomorrow() {
+        // 10:00 now: "9h" is past, so tomorrow; "11h" is still today.
+        let q = parse_quick_add("Café 9h", now(), TZ);
+        assert_eq!(
+            q.when,
+            Some(When::At(
+                NaiveDate::from_ymd_opt(2026, 12, 15)
+                    .unwrap()
+                    .and_hms_opt(9, 0, 0)
+                    .unwrap()
+            ))
+        );
+        let q = parse_quick_add("Café 11h", now(), TZ);
+        assert_eq!(
+            q.when,
+            Some(When::At(
+                NaiveDate::from_ymd_opt(2026, 12, 14)
+                    .unwrap()
+                    .and_hms_opt(11, 0, 0)
+                    .unwrap()
+            ))
+        );
+    }
+}

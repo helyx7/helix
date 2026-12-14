@@ -4,6 +4,7 @@ mod events;
 mod highlight;
 mod inbox;
 mod notes;
+mod quick_add;
 mod tasks;
 mod trash;
 
@@ -247,6 +248,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/items", get(list_items))
         .route("/api/items/{id}", get(get_item).patch(patch_item))
         .route("/api/events", get(events::list).post(events::create))
+        .route("/api/quick-add", post(quick_add::create))
         .route("/api/events/past", get(events::past))
         .route("/api/events/past/decide-all", post(events::decide_all))
         .route("/api/events/{id}/decide", post(events::decide))
