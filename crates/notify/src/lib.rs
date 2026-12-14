@@ -155,6 +155,16 @@ pub struct Notifier {
     cfg: Arc<RwLock<NotificationsConfig>>,
     tz: Tz,
     client: reqwest::Client,
+    /// Helix logo shown by the ntfy app; only set when the phone can reach it.
+    icon: Option<String>,
+}
+
+/// Public URL of the Helix icon, or `None` when `base_url` is not HTTPS
+/// (the default `http://127.0.0.1` is unreachable from a phone).
+fn icon_url(base_url: &str) -> Option<String> {
+    let base = base_url.trim().trim_end_matches('/');
+    base.starts_with("https://")
+        .then(|| format!("{base}/icon-192.png"))
 }
 
 impl Notifier {
@@ -166,7 +176,9 @@ impl Notifier {
     /// Quiet hours and the digest follow `calendar.timezone`, not the host
     /// clock: an LXC container often runs in UTC.
     pub fn from_config(cfg: &Config) -> Self {
-        Self::with_timezone(cfg.notifications.clone(), &cfg.calendar.timezone)
+        let mut n = Self::with_timezone(cfg.notifications.clone(), &cfg.calendar.timezone);
+        n.icon = icon_url(&cfg.server.base_url);
+        n
     }
 
     pub fn with_timezone(cfg: NotificationsConfig, timezone: &str) -> Self {
@@ -184,6 +196,7 @@ impl Notifier {
             cfg: Arc::new(RwLock::new(cfg)),
             tz,
             client,
+            icon: None,
         }
     }
 
@@ -297,10 +310,11 @@ impl Notifier {
     async fn ntfy(&self, cfg: &NotificationsConfig, n: &Notice) -> Result<()> {
         // Publish as JSON to the server root; the topic is in the body.
         let url = cfg.ntfy_url.trim().trim_end_matches('/').to_string();
-        let mut req = self
-            .client
-            .post(&url)
-            .json(&n.ntfy_payload(cfg.ntfy_topic.trim()));
+        let mut payload = n.ntfy_payload(cfg.ntfy_topic.trim());
+        if let Some(icon) = &self.icon {
+            payload["icon"] = json!(icon);
+        }
+        let mut req = self.client.post(&url).json(&payload);
         let token = cfg.ntfy_token.trim();
         if !token.is_empty() {
             // Never logged: reqwest marks Authorization as sensitive.
@@ -545,6 +559,16 @@ mod tests {
         assert!(n.quiet_at(now));
         let noon = Utc.with_ymd_and_hms(2026, 11, 25, 11, 0, 0).unwrap();
         assert!(!n.quiet_at(noon));
+    }
+
+    #[test]
+    fn icon_only_for_https_base_url() {
+        assert_eq!(
+            icon_url("https://helix.example.ts.net/").as_deref(),
+            Some("https://helix.example.ts.net/icon-192.png")
+        );
+        assert_eq!(icon_url("http://127.0.0.1:8787"), None);
+        assert_eq!(icon_url(""), None);
     }
 
     #[test]

@@ -12,18 +12,30 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-user}"
 
-echo "==> build (release)"
-cargo build --release -p helix-cli
+# Binaire déjà compilé (self-update.sh, sans droits) ou compilation ici.
+if [ -n "${HELIX_PREBUILT_BIN:-}" ]; then
+  built="$HELIX_PREBUILT_BIN"
+else
+  echo "==> build (release)"
+  cargo build --release -p helix-cli
+  built=target/release/helix
+fi
 
 if [ "$MODE" = "system" ]; then
   BIN=/usr/local/bin/helix
   DATA=/srv/helix
   CONF=/srv/helix/config.toml
   echo "==> install $BIN (sudo)"
-  sudo install -Dm755 target/release/helix "$BIN"
+  sudo install -Dm755 "$built" "$BIN"
   if ! id helix >/dev/null 2>&1; then
     sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helix
   fi
+  # Compte de compilation de la mise à jour automatique : aucun droit, son dossier
+  # porte la toolchain, le cache cargo et le dossier de build (voir docs/SERVER.md).
+  if ! id helix-build >/dev/null 2>&1; then
+    sudo useradd --system --home /var/lib/helix-build --shell /usr/sbin/nologin helix-build
+  fi
+  sudo install -d -o helix-build -g helix-build -m 755 /var/lib/helix-build
   # /srv/helix belongs to root: the hub may write data/ and config.toml, not replace
   # the directory's contents (secrets, restic). Safe on an existing install: the
   # owner and mode of the parent are fixed, its contents are left alone.
@@ -61,6 +73,12 @@ if [ "$MODE" = "system" ]; then
   sudo install -m644 deploy/helix-backup.service deploy/helix-offsite.service deploy/helix-backup.timer \
     deploy/helix-update.service deploy/helix-update.timer deploy/helix-alert@.service \
     /etc/systemd/system/
+  # Drop-in for the off-site unit (#38): ProtectSystem=strict makes the USB key
+  # (mp0 bind) read-only in the unit namespace; restic needs to write there.
+  if [ -d deploy/helix-offsite.service.d ]; then
+    sudo install -d -m 755 /etc/systemd/system/helix-offsite.service.d
+    sudo install -m644 deploy/helix-offsite.service.d/*.conf /etc/systemd/system/helix-offsite.service.d/
+  fi
   sudo systemctl daemon-reload
   sudo systemctl enable --now helix-backup.timer helix-update.timer
   # enable --now does not restart a running service: after an update the old
@@ -77,7 +95,7 @@ DATA="$HOME/.local/share/helix"
 CONF="$HOME/.config/helix/config.toml"
 
 echo "==> install $BIN"
-install -Dm755 target/release/helix "$BIN"
+install -Dm755 "$built" "$BIN"
 mkdir -p "$HOME/.config/helix" "$DATA"
 
 # First run writes config.toml (and its calendar token) and creates the database.

@@ -1,0 +1,35 @@
+# Configuration DavMail pour Helix (#34). Modèle, aucun secret ici.
+# À faire : copier vers /srv/helix/davmail/davmail.properties puis
+#   chmod 600 /srv/helix/davmail/davmail.properties
+# Voir docs/DAVMAIL.md.
+
+# Mode serveur (sans fenêtre ni icône)
+davmail.server=true
+
+# Connexion Microsoft 365 via Graph (marqué expérimental dans la doc).
+# En cas d'échec, tu peux tenter O365EWS.
+davmail.mode=O365Graph
+davmail.url=https://outlook.office365.com/EWS/Exchange.asmx
+
+# Connexion sans navigateur sur le serveur
+davmail.authentication=O365DeviceCode
+davmail.oauth.redirectUri=https://localhost/common/oauth2/nativeclient
+# Facultatif : forcer l'ID du tenant de l'école au lieu de « common »
+#davmail.oauth.tenantId=<id du tenant>
+# Jeton dans le dossier de DavMail (le service ne peut écrire que là)
+davmail.oauth.tokenFilePath=/srv/helix/davmail/.env.oauth
+
+# Écoute locale uniquement : seul Helix (sur ce conteneur) peut s'y connecter
+davmail.allowRemote=false
+davmail.bindAddress=127.0.0.1
+
+# Lecture seule : on active IMAP et CalDAV, et on désactive tout le reste (valeurs vides)
+davmail.imapPort=1143
+davmail.caldavPort=1080
+davmail.smtpPort=
+davmail.popPort=
+davmail.ldapPort=
+
+davmail.disableUpdateCheck=true
+davmail.logFilePath=/srv/helix/davmail/davmail.log
+davmail.logFileSize=1MB

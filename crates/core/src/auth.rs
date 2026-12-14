@@ -109,6 +109,45 @@ pub async fn delete_session(pool: &SqlitePool, token: &str) -> Result<()> {
     Ok(())
 }
 
+/// Create the agent token (read-only, GET/HEAD only). Replaces any previous one.
+pub async fn create_agent_token(pool: &SqlitePool) -> Result<String> {
+    let token = new_token();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM agent_tokens")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO agent_tokens (token_hash) VALUES (?)")
+        .bind(token_hash(&token))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(token)
+}
+
+pub async fn revoke_agent_tokens(pool: &SqlitePool) -> Result<u64> {
+    Ok(sqlx::query("DELETE FROM agent_tokens")
+        .execute(pool)
+        .await?
+        .rows_affected())
+}
+
+pub async fn agent_token_valid(pool: &SqlitePool, token: &str) -> Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM agent_tokens WHERE token_hash = ?")
+        .bind(token_hash(token))
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some())
+}
+
+/// The single local account. Agent requests act as it, read-only.
+pub async fn sole_user(pool: &SqlitePool) -> Result<Option<User>> {
+    Ok(
+        sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY id LIMIT 1")
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 pub async fn purge_expired_sessions(pool: &SqlitePool) -> Result<u64> {
     let r = sqlx::query(
         "DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ','now')",
