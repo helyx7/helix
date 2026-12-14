@@ -2,7 +2,7 @@
 
 DavMail est une passerelle locale. Il se connecte à ton compte Microsoft 365
 et l'expose en **IMAP** (mails, port 1143) et **CalDAV** (agenda, port 1080),
-uniquement sur `127.0.0.1` du conteneur Helix (CT 101).
+uniquement sur `127.0.0.1` du conteneur Helix.
 
 Helix ne lit pas encore IMAP ni CalDAV. Ce kit sert d'abord à savoir si le
 compte de l'école laisse passer. Le guide complet est dans l'issue #34.
@@ -14,7 +14,7 @@ Les fichiers prêts à l'emploi :
 
 ## Les 5 étapes
 
-Tout se fait sur le CT 101, en tant que `root`.
+Tout se fait dans le conteneur Helix, en tant que `root`.
 
 1. **Installer DavMail 7.1.0** (Java 8 ou plus récent requis) :
    ```bash
