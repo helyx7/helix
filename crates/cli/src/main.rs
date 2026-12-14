@@ -58,6 +58,19 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NotifyCmd,
     },
+    /// Read-only token for AI agents (GET only, see docs/SERVER.md).
+    Agent {
+        #[command(subcommand)]
+        cmd: AgentCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    /// Create the agent token and print it once. Replaces the previous one.
+    Token,
+    /// Revoke the agent token: agents get 401 again.
+    Revoke,
 }
 
 #[derive(Subcommand)]
@@ -127,6 +140,7 @@ async fn main() -> Result<()> {
         Cmd::Doctor { json } => doctor(json).await,
         Cmd::Connect => connect().await,
         Cmd::Notify { cmd } => notify(cmd).await,
+        Cmd::Agent { cmd } => agent(cmd).await,
     }
 }
 
@@ -387,6 +401,25 @@ async fn notifier_for(cfg: &Config, pool: &sqlx::SqlitePool) -> Notifier {
         Err(e) => tracing::warn!("loading notification settings failed: {e}"),
     }
     notifier
+}
+
+async fn agent(cmd: AgentCmd) -> Result<()> {
+    let cfg = Config::load()?;
+    let pool = db::connect(&cfg).await?;
+    match cmd {
+        AgentCmd::Token => {
+            let token = helix_core::auth::create_agent_token(&pool).await?;
+            println!("{token}");
+            eprintln!(
+                "Jeton agent (lecture seule). Copie-le maintenant : il ne sera plus affiché."
+            );
+        }
+        AgentCmd::Revoke => {
+            let n = helix_core::auth::revoke_agent_tokens(&pool).await?;
+            println!("{n} jeton(s) agent révoqué(s).");
+        }
+    }
+    Ok(())
 }
 
 async fn notify(cmd: NotifyCmd) -> Result<()> {

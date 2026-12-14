@@ -313,3 +313,23 @@ pct exec 101 -- /usr/local/bin/helix doctor | tail -20
   autorisé (voir `docs/OUTLOOK.md`).
 - Obsidian : aujourd'hui un dossier local sur le PC. Il ne peut pas être lu
   par le serveur sans synchro (voir `docs/OUTLOOK.md` ou le plan agents).
+
+## Accès lecture seule pour un agent IA (#6)
+
+Un agent (Claude Code, un outil d'analyse…) peut lire toutes les données de
+Helix, mais ne peut rien modifier. Il utilise un jeton dédié, pas ton mot de passe.
+
+1. Sur le serveur, génère le jeton (affiché une seule fois) :
+   ```bash
+   helix agent token
+   ```
+2. Donne-le à l'agent sous forme d'en-tête, ou dans une variable d'environnement
+   qu'il lit (ne le colle jamais dans Git ni dans une note) :
+   ```bash
+   curl -H "Authorization: Bearer $HELIX_AGENT_TOKEN" http://127.0.0.1:8787/api/dashboard
+   ```
+3. Pour couper l'accès : `helix agent revoke`. Le jeton renvoie alors 401.
+
+Règles : GET et HEAD seulement ; toute autre méthode renvoie 403. Un nouveau
+`helix agent token` remplace l'ancien. Seul le hachage SHA-256 est stocké, et le
+jeton n'est jamais écrit dans les journaux.
