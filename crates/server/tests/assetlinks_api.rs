@@ -27,7 +27,7 @@ impl Drop for TestDir {
     }
 }
 
-const FINGERPRINT: &str = "89:30:3D:2A:99:1B:E2:22:86:B0:17:BD:E3:85:9D:B6:9F:46:06:D5:59:8D:2A:37:68:0D:B1:D9:EB:DB:17:D5";
+const FINGERPRINT: &str = "AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB:AA:BB";
 
 async fn get_public(cfg: Config, uri: &str) -> Response<Body> {
     let temp = TestDir::new();
