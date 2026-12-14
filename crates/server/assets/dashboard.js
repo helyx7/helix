@@ -172,6 +172,27 @@
     state.toastTimer = setTimeout(() => node.classList.remove("is-visible"), action ? UNDO_DELAY : 3400);
   }
 
+  // One empty state: a title, a hint, and at most one action. Returns an element so callers can append it.
+  // Use it instead of hand-written markup, so every empty view says what to do next.
+  function emptyState(title, hint, actionLabel = "", onAction = null) {
+    const box = document.createElement("div");
+    box.className = "empty-state";
+    const heading = document.createElement("strong");
+    heading.textContent = title;
+    const text = document.createElement("p");
+    text.textContent = hint;
+    box.append(heading, text);
+    if (actionLabel && onAction) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-primary btn-small empty-action";
+      button.textContent = actionLabel;
+      button.addEventListener("click", onAction);
+      box.append(button);
+    }
+    return box;
+  }
+
   // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
   function plural(count, singular, pluralForm = `${singular}s`) {
     const n = Number(count) || 0;
@@ -182,13 +203,19 @@
   // Callers run inside refresh(), whose finally clears the timer, so if it fires the view is still loading.
   // Background refreshes re-render in place.
   let skeletonTimer = null;
-  function showSkeleton(page, label) {
+  // Shapes match the view they stand in for: rows (lists), cards (documents, stats), today (three cells then rows).
+  const SKELETON_BLOCKS = {
+    rows: '<span class="skeleton-row"></span>'.repeat(5),
+    cards: '<div class="skeleton-grid"><span class="skeleton-card"></span><span class="skeleton-card"></span><span class="skeleton-card"></span></div>',
+    today: '<div class="skeleton-grid is-today"><span class="skeleton-cell"></span><span class="skeleton-cell"></span><span class="skeleton-cell"></span></div><span class="skeleton-row"></span><span class="skeleton-row"></span><span class="skeleton-row"></span>',
+  };
+  function showSkeleton(page, label, shape = "rows") {
     if (state.quietRefresh) return;
     clearTimeout(skeletonTimer);
     skeletonTimer = setTimeout(() => {
       skeletonTimer = null;
       if (page.isConnected) {
-        page.innerHTML = `<div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span></div>`;
+        page.innerHTML = `<div class="skeleton-shape" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span>${SKELETON_BLOCKS[shape] || SKELETON_BLOCKS.rows}</div>`;
       }
     }, 200);
   }
@@ -951,7 +978,7 @@
 
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement de la vue du jour");
+    showSkeleton(page, "Chargement de la vue du jour", "today");
     const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
@@ -2087,8 +2114,28 @@
         bindChecklist();
         changed = true;
         status.textContent = label;
+        return true;
       } catch (failure) {
         error.textContent = failure.message;
+        return false;
+      }
+    };
+    // Undo a removal: the server has no restore route, so re-add the text and the done state (the item gets a new id and moves to the end).
+    const restoreChecklistItem = async (item) => {
+      try {
+        const added = await api(`/api/tasks/${task.id}/checklist`, { method: "POST", body: JSON.stringify({ text: item.text }) });
+        const last = added.checklist.reduce((latest, next) => (next.position > latest.position ? next : latest));
+        const latest = item.done
+          ? await api(`/api/tasks/${task.id}/checklist/${last.id}`, { method: "PATCH", body: JSON.stringify({ done: true }) })
+          : added;
+        toast("Élément rétabli.");
+        if (!sheet.isConnected) return refresh();
+        Object.assign(task, latest);
+        const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
+        if (section) section.outerHTML = checklistEditor(task);
+        bindChecklist();
+      } catch (failure) {
+        toast(failure.message);
       }
     };
     const bindChecklist = () => {
@@ -2098,8 +2145,11 @@
         event.stopPropagation();
         checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? "Coché." : "Décoché.");
       }));
-      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () =>
-        checklistCall(`/${button.dataset.checkRemove}`, { method: "DELETE" }, "Élément supprimé.")));
+      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", async () => {
+        const removed = (task.checklist || []).find((item) => item.id === Number(button.dataset.checkRemove));
+        const ok = await checklistCall(`/${button.dataset.checkRemove}`, { method: "DELETE" }, "Élément supprimé.");
+        if (ok && removed) toast(`« ${removed.text} » supprimé.`, { label: "Annuler", run: () => restoreChecklistItem(removed) });
+      }));
       list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
         const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
         const from = ids.indexOf(Number(button.dataset.checkMove));
@@ -3357,7 +3407,7 @@
 
   async function viewDocuments(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des documents");
+    showSkeleton(page, "Chargement des documents", "cards");
     const docs = await api("/api/documents");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.documents = docs;
@@ -4119,7 +4169,7 @@
 
   async function viewStats(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des statistiques");
+    showSkeleton(page, "Chargement des statistiques", "cards");
     const stats = await api("/api/stats");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const t = stats.tasks;
