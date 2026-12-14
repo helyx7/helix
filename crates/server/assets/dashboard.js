@@ -3638,7 +3638,24 @@
     }
   }
 
-  // Table of contents from h1–h3; [[wikilinks]] open a document with the same name, if one exists.
+  // [[name]] in a note or a document: the server resolves it (note first, then document, file name without extension,
+  // case-insensitive) and the reader opens it. Unknown names get a short message.
+  async function openWikilink(name) {
+    const { match } = await api(`/api/links/resolve?name=${encodeURIComponent(name)}`);
+    if (!match) return toast(`Pas de note ni de document « ${name} ».`);
+    if (match.kind === "note") {
+      notesUI.active = match.id;
+      notesUI.tab = "preview";
+      return navigate("notes");
+    }
+    const docs = state.documents || await api("/api/documents");
+    state.documents = docs;
+    if (state.view === "documents") return openDocument(match.id);
+    navigate("documents");
+    setTimeout(() => openDocument(match.id), 300);
+  }
+
+  // Table of contents from h1–h3; [[wikilinks]] open the note or document they name.
   function wireDocMarkdown(body) {
     const rendered = body.querySelector(".doc-rendered");
     const headings = [...rendered.querySelectorAll("h1, h2, h3")];
@@ -3660,13 +3677,7 @@
       const link = event.target.closest(".doc-wikilink");
       if (!link) return;
       event.preventDefault();
-      const target = link.dataset.wikilink.trim().toLocaleLowerCase("fr");
-      const match = (state.documents || []).find((item) => {
-        const name = item.title.replace(/\.[^.]+$/, "").toLocaleLowerCase("fr");
-        return name === target;
-      });
-      if (match) openDocument(match.id);
-      else toast(`Pas de document « ${link.dataset.wikilink} » dans Documents.`);
+      openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
     });
   }
 
@@ -3916,6 +3927,7 @@
         <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="Contenu en Markdown" placeholder="Écris en Markdown. [[Titre]] relie une autre note.">${esc(note.body_md)}</textarea>
         <div id="notePreview" class="note-preview doc-rendered" aria-label="Aperçu"></div>
       </div>
+      <section class="note-backlinks" id="noteBacklinks" aria-label="Mentionné dans"></section>
     </div>`;
   }
 
@@ -4016,15 +4028,25 @@
         const link = event.target.closest(".doc-wikilink");
         if (!link) return;
         event.preventDefault();
-        const name = link.dataset.wikilink.trim().toLocaleLowerCase("fr");
-        const target = notesUI.notes.find((n) => n.title.trim().toLocaleLowerCase("fr") === name);
-        if (target) return open(target.id);
-        const docs = state.documents || await api("/api/documents").catch(() => []);
-        const doc = docs.find((d) => d.title.replace(/\.[^.]+$/, "").toLocaleLowerCase("fr") === name);
-        if (doc) { state.documents = docs; navigate("documents"); setTimeout(() => openDocument(doc.id), 300); }
-        else toast(`Pas de note ni de document « ${link.dataset.wikilink} ».`);
+        openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
       });
       renderNotePreview(body.value);
+      loadBacklinks(note.id);
+    };
+    // Notes that link to this one. Loaded when the note opens; a late answer for another note is dropped.
+    const loadBacklinks = async (id) => {
+      try {
+        const { notes: found } = await api(`/api/notes/${id}/backlinks`);
+        const panel = document.getElementById("noteBacklinks");
+        if (!panel || notesUI.active !== id) return;
+        panel.innerHTML = `<h3 class="panel-title">Mentionné dans</h3>${found.length
+          ? `<ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(n.title)}</button></li>`).join("")}</ul>`
+          : '<p class="panel-description">Aucune autre note ne renvoie ici.</p>'}`;
+        panel.addEventListener("click", (event) => {
+          const button = event.target.closest("[data-id]");
+          if (button) open(Number(button.dataset.id));
+        });
+      } catch { /* the panel stays empty */ }
     };
     paintList();
     if (notesUI.active != null) await open(notesUI.active); else main.innerHTML = noteEditorHtml(null);
