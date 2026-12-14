@@ -1,0 +1,51 @@
+# Migration Helix → Helvyx (CT)
+
+Une fois, en root, sur le CT. Le script ne se relance pas : une seconde exécution
+ne fait rien.
+
+## Avant
+
+1. Snapshot du CT, depuis l'hôte Proxmox : `pct snapshot <CT> avant-helvyx`
+2. Binaire `helvyx` : compiler le tag `v*` signé (comme la mise à jour automatique),
+   puis le copier, par exemple dans `/root/helvyx-bin/helvyx`.
+3. Dépôt à jour : `cd /root/helix && git pull` (la branche renommée est fusionnée).
+
+## Lancer
+
+```bash
+cd /root/helix
+./scripts/migrate-to-helvyx.sh --dry-run --binary /root/helvyx-bin/helvyx --repo /root/helix
+./scripts/migrate-to-helvyx.sh --binary /root/helvyx-bin/helvyx --repo /root/helix
+```
+
+Le `--dry-run` affiche chaque action sans rien toucher. Le script :
+
+- arrête `helix` et ses minuteries, sauvegarde la base et la configuration ;
+- renomme `/srv/helix`, `/etc/helix`, `/var/lib/helix-*`, `/usr/local/lib/helix`,
+  les comptes `helix` et `helix-build`, puis le fichier de base `helvyx.db` ;
+- réécrit les chemins dans `config.toml`, les fichiers `secrets/*.env`, DavMail
+  (le service DavMail garde son nom) et la base (`sources.config`) ;
+- met à jour le dossier Syncthing sous `/srv/helix` via l'API locale (la clé API
+  n'est jamais affichée) ;
+- installe le binaire et les unités `helvyx`, les démarre, vérifie `/healthz` ;
+- supprime les anciennes unités et `/usr/local/bin/helix` seulement après réussite.
+
+En cas d'échec après l'arrêt, le script remet tout en place et relance l'ancien
+service. Si cela ne suffit pas : `pct rollback <CT> avant-helvyx`.
+
+## Après
+
+- `systemctl status helvyx` et `curl -fsS http://127.0.0.1:8787/healthz`
+- Le cookie de session change de nom : il faut se reconnecter une fois.
+- Si l'adresse `tailscale serve` a changé, mettre à jour `server.base_url`
+  dans `config.toml`, puis `systemctl restart helvyx`.
+- Vérifier une sauvegarde : `systemctl start helvyx-backup.service`.
+- Quand tout est vérifié, supprimer `/var/backups/helix-to-helvyx-*` et le
+  snapshot `avant-helvyx`.
+
+## Ce que le script ne fait pas
+
+- Les dossiers de développement sur le PC (`~/.config/helix`, `~/.local/share/helix`) :
+  à renommer à la main sur le PC.
+- Les autres tables SQLite que `sources.config`.
+- Le nom de domaine, Tailscale et les appareils : rien n'est modifié hors du CT.
