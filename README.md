@@ -11,6 +11,15 @@
 **Helvyx** réunit tes échéances, tes cours et tes notes dans un seul tableau de bord,
 hébergé sur ton propre serveur.
 
+## Pourquoi Helvyx ?
+
+Les échéances d’un étudiant sont éparpillées : des devoirs sur Moodle, des événements dans
+Outlook, des réunions dans Teams, et le reste dans des notes. Helvyx récupère tout cela
+et l’affiche sur un seul écran, « Aujourd’hui », avec ce qui est à faire et ce qui est en retard.
+Les rappels arrivent sur le téléphone, et les notes de cours sont reliées aux cours et aux documents.
+Tout tourne sur ton propre serveur, accessible seulement depuis ton réseau privé, et le code
+est publié sous licence AGPL : tu peux l’inspecter, le modifier, et le faire tourner chez toi.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/today-desktop.png" alt="Vue Aujourd’hui sur ordinateur"></td>
