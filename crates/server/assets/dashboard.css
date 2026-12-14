@@ -748,7 +748,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-rendered code { padding: 1px 5px; border-radius: 5px; background: var(--code-bg); font-size: var(--fs-xs); }
 .doc-rendered pre { overflow: auto; padding: 12px; border-radius: 10px; background: var(--code-bg); }
 .doc-rendered pre code { padding: 0; background: transparent; }
-.doc-rendered blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #713340; color: var(--muted); }
+.doc-rendered blockquote { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--surface-soft); color: var(--muted); }
 .doc-rendered table, .doc-table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: var(--fs-xs); }
 .doc-rendered th, .doc-rendered td, .doc-table th, .doc-table td { padding: 6px 8px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
 .doc-rendered th, .doc-table th { background: var(--surface-soft); font-weight: 650; }
@@ -767,7 +767,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 @media (min-width: 1100px) {
   .doc-viewer { left: auto; width: min(560px, 44vw); border-left: 1px solid var(--line); box-shadow: -18px 0 40px rgba(0, 0, 0, .35); }
 }
-.event-note { display: grid; gap: 2px; margin-top: 7px; padding: 7px 9px; border-inline-start: 2px solid #713340; border-radius: 0 7px 7px 0; background: rgba(57, 26, 34, .55); }
+.event-note { display: grid; gap: 2px; margin-top: 7px; padding: 7px 9px; border: 1px solid #713340; border-radius: var(--radius-xs); background: rgba(57, 26, 34, .55); }
 .event-note-label { color: #ffc2c9; font-size: var(--fs-2xs); font-weight: 720; letter-spacing: .06em; text-transform: uppercase; }
 .event-note span:last-child { color: #c9b7bc; font-size: var(--fs-2xs); line-height: 1.4; }
 .activity-list { display: grid; }
@@ -1955,11 +1955,11 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
   .color-swatches label { width: var(--tap); height: var(--tap); }
 }
 /* Stats tiles and error rows sit inside a panel already: drop their own card frame (#30 P2). */
-.panel .stats-tile, .panel .stats-error { border: 0; border-radius: 0; background: transparent; }
+.panel .stats-tile { border: 0; border-radius: 0; background: transparent; }
 .panel .stats-tile { border-block-end: 1px solid var(--line); }
 /* Errors keep a red rule on the start edge, and a hairline between consecutive ones. */
-.panel .stats-error { padding: 0 0 0 var(--space-3); border-inline-start: 3px solid var(--danger-line); }
-.panel .stats-error + .stats-error { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.panel .stats-error { padding: var(--space-2) var(--space-3); border: 1px solid var(--danger-line); border-radius: var(--radius-xs); background: var(--danger-fill); }
+.panel .stats-error + .stats-error { margin-top: var(--space-2); }
 /* Table cards: the « … » move button floats over the card head. Only cards that have one keep room for it (#30 P2). */
 .task-card:has(> .move-menu) > .task-card-head { padding-inline-end: 32px; }
 @media (pointer: coarse) { .task-card:has(> .move-menu) > .task-card-head { padding-inline-end: calc(var(--tap) - 4px); } }
