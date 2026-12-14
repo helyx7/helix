@@ -2049,3 +2049,4 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 @media (max-width: 480px) {
   .skeleton-grid.is-today { grid-template-columns: minmax(0, 1fr); }
 }
+.empty-state .empty-action { min-height: var(--tap); margin-top: var(--space-2); }

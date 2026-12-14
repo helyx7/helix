@@ -172,6 +172,27 @@
     state.toastTimer = setTimeout(() => node.classList.remove("is-visible"), action ? UNDO_DELAY : 3400);
   }
 
+  // One empty state: a title, a hint, and at most one action. Returns an element so callers can append it.
+  // Use it instead of hand-written markup, so every empty view says what to do next.
+  function emptyState(title, hint, actionLabel = "", onAction = null) {
+    const box = document.createElement("div");
+    box.className = "empty-state";
+    const heading = document.createElement("strong");
+    heading.textContent = title;
+    const text = document.createElement("p");
+    text.textContent = hint;
+    box.append(heading, text);
+    if (actionLabel && onAction) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-primary btn-small empty-action";
+      button.textContent = actionLabel;
+      button.addEventListener("click", onAction);
+      box.append(button);
+    }
+    return box;
+  }
+
   // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
   function plural(count, singular, pluralForm = `${singular}s`) {
     const n = Number(count) || 0;
