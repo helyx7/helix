@@ -148,29 +148,55 @@
     return payload;
   }
 
+  // One pending undo at a time. A toast with the same key (another removal in the same list) merges into it;
+  // any other toast commits the pending action first, so its change is kept, not silently lost.
+  let pendingUndo = null;
+  function commitPendingUndo() {
+    const pending = pendingUndo;
+    if (!pending) return;
+    pendingUndo = null;
+    pending.commit?.();
+  }
   function toast(message, action = null) {
     const node = document.getElementById("helixToast");
     if (!node) return;
+    const merge = Boolean(action?.key) && pendingUndo?.key === action.key;
+    if (!merge) commitPendingUndo();
     node.textContent = "";
     const text = document.createElement("span");
     text.textContent = message;
     node.append(text);
     node.classList.toggle("has-action", Boolean(action));
+    let pending = null;
     if (action) {
+      pending = { key: action.key ?? null, commit: action.commit ?? null };
+      pendingUndo = pending;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "toast-action";
       button.textContent = action.label;
       button.addEventListener("click", () => {
         node.classList.remove("is-visible");
+        if (pendingUndo === pending) pendingUndo = null;
         action.run();
       }, { once: true });
       node.append(button);
     }
     node.classList.add("is-visible");
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => node.classList.remove("is-visible"), action ? UNDO_DELAY : 3400);
+    state.toastTimer = setTimeout(() => {
+      node.classList.remove("is-visible");
+      // Expired: the action button leaves the DOM, so it cannot be reached by keyboard while hidden.
+      if (action) {
+        node.querySelector(".toast-action")?.remove();
+        node.classList.remove("has-action");
+        if (pendingUndo === pending) commitPendingUndo();
+      }
+    }, action ? UNDO_DELAY : 3400);
   }
+  // Leaving the page must not drop a removal that is still inside its undo window.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) commitPendingUndo(); });
+  window.addEventListener("pagehide", commitPendingUndo);
 
   // One empty state: a title, a hint, and at most one action. Returns an element so callers can append it.
   // Use it instead of hand-written markup, so every empty view says what to do next.
@@ -1966,8 +1992,8 @@
     </div>`;
   }
 
-  function checklistEditor(task) {
-    const items = Array.isArray(task.checklist) ? [...task.checklist].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
+  function checklistEditor(task, removing = new Map()) {
+    const items = Array.isArray(task.checklist) ? [...task.checklist].filter((item) => !removing.has(item.id)).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
     return `<section class="sheet-section" aria-labelledby="checklistHeading">
       <h3 id="checklistHeading">Liste de contrôle ${items.length ? `<span class="checklist-count">${items.filter((i) => i.done).length}/${items.length}</span>` : ""}</h3>
       <ul class="checklist" id="checklistItems">${items.map((item, index) => `<li data-check-id="${Number(item.id)}">
@@ -1983,6 +2009,7 @@
   }
 
   async function openTaskDetail(id) {
+    const removing = new Map(); // checklist items hidden until their undo window ends
     let task = (state.allTasks || []).find((entry) => Number(entry.id) === Number(id));
     try {
       const fresh = await optionalApi(`/api/tasks/${Number(id)}`);
@@ -2033,7 +2060,7 @@
           ${editable && (state.tagList || []).length ? `<div class="tag-suggestions" aria-label="Étiquettes fréquentes">${state.tagList.slice(0, 8).map((entry) => `<button type="button" data-add-tag="${esc(entry.tag)}">#${esc(entry.tag)}</button>`).join("")}</div>` : ""}
           <p class="field-hint">Sépare les étiquettes par des virgules.</p></section>` : ""}
         ${caps.description ? `<section class="sheet-section"><label class="form-field">Notes<textarea name="description" rows="4" maxlength="4000" placeholder="Détails, liens, étapes…">${esc(task.description || "")}</textarea></label></section>` : ""}
-        ${caps.checklist ? checklistEditor(task) : ""}
+        ${caps.checklist ? checklistEditor(task, removing) : ""}
         ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence" ${editable ? "" : "disabled"}>
           ${recurrenceOptions(task.recurrence)}
         </select></label>
@@ -2126,7 +2153,7 @@
         const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
         if (updated && updated.id) Object.assign(task, updated);
         const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-        if (section) section.outerHTML = checklistEditor(task);
+        if (section) section.outerHTML = checklistEditor(task, removing);
         bindChecklist();
         changed = true;
         status.textContent = label;
@@ -2136,23 +2163,27 @@
         return false;
       }
     };
-    // Undo a removal: the server has no restore route, so re-add the text and the done state (the item gets a new id and moves to the end).
-    const restoreChecklistItem = async (item) => {
-      try {
-        const added = await api(`/api/tasks/${task.id}/checklist`, { method: "POST", body: JSON.stringify({ text: item.text }) });
-        const last = added.checklist.reduce((latest, next) => (next.position > latest.position ? next : latest));
-        const latest = item.done
-          ? await api(`/api/tasks/${task.id}/checklist/${last.id}`, { method: "PATCH", body: JSON.stringify({ done: true }) })
-          : added;
-        toast("Élément rétabli.");
-        if (!sheet.isConnected) return refresh();
-        Object.assign(task, latest);
-        const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-        if (section) section.outerHTML = checklistEditor(task);
-        bindChecklist();
-      } catch (failure) {
-        toast(failure.message);
+    // Removal is deferred: the row hides at once, DELETE is sent when the 5 s undo window ends (or on another toast or page leave).
+    const rerenderChecklist = () => {
+      if (!sheet.isConnected) return;
+      const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
+      if (section) section.outerHTML = checklistEditor(task, removing);
+      bindChecklist();
+    };
+    const undoRemovals = () => { removing.clear(); rerenderChecklist(); status.textContent = "Rétabli."; };
+    const commitRemovals = async () => {
+      const ids = [...removing.keys()];
+      if (!ids.length) return;
+      for (const id of ids) {
+        try {
+          Object.assign(task, await api(`/api/tasks/${task.id}/checklist/${id}`, { method: "DELETE" }));
+        } catch (failure) {
+          toast(failure.message);
+        }
       }
+      ids.forEach((id) => removing.delete(id));
+      changed = true;
+      if (sheet.isConnected) { rerenderChecklist(); status.textContent = "Élément supprimé."; } else refresh();
     };
     const bindChecklist = () => {
       const list = sheet.querySelector("#checklistItems");
@@ -2161,10 +2192,15 @@
         event.stopPropagation();
         checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? "Coché." : "Décoché.");
       }));
-      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", async () => {
-        const removed = (task.checklist || []).find((item) => item.id === Number(button.dataset.checkRemove));
-        const ok = await checklistCall(`/${button.dataset.checkRemove}`, { method: "DELETE" }, "Élément supprimé.");
-        if (ok && removed) toast(`« ${removed.text} » supprimé.`, { label: "Annuler", run: () => restoreChecklistItem(removed) });
+      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () => {
+        const id = Number(button.dataset.checkRemove);
+        const item = (task.checklist || []).find((entry) => entry.id === id);
+        if (!item || removing.has(id)) return; // already hidden: a second click does nothing
+        removing.set(id, item);
+        rerenderChecklist();
+        const count = removing.size;
+        const label = count === 1 ? `« ${item.text} »` : plural(count, "élément");
+        toast(`${label} supprimé${count > 1 ? "s" : ""}.`, { key: `checklist-${task.id}`, label: "Annuler", run: undoRemovals, commit: commitRemovals });
       }));
       list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
         const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));

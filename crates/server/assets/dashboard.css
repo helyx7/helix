@@ -67,6 +67,8 @@
   --info-fill: #16232d;
   --info-line: #354653;
   --dialog-bg: #161013;
+  --skeleton-base: #1a1215;  /* loading shimmer: base and highlight */
+  --skeleton-shine: #261a1f;
 
   /* Space (4px base) */
   --space-1: 4px;
@@ -1059,7 +1061,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
 .skeleton {
   min-height: 160px;
   border-radius: var(--radius);
-  background: linear-gradient(100deg, #1a1215 25%, #261a1f 38%, #1a1215 60%);
+  background: linear-gradient(100deg, var(--skeleton-base) 25%, var(--skeleton-shine) 38%, var(--skeleton-base) 60%);
   background-size: 300% 100%;
   animation: skeleton 1.25s ease-in-out infinite;
 }
@@ -2140,7 +2142,7 @@ html.reduce-motion .today-progress-track > span { transition: none; }
 .skeleton-row, .skeleton-card, .skeleton-cell {
   display: block;
   border-radius: var(--radius-sm);
-  background: linear-gradient(100deg, #1a1215 25%, #261a1f 38%, #1a1215 60%);
+  background: linear-gradient(100deg, var(--skeleton-base) 25%, var(--skeleton-shine) 38%, var(--skeleton-base) 60%);
   background-size: 300% 100%;
   animation: skeleton 1.25s ease-in-out infinite;
 }
