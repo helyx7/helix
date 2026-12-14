@@ -22,8 +22,8 @@ défilent dans la zone de travail.
 
 ## Partie 1 — sur l'ordinateur (ou le Raspberry Pi)
 
-> Déploiement actuel (Proxmox, CT 101) : Tailscale tourne sur l'**hôte
-> Proxmox**, pas dans le conteneur, et l'URL est `https://pve.<tailnet>.ts.net`.
+> Déploiement actuel (Proxmox, CT `<CT>`) : Tailscale tourne sur l'**hôte
+> Proxmox**, pas dans le conteneur, et l'URL est `https://<machine>.<tailnet>.ts.net`.
 > La commande `serve` et la config sont dans `docs/REMOTE-ACCESS.md`
 > (« Configuration actuelle »). Les étapes 1.1 ci-dessous valent quand Helvyx et
 > Tailscale sont sur la même machine.
@@ -88,7 +88,7 @@ Dans `~/.config/helvyx/config.toml` :
 [notifications]
 desktop = true
 ntfy_url = "https://ntfy.sh"
-ntfy_topic = "helvyx-9f3c1a7b2e4d6f8a0b1c2d3e"
+ntfy_topic = "<sujet secret>"
 quiet_start = "22:30"
 quiet_end = "07:00"
 lead_days = "7,3,1"       # rappels avant l'échéance (+ le jour même)
@@ -111,7 +111,7 @@ Redémarre le service, puis teste :
 
 ```bash
 helvyx notify test          # passe par Helvyx : titre, lien, historique
-curl -d "test helvyx" https://ntfy.sh/helvyx-9f3c1a7b2e4d6f8a0b1c2d3e   # ntfy seul
+curl -d "test helvyx" https://ntfy.sh/<sujet secret>   # ntfy seul
 ```
 
 Si le téléphone n'est pas encore abonné, le message est simplement perdu : ce
@@ -278,7 +278,7 @@ pkg update && pkg install curl
 curl -fsS https://helvyx.….ts.net/healthz
 
 # Recevoir les notifications ntfy en direct dans le terminal :
-curl -s https://ntfy.sh/helvyx-9f3c…/json
+curl -s https://ntfy.sh/<sujet secret>/json
 
 # Ouvrir Helvyx depuis le terminal :
 termux-open-url https://helvyx.….ts.net

@@ -33,10 +33,10 @@ contenu, sans défilement global de la page.
 ./scripts/install.sh system   # serveur (Proxmox LXC, Pi) : service système (sudo)
 ```
 
-Déploiement actuel : conteneur LXC Debian 13 (CT 101) sur un hôte Proxmox VE,
+Déploiement actuel : conteneur LXC Debian 13 (CT `<CT>`) sur un hôte Proxmox VE,
 installé avec `./scripts/install.sh system` (binaire `/usr/local/bin/helvyx`,
 service `helvyx.service`, données + config dans `/srv/helvyx`). HTTPS par
-`tailscale serve` sur l'hôte Proxmox : `https://pve.<tailnet>.ts.net`
+`tailscale serve` sur l'hôte Proxmox : `https://<machine>.<tailnet>.ts.net`
 (tailnet uniquement). Détails : `docs/HARDWARE.md`, `docs/REMOTE-ACCESS.md`
 et `MAP.md` (section « Live deployment »).
 
@@ -109,7 +109,7 @@ helvyx user list
 helvyx source list
 helvyx source remove 2        # supprime la source et ses éléments importés
 helvyx source kinds          # types de sources supportés
-helvyx source add-ics "Moodle 1251" "https://…/calendar.ics" --category École
+helvyx source add-ics "Moodle école" "https://…/calendar.ics" --category École
 helvyx sync [--source ID] [--quiet]
 helvyx notify test            # notification de test (ntfy + bureau)
 helvyx notify digest          # envoie le résumé du jour maintenant

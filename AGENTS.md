@@ -13,10 +13,10 @@ calendrier, des documents annotables, des notes et des notifications.
 - **Frontend actuel** : shell HTML (`crates/server/src/dashboard.html`), CSS/JS
   séparés dans `crates/server/assets/`, intégrés dans le binaire Rust.
   PWA Android/iOS installable ; APK natif pas encore construit.
-- **Cible** : déployé sur Proxmox VE (portable HP ZBook Power G8), conteneur
-  LXC CT 101 Debian 13, service système (`./scripts/install.sh system`,
+- **Cible** : déployé sur Proxmox VE (un portable allumé en continu), conteneur
+  LXC Debian 13 (CT `<CT>`), service système (`./scripts/install.sh system`,
   `/usr/local/bin/helvyx`, `helvyx.service`, `/srv/helvyx`). HTTPS par
-  `tailscale serve` sur l'hôte Proxmox (`https://pve.<tailnet>.ts.net`), pas
+  `tailscale serve` sur l'hôte Proxmox (`https://<machine>.<tailnet>.ts.net`), pas
   de WireGuard pour l'instant. Le Raspberry Pi 4 reste l'alternative documentée
   (`docs/HARDWARE.md`). Mise à jour : snapshot du CT, `git pull`,
   `./scripts/install.sh system`, `systemctl restart helvyx` (voir `MAP.md`).
@@ -186,7 +186,7 @@ catégorie.
 - Le tenant scolaire peut refuser l'enregistrement d'app Microsoft Graph et le
   consentement admin. Le plan B est le flux ICS + liens de synchronisation
   SharePoint, déjà supporté pour ICS.
-- `gh` doit être authentifié sur **helyx7**, pas sur le compte `kodix75` dont la
+- `gh` doit être authentifié sur **helyx7**, pas sur un autre compte GitHub dont la
   clé SSH est présente sur cette machine.
 - Le port 8787 peut déjà être pris par un autre projet (un simple
   `python3 -m http.server`). `scripts/install.sh` le détecte et refuse de

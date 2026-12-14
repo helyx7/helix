@@ -557,6 +557,61 @@ mod tests {
     }
 
     #[test]
+    fn next_occurrence_table_month_ends_leap_years_and_weekdays() {
+        // (rule, due, completed, expected next due) — all local time.
+        let cases = [
+            // Leap year: the 29th exists in Feb 2028 (Tue), then the anchor is back to 29.
+            (
+                r#"{"freq":"monthly","month_day":29}"#,
+                "2028-01-29 09:00",
+                "2028-01-29 10:00",
+                "2028-02-29 09:00 Tue",
+            ),
+            (
+                r#"{"freq":"monthly","month_day":29}"#,
+                "2028-02-29 09:00",
+                "2028-02-29 10:00",
+                "2028-03-29 09:00 Wed",
+            ),
+            // Non-leap year: the 30th falls back to 28 Feb 2027 (Sun).
+            (
+                r#"{"freq":"monthly","month_day":30}"#,
+                "2027-01-30 09:00",
+                "2027-01-30 10:00",
+                "2027-02-28 09:00 Sun",
+            ),
+            // Weekday rules: "du lundi au vendredi" from a Friday goes to Monday.
+            (
+                r#"{"freq":"weekly","weekdays":[1,2,3,4,5]}"#,
+                "2026-12-04 08:00",
+                "2026-12-04 09:00",
+                "2026-12-07 08:00 Mon",
+            ),
+            // "toutes les 2 semaines le lundi": two weeks on from a Monday.
+            (
+                r#"{"freq":"weekly","interval":2,"weekdays":[1]}"#,
+                "2026-12-07 08:00",
+                "2026-12-07 09:00",
+                "2026-12-21 08:00 Mon",
+            ),
+            // Sunday is ISO 7.
+            (
+                r#"{"freq":"weekly","weekdays":[7]}"#,
+                "2026-12-12 08:00",
+                "2026-12-12 09:00",
+                "2026-12-13 08:00 Sun",
+            ),
+        ];
+        for (json, due, now, expected) in cases {
+            let r = rule(json);
+            let next = r
+                .next_after(local(due), local(now), TZ)
+                .unwrap_or_else(|| panic!("no next occurrence for {json} from {due}"));
+            assert_eq!(fmt(next), expected, "{json} from {due}");
+        }
+    }
+
+    #[test]
     fn from_completion_counts_from_today_and_keeps_the_time() {
         let r = rule(r#"{"freq":"daily","interval":3,"from":"completion"}"#);
         // Due Mon 08:00, done late on Thu 19:00 -> Sun 08:00 (3 days after Thu).

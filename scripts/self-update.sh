@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mise à jour automatique du serveur (root, CT 101) : installe le dernier tag vX.Y.Z.W (quatre nombres, docs/VERSIONS.md)
+# Mise à jour automatique du serveur (root, CT `<CT>`) : installe le dernier tag v*
 # signé par une clé de /etc/helvyx/allowed_signers, et revient à l'ancienne
 # version si le service ne répond plus. Rien n'est compilé ni exécuté avant que
 # la signature soit vérifiée. La compilation se fait sans droits (compte

@@ -433,7 +433,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             None => "aucune sauvegarde locale".to_string(),
         },
         if backup_age.is_some_and(|d| d <= 7.0) {
-            Some("copier la sauvegarde hors site (Borg/kDrive/disque externe)")
+            Some("copier la sauvegarde hors site (Borg/WebDAV/disque externe)")
         } else {
             Some("scripts/backup.sh, puis copie hors site")
         },
@@ -1058,8 +1058,8 @@ mod tests {
     #[test]
     fn url_host_strips_scheme_port_path() {
         assert_eq!(
-            url_host("https://Pve-Helvyx.tail1234.ts.net/"),
-            "pve-helvyx.tail1234.ts.net"
+            url_host("https://Helvyx-Host.tail1234.ts.net/"),
+            "helvyx-host.tail1234.ts.net"
         );
         assert_eq!(url_host("http://127.0.0.1:8787"), "127.0.0.1");
         assert_eq!(
@@ -1150,7 +1150,7 @@ mod tests {
             "172.31.255.1",
             "169.254.1.1",
             "fe80::1",
-            "pve.local",
+            "srv.local",
             "x.internal",
             "h.home.arpa",
         ] {

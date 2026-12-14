@@ -18,7 +18,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/core/migrations/` — append-only schema (never edit an applied file)
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
-- `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
+- `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34)
@@ -39,17 +39,18 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
+- task repeat (daily/weekly/monthly, JSON `tasks.recurrence`) → `crates/core/src/recurrence.rs` (`next_after`, table test); French quick-add phrases (« tous les lundis », « le 1er du mois ») → `parseQuickTask` + `repeatLabel` in `assets/dashboard.js`
 - config keys → `crates/core/src/config.rs`
 
 ## Live deployment
-- Proxmox CT 101 `helvyx` (Debian 13 LXC) at `192.0.2.x`, on host `pve` (`192.0.2.x`). Host docs: `~/tools/proxmox` (repo `helyx7/proxmox-homelab`).
-- HTTPS: https://pve.<tailnet>.ts.net (`tailscale serve` on the Proxmox host, tailnet only). LAN: http://192.0.2.x:8787.
+- Proxmox CT `<CT>` `helvyx` (Debian 13 LXC) at `<IP du conteneur>`, on host `<hôte>` (`<IP du conteneur>`). Host docs: private server repo.
+- HTTPS: https://<machine>.<tailnet>.ts.net (`tailscale serve` on the Proxmox host, tailnet only). LAN: http://<IP du conteneur>:8787.
 - Source `/root/helvyx` (read-only deploy key), binary `/usr/local/bin/helvyx`, unit `helvyx.service`, data + config `/srv/helvyx` (`config.toml`, `data/`).
-- Update (in the CT via `pct enter 101`):
-  1. snapshot first on the host: `pct snapshot 101 <name>`
+- Update (in the CT via `pct enter <CT>`):
+  1. snapshot first on the host: `pct snapshot <CT> <name>`
   2. `cd /root/helvyx && git pull && ./scripts/install.sh system`
   3. `systemctl restart helvyx` (install.sh does not restart a running service yet)
-- Rollback: `pct rollback 101 <name>` (clean install snapshot: `helvyx-installed`).
+- Rollback: `pct rollback <CT> <name>` (clean install snapshot: `helvyx-installed`).
 - PC notifications: `~/.local/bin/helvyx-notify` + user service `helvyx-notify` (ntfy subscriber).
 
 ## Gotchas

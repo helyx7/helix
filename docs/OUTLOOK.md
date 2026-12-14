@@ -105,18 +105,17 @@ jamais dans Git.
 
 ## Ce qui est déjà fait
 
-- Moodle école 1251 : flux ICS connecté (4 événements, vacances et rendus).
+- Moodle école : flux ICS connecté (4 événements, vacances et rendus).
 - Adresses Outlook : connues, en attente du choix A ou B.
 
 ## Rappel de sécurité
 
-Le lien Moodle fourni contient un `authtoken` personnel. Il est maintenant dans
-l'historique de la conversation : régénère-le dans Moodle
-(**Calendrier → Exporter → Réinitialiser le token**) quand tu veux, puis
-remplace la source :
+Voir l'issue #46 : le jeton dépend du mot de passe Moodle (pas de bouton de réinitialisation).
 
 ```bash
-helvyx source remove 6
-helvyx source add-ics "Moodle école 1251" "<nouveau lien>" --category École
+helvyx source list                          # repère l'id de la source Moodle
+helvyx source remove <id>
+read -rsp "Lien : " URL; echo             # le lien ne va pas dans l'historique du shell
+helvyx source add-ics "Moodle école" "$URL" --category École
 helvyx sync
 ```
