@@ -890,6 +890,29 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .note-backlink-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .note-backlink { min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-soft); font: inherit; font-size: var(--fs-sm); text-align: start; cursor: pointer; }
 .note-backlink:hover { background: var(--surface-hover); }
+/* Markdown in the Chronos theme (spec §8, f-note mockup): hard edges, mono labels, red only for links and marks. */
+.doc-rendered { color: var(--text-soft); }
+.doc-rendered p { margin: 0 0 var(--space-3); font-size: 15px; line-height: 1.6; color: var(--text-soft); }
+.doc-rendered h1, .doc-rendered h2, .doc-rendered h3 { font-family: var(--font-display, var(--font)); font-weight: 600; letter-spacing: -.01em; }
+.doc-rendered h1 { font-size: 24px; }
+.doc-rendered h2 { font-size: 18px; }
+.doc-rendered h3 { font-family: var(--font-mono); font-size: var(--fs-label); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.doc-rendered a { color: var(--accent-link); }
+.doc-rendered blockquote, .doc-rendered .callout, .doc-rendered pre, .doc-rendered code, .doc-rendered .properties, .doc-rendered .property { border-radius: 0; }
+.doc-rendered .callout { border-left-width: 2px; border-left-color: var(--text-soft); }
+.doc-rendered .callout[data-callout="tip"] { border-left-color: var(--good); }
+.doc-rendered .callout[data-callout="warning"] { border-left-color: var(--warn); }
+.doc-rendered .callout-title { font-family: var(--font-mono); font-size: var(--fs-label); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--text-soft); }
+.doc-rendered mark { background: var(--accent-fill); color: var(--accent-text); }
+.doc-rendered .tag { display: inline-block; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--text-soft); font-family: var(--font-mono); font-size: var(--fs-2xs); }
+.doc-wikilink { border-bottom: 1px solid var(--accent-link); color: var(--accent-link); }
+.doc-wikilink.is-missing { color: var(--muted); border-bottom: 1px dashed var(--muted); }
+.doc-wikilink.is-missing::after { content: " à créer"; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); text-transform: uppercase; }
+.doc-rendered .properties { border-color: var(--line-strong); background: transparent; font-size: var(--fs-2xs); }
+.doc-rendered .property dt { color: var(--muted); font-family: var(--font-mono); }
+.doc-rendered .property dd { color: var(--text); }
+.doc-rendered input[type="checkbox"] { accent-color: var(--text); }
+.doc-rendered li:has(> input[type="checkbox"]:checked) { color: var(--faint); text-decoration: line-through; }
 .doc-wikilink.is-image::before { content: ""; display: inline-block; width: 10px; height: 8px; margin-right: 5px; border: 1px solid currentColor; border-radius: 2px; }
 .doc-toc a { color: var(--muted); text-decoration: none; }
 .doc-toc a:hover, .doc-toc a:focus-visible { color: var(--text); text-decoration: underline; }

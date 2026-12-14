@@ -4,7 +4,7 @@
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes.
 
-const CACHE = 'helvyx-shell-v6';
+const CACHE = 'helvyx-shell-v7';
 const SHELL = [
   '/',
   '/app.css',
