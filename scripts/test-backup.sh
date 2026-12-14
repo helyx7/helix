@@ -13,7 +13,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$src/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/stub" "$t/data" "$t/extra/davmail" "$t/state"
+mkdir -p "$t/stub" "$t/data" "$t/extra/davmail" "$t/extra/vault" "$t/extra/documents" "$t/state"
 echo 'model = 1' > "$t/config.toml"
 printf 'db' > "$t/data/helix.db"
 cat > "$t/stub/sqlite3" <<'STUB'
@@ -31,6 +31,10 @@ if [ "$1" = -c ] && [ "$2" = '%u %g %a' ]; then
   exit 0
 fi
 exec /usr/bin/stat "$@"
+STUB
+cat > "$t/stub/mountpoint" <<'STUB'
+#!/bin/sh
+[ "${FAKEMOUNT:-0}" = 1 ]
 STUB
 cat > "$t/stub/restic" <<'STUB'
 #!/bin/sh
@@ -64,6 +68,7 @@ offsite() {
   local envfile="$1"; shift
   env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
     HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" HELIX_OFFSITE_EXTRA="$t/extra/davmail" \
+    HELIX_OFFSITE_VAULT="$t/extra/vault" HELIX_OFFSITE_DOCUMENTS="$t/extra/documents" \
     HELIX_RESTIC_ENV="$envfile" "$@" bash "$src/offsite.sh" >"$t/out" 2>&1
 }
 
@@ -99,19 +104,20 @@ ok "offsite.sh: no restic.env, notice, exit 0, nothing sent"
 clean
 offsite "$t/restic.env" || fail "offsite env: should exit 0"
 [ -e "$t/env-sourced" ] || fail "offsite env: env file not loaded by the unit"
-[ "$(sed -n 1p "$t/restic.log")" = "restic backup $t/data/backups $t/config.toml $t/extra/davmail" ] \
+[ "$(sed -n 1p "$t/restic.log")" = "restic backup $t/data/backups $t/config.toml $t/extra/davmail $t/extra/vault $t/extra/documents" ] \
   || fail "offsite env: wrong backup paths: $(cat "$t/restic.log")"
 [ "$(sed -n 2p "$t/restic.log")" = "restic forget --keep-daily 7 --keep-weekly 4 --prune" ] \
   || fail "offsite env: wrong forget line"
 grep -q "==> done: hors site" "$t/out" || fail "offsite env: done line missing"
 nothing_secret || fail "offsite env: secret or repository printed"
-ok "offsite.sh: backup of dir + config + davmail, then forget 7d/4w with prune"
+ok "offsite.sh: backup of dir + config + davmail + vault + documents, then forget 7d/4w with prune"
 
-# 5. Optional davmail folder absent: not in the backup paths.
-clean; rmdir "$t/extra/davmail"
-offsite "$t/restic.env" || fail "offsite no davmail: should exit 0"
-grep -q "^restic backup $t/data/backups $t/config.toml$" "$t/restic.log" || fail "offsite no davmail: path list wrong"
-mkdir "$t/extra/davmail"; ok "offsite.sh: davmail folder included only when present"
+# 5. Optional folders (davmail, vault, documents) absent: not in the backup paths.
+clean; rmdir "$t/extra/davmail" "$t/extra/vault" "$t/extra/documents"
+offsite "$t/restic.env" || fail "offsite no optional: should exit 0"
+grep -q "^restic backup $t/data/backups $t/config.toml$" "$t/restic.log" || fail "offsite no optional: path list wrong"
+mkdir "$t/extra/davmail" "$t/extra/vault" "$t/extra/documents"
+ok "offsite.sh: davmail, vault and documents included only when present"
 
 # 6. Append-only target: HELIX_OFFSITE_PRUNE=no skips forget entirely.
 clean
@@ -156,6 +162,19 @@ grep -q "incomplet" "$t/out" || fail "offsite partial: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite partial: restic must not run"
 ok "offsite.sh: incomplete credentials file fails the unit"
 
+# 6c2. USB target not mounted: refused before restic, so the copy never lands on the CT disk.
+clean
+printf 'touch "%s/env-sourced"\nRESTIC_REPOSITORY=/mnt/usb/restic\nRESTIC_PASSWORD=%s\n' "$t" "$secret" > "$t/usb.env"
+chmod 600 "$t/usb.env"
+if offsite "$t/usb.env" FAKEMOUNT=0; then fail "offsite usb: unmounted key must be refused"; fi
+grep -q "clé USB non montée" "$t/out" || fail "offsite usb: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite usb: restic must not run"
+nothing_secret || fail "offsite usb: secret printed"
+clean
+offsite "$t/usb.env" FAKEMOUNT=1 || fail "offsite usb: mounted key should run"
+[ -e "$t/restic.log" ] || fail "offsite usb: restic should run when mounted"
+ok "offsite.sh: USB target refused when /mnt/usb is not mounted"
+
 # 6e. Symlinked DATA dir: refused before restic runs (realpath must equal the path).
 clean
 ln -sfn "$t/data" "$t/data-link"
@@ -172,7 +191,16 @@ if offsite "$t/restic.env" HELIX_CONFIG="$t/conf-link.toml"; then fail "offsite 
 grep -q "lien symbolique" "$t/out" || fail "offsite symlink config: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite symlink config: restic must not run"
 rm -f "$t/conf-link.toml"
-ok "offsite.sh: symlinked config, data or davmail path refused, not followed"
+ok "offsite.sh: symlinked config refused, not followed"
+
+# 6d2. Symlinked davmail folder: refused, never followed.
+clean
+rmdir "$t/extra/davmail"; ln -sfn "$t/data" "$t/extra/davmail"
+if offsite "$t/restic.env"; then fail "offsite symlink davmail: must be refused"; fi
+grep -q "lien symbolique" "$t/out" || fail "offsite symlink davmail: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite symlink davmail: restic must not run"
+rm -f "$t/extra/davmail"; mkdir "$t/extra/davmail"
+ok "offsite.sh: symlinked davmail folder refused, not followed"
 
 # 7. restic fails: non-zero exit, no "done" line, so the unit fails and the alert fires.
 clean; touch "$t/fail"
@@ -229,6 +257,10 @@ grep -q 'restic' "$d/helix-backup.service" && fail "units: local unit must not m
 grep -q 'install -d -o root -g root -m 755 "$DATA"' "$repo_root/scripts/install.sh" || fail "install: /srv/helix must be root-owned 755"
 grep -q 'install -d -o helix -g helix -m 750 "$DATA/data"' "$repo_root/scripts/install.sh" || fail "install: only data/ is helix-owned"
 grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
+dropin="$d/helix-offsite.service.d/usb-readwrite.conf"
+[ -f "$dropin" ] || fail "units: USB drop-in missing"
+grep -q '^ReadWritePaths=-/mnt/usb$' "$dropin" || fail "units: drop-in must use ReadWritePaths=-/mnt/usb (optional path)"
+grep -q 'helix-offsite.service.d' "$repo_root/scripts/install.sh" || fail "install: drop-in directory not installed"
 grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
 ok "units: local unit runs as helix, starts offsite on success; credentials read by offsite.sh only"
 
