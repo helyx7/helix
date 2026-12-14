@@ -2146,9 +2146,7 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 }
 @media (min-width: 900px) {
   .notes-layout { grid-template-columns: minmax(260px, 1fr) minmax(0, 3fr); }
-  .note-tabs { display: none; }
-  .note-panes, .note-panes[data-tab] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .note-panes[data-tab] .note-preview, .note-panes[data-tab] .note-body-input { display: block; }
+  /* Desktop reads first, like the phone: one pane at a time, switched with Lire / Modifier. */
 }
 
 /* ---------- Réglages: apparence, à propos (#27) ---------- */
@@ -2411,3 +2409,19 @@ html.reduce-motion .today-progress-track > span { transition: none; }
 /* Réglages dot: grey while something needs a look; red only when a problem is an error. */
 .health-dot { background: var(--muted); box-shadow: none; }
 .health-dot.is-danger { background: var(--danger); box-shadow: 0 0 0 3px rgba(255, 133, 133, .16); }
+
+/* ---- Round 9 (mdworker review of 02e4f8d) ---- */
+/* Footnote markers and note links: muted, not red (red is for late, today and the primary action). */
+.doc-rendered sup a, .doc-rendered a.footnote-reference, .doc-rendered .footnote-reference a { color: var(--muted); text-decoration: none; }
+/* Tâches: "À décider" tag is neutral; only "En retard" is red. */
+.tag.is-late { border-color: var(--accent); background: transparent; color: var(--accent); }
+/* Agenda calendar filters: neutral chips, the colour is a small marker only. */
+.calendar-filter { border-color: var(--line-strong); background: transparent; color: var(--text-soft); }
+.calendar-filter:has(input:checked) { border-color: var(--text); background: transparent; color: var(--text); }
+.calendar-filter::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: hsl(var(--hue) 70% 65%); }
+.calendar-filter:has(input:checked)::before { background: hsl(var(--hue) 70% 65%); }
+.heatmap-legend-value { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); }
+
+.hm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.hm-key { display: inline-flex; align-items: center; gap: 6px; }
+.hm-key .hm-cell { width: 12px; height: 12px; }

@@ -878,7 +878,7 @@
     if (task.status === "done") return '<span class="tag is-done">Terminée</span>';
     if (task.status === "dismissed") return '<span class="tag">Retirée</span>';
     if (task.status === "late") return '<span class="tag is-late">En retard · gardée</span>';
-    if (isOverdue(task)) return '<span class="tag is-overdue">À décider</span>';
+    if (isOverdue(task)) return '<span class="tag">À décider</span>';
     if (task.due_at && sameDay(task.due_at, new Date())) return '<span class="tag">Aujourd’hui</span>';
     return '<span class="tag">À faire</span>';
   }
@@ -4515,7 +4515,8 @@
   function heatmapPanel(cells) {
     if (!cells.length) return "";
     const max = Math.max(1, ...cells.map((c) => Number(c.count) || 0));
-    const level = (n) => (n <= 0 ? 0 : Math.min(4, Math.ceil((n / max) * 4)));
+    // Absolute levels: 0, 1, 2, 3, and 4 or more, matching the legend.
+    const level = (n) => Math.max(0, Math.min(4, n));
     const first = new Date(`${cells[0].day}T12:00:00`);
     const pad = (first.getDay() + 6) % 7;
     const squares = [
@@ -4532,7 +4533,7 @@
         <div class="hm-days" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
         <div class="hm-grid">${squares}</div>
       </div>
-      <p class="wg-legend"><span>moins</span><i class="hm-cell hm-0"></i><i class="hm-cell hm-1"></i><i class="hm-cell hm-2"></i><i class="hm-cell hm-3"></i><i class="hm-cell hm-4"></i><span>plus</span></p>
+      <p class="wg-legend hm-legend" aria-label="Niveaux : nombre de tâches faites par jour">${["0", "1", "2", "3", "4 et +"].map((label, i) => `<span class="hm-key"><i class="hm-cell hm-${i}"></i><span class="heatmap-legend-value">${label}</span></span>`).join("")}</p>
     </section>`;
   }
 
