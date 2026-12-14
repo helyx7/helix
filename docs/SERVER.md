@@ -199,7 +199,7 @@ le journal (il ne tombe pas en échec).
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
 | kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
-| Disque USB branché sur l'hôte pve | `/mnt/usb/restic` | à monter dans le CT 101 (point de montage) |
+| Disque USB branché sur l'hôte Proxmox | `/mnt/usb/restic` | à monter dans le CT 101 (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
 **Recommandé : dépôt en ajout seul (append-only).** Un dépôt où l'écrivain ne peut
@@ -212,11 +212,11 @@ Sans cette séparation, la rétention `forget --prune` du CT peut effacer les sn
 
 ### Mise en place (une fois, sur le CT 101, root)
 
-Si la cible est le disque USB branché sur l'hôte pve : le monter dans le CT
+Si la cible est le disque USB branché sur l'hôte Proxmox : le monter dans le CT
 (point de montage `mp0` sur `/mnt/usb` côté Proxmox), puis donner l'écriture au
 service — `ProtectSystem=strict` le rend lecture seule dans le namespace de
 l'unité. Le drop-in `deploy/helix-offsite.service.d/usb-readwrite.conf`
-(`ReadWritePaths=/mnt/usb`) est installé par `scripts/install.sh` (mode system) ;
+(`ReadWritePaths=-/mnt/usb`) est installé par `scripts/install.sh` (mode system) ;
 après une modification, refaire `scripts/install.sh` puis `systemctl daemon-reload`.
 
 ```bash
