@@ -2144,6 +2144,32 @@
       handler(match);
       text = text.slice(0, match.index) + " ".repeat(match[0].length) + text.slice(match.index + match[0].length);
     };
+    // Répétitions : "tous les lundis", "chaque jour", "toutes les 2 semaines", "le 1er du mois".
+    const WEEKDAY_ISO = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 7 };
+    const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
+    let repeatDelta = null;
+    let repeatMonthDay = null;
+    takeFolded(new RegExp(`\\s${every}\\s+jours?\\s+(?:de\\s+la\\s+semaine|de\\s+semaine|ouvres?|ouvrables?)(?=\\s)`), () => {
+      result.recurrence = { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
+    });
+    takeFolded(new RegExp(`\\s${every}\\s+(\\d{1,2})\\s+(jours?|semaines?|mois)(?=\\s)`), (m) => {
+      const freq = m[2].startsWith("jour") ? "daily" : m[2].startsWith("semaine") ? "weekly" : "monthly";
+      result.recurrence = { freq, interval: Math.max(1, Number(m[1])) };
+    });
+    takeFolded(new RegExp(`\\s${every}\\s+(${Object.keys(WEEKDAY_ISO).join("|")})s?(?=\\s)`), (m) => {
+      const iso = WEEKDAY_ISO[m[1]];
+      result.recurrence = { freq: "weekly", interval: 1, weekdays: [iso] };
+      repeatDelta = (iso - (now.getDay() || 7) + 7) % 7;
+    });
+    takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
+    takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
+    takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
+    takeFolded(/\s(?:le\s+)?(\d{1,2})(?:er|e|eme)?\s+(?:de\s+chaque|du|de\s+ce)\s+mois(?=\s)/, (m) => {
+      const monthDay = Number(m[1]);
+      if (monthDay < 1 || monthDay > 31) return;
+      repeatMonthDay = monthDay;
+      result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
+    });
     takeFolded(/\s(?:a\s+)?(\d{1,2})\s*h\s*(\d{2})?(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2] || 0); });
     if (hours === null) takeFolded(/\s(?:a\s+)?(\d{1,2}):(\d{2})(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
@@ -2166,6 +2192,11 @@
       const delta = ((target - now.getDay() + 7) % 7) || 7;
       day = startOfDay(delta);
     });
+    if (!day && repeatDelta !== null) day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + repeatDelta);
+    if (!day && repeatMonthDay !== null) {
+      day = new Date(now.getFullYear(), now.getMonth(), repeatMonthDay);
+      if (day < startOfLocalDay(now)) day = new Date(now.getFullYear(), now.getMonth() + 1, repeatMonthDay);
+    }
     if (hours !== null && hours > 23) hours = null;
     if (day || hours !== null) {
       let due = new Date(day || startOfLocalDay(now));
@@ -2181,10 +2212,21 @@
     return result;
   }
 
+  // French label for a quick-add repeat, e.g. "tous les lundis".
+  function repeatLabel(rec) {
+    if (rec.month_day) return `le ${rec.month_day} de chaque mois`;
+    if (rec.freq === "weekly" && rec.weekdays?.length === 5) return "du lundi au vendredi";
+    if (rec.freq === "weekly" && rec.weekdays?.length === 1) return `tous les ${WEEKDAYS[rec.weekdays[0] % 7]}s`;
+    const unit = { daily: "jour", weekly: "semaine", monthly: "mois" }[rec.freq];
+    if (rec.interval > 1) return `toutes les ${rec.interval} ${unit}s`;
+    return { daily: "tous les jours", weekly: "chaque semaine", monthly: "chaque mois" }[rec.freq];
+  }
+
   function quickPreview(parsed, categoryFromTag) {
     const chips = [];
     chips.push(`<span class="preview-chip is-title"><strong>${parsed.title ? esc(parsed.title) : "<em>Titre à écrire</em>"}</strong></span>`);
     if (parsed.due) chips.push(`<span class="preview-chip">${icons.clock}${esc(formatDate(parsed.due, parsed.hasTime ? { weekday: "long" } : { weekday: "long", dateOnly: true }))}${parsed.hasTime ? "" : " · toute la journée"}</span>`);
+    if (parsed.recurrence) chips.push(`<span class="preview-chip">${icons.sync}${esc(repeatLabel(parsed.recurrence))}</span>`);
     if (parsed.priority !== null) chips.push(`<span class="preview-chip">${esc(PRIORITY_LABEL[parsed.priority])}</span>`);
     if (categoryFromTag) chips.push(`<span class="preview-chip">Catégorie : ${esc(categoryFromTag)}</span>`);
     parsed.tags.filter((tag) => tag !== categoryFromTag).forEach((tag) => chips.push(`<span class="preview-chip">#${esc(tag)}</span>`));
@@ -2274,6 +2316,7 @@
         category: form.elements.category.value.trim() || null,
         priority,
         ...(tagsSupported && parsed.tags.length ? { tags: parsed.tags } : {}),
+        ...(parsed.recurrence ? { recurrence: parsed.recurrence } : {}),
         ...(form.elements.item_id.value ? { item_id: Number(form.elements.item_id.value) } : {}),
       };
       const submit = form.querySelector('[type="submit"]');

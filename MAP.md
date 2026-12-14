@@ -38,6 +38,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
+- task repeat (daily/weekly/monthly, JSON `tasks.recurrence`) → `crates/core/src/recurrence.rs` (`next_after`, table test); French quick-add phrases (« tous les lundis », « le 1er du mois ») → `parseQuickTask` + `repeatLabel` in `assets/dashboard.js`
 - config keys → `crates/core/src/config.rs`
 
 ## Live deployment
