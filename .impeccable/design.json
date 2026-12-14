@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-11-29T18:44:51.908709+00:00",
-  "title": "Design System: Helix",
+  "title": "Design System: Helvyx",
   "extensions": {
     "colorMeta": {
       "signal-red": {
@@ -179,7 +179,7 @@
   ],
   "narrative": {
     "northStar": "The Night Desk",
-    "overview": "Helix is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision.",
+    "overview": "Helvyx is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision.",
     "keyCharacteristics": [
       "Warm wine-black surfaces in five tonal steps; one red accent.",
       "System UI type with tight negative tracking on headings and tabular numbers on every count.",

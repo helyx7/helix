@@ -2,7 +2,7 @@
 //!
 //! `gather` lit la base et le disque, `assess` transforme les faits en
 //! problèmes (pure fonction, testable sans horloge ni disque). `GET /api/health`
-//! et `helix doctor` affichent le même résultat.
+//! et `helvyx doctor` affichent le même résultat.
 
 use crate::config::Config;
 use crate::readiness::{self, Check, Status};
@@ -61,7 +61,7 @@ pub struct Facts {
     pub migrations_latest: Option<i64>,
     /// Migrations embedded in this build.
     pub migrations_expected: i64,
-    /// Version of the running binary (`CARGO_PKG_VERSION`).
+    /// Version of the running binary (`VERSION`).
     pub running_version: String,
 }
 
@@ -191,7 +191,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
                     "envois ntfy échoués"
                 )
             ),
-            action: "helix notify history, puis helix notify test".into(),
+            action: "helvyx notify history, puis helvyx notify test".into(),
         });
     }
     if !facts.integrity_ok {
@@ -202,7 +202,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             level: Level::Error,
             title: "Base de données abîmée".into(),
             detail: "la vérification d'intégrité SQLite échoue".into(),
-            action: "Ne pas continuer à écrire : sauvegarder le dossier de données, puis vérifier avec helix doctor".into(),
+            action: "Ne pas continuer à écrire : sauvegarder le dossier de données, puis vérifier avec helvyx doctor".into(),
         });
     }
     if let Some(gb) = facts.disk_free_gb.filter(|gb| *gb < DISK_MIN_GB) {
@@ -251,7 +251,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
                 "{} migrations appliquées, ce programme n'en connaît que {}",
                 facts.migrations_applied, facts.migrations_expected
             ),
-            action: "Installer la version la plus récente de helix avec scripts/update.sh ; ne pas revenir à une version plus ancienne sur cette base".into(),
+            action: "Installer la version la plus récente de helvyx avec scripts/update.sh ; ne pas revenir à une version plus ancienne sur cette base".into(),
         });
     } else if facts.migrations_applied < facts.migrations_expected {
         out.push(Problem {
@@ -269,7 +269,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
                 ),
                 facts.migrations_expected
             ),
-            action: "Redémarrer helix : les migrations s'appliquent au démarrage".into(),
+            action: "Redémarrer helvyx : les migrations s'appliquent au démarrage".into(),
         });
     }
     out.extend(update_problem(facts.update.as_ref(), now));
@@ -286,12 +286,12 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
         level: Level::Warning,
         title,
         detail,
-        action: "journalctl -u helix-update, puis scripts/self-update.sh si besoin".into(),
+        action: "journalctl -u helvyx-update, puis scripts/self-update.sh si besoin".into(),
     };
     let Some(update) = update else {
         return Some(problem(
             "Mise à jour automatique : aucune trace".into(),
-            "le service helix-update n'a jamais écrit de résultat".into(),
+            "le service helvyx-update n'a jamais écrit de résultat".into(),
         ));
     };
     if update.result == "failed" || update.result == "refused" {
@@ -465,7 +465,7 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         migrations_applied,
         migrations_latest,
         migrations_expected: sqlx::migrate!("./migrations").migrations.len() as i64,
-        running_version: env!("HELIX_BUILD_VERSION").to_string(),
+        running_version: crate::app_version().to_string(),
     }
 }
 
@@ -562,7 +562,7 @@ mod tests {
 
     #[test]
     fn update_status_file_is_read() {
-        let dir = std::env::temp_dir().join(format!("helix-health-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("helvyx-health-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let line = r#"{"at":"2026-12-10T11:00:00Z","result":"ok","version":"v0.4.0","message":"mise à jour installée"}"#;
         std::fs::write(dir.join("status.json"), line).unwrap();
@@ -753,7 +753,7 @@ mod tests {
         );
         assert_eq!(facts.migrations_applied, facts.migrations_expected);
         assert!(facts.migrations_latest.is_some());
-        assert_eq!(facts.running_version, env!("HELIX_BUILD_VERSION"));
+        assert_eq!(facts.running_version, crate::app_version());
     }
 }
 

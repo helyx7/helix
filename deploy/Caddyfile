@@ -1,10 +1,10 @@
-# Caddy — HTTPS public optionnel pour Helix.
-# Remplacer helix.example.ch par ton domaine, puis :
+# Caddy — HTTPS public optionnel pour Helvyx.
+# Remplacer helvyx.example.ch par ton domaine, puis :
 #   sudo cp Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
 #
-# Helix reste sur 127.0.0.1:8787 et n'est jamais exposé directement.
+# Helvyx reste sur 127.0.0.1:8787 et n'est jamais exposé directement.
 
-helix.example.ch {
+helvyx.example.ch {
 	encode gzip
 
 	reverse_proxy 127.0.0.1:8787 {
@@ -20,7 +20,7 @@ helix.example.ch {
 	}
 
 	log {
-		output file /var/log/caddy/helix.log
+		output file /var/log/caddy/helvyx.log
 		# Le jeton de l'URL ICS est dans le chemin /cal/<jeton>/… : on le masque dans le journal.
 		format filter {
 			wrap json

@@ -288,7 +288,7 @@ pub async fn update(
     Ok(())
 }
 
-pub use helix_core::mask::{mask_urls, url_hint};
+pub use helvyx_core::mask::{mask_urls, url_hint};
 
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
@@ -314,7 +314,7 @@ pub struct SourceView {
     pub last_status: Option<String>,
     pub last_error: Option<String>,
     /// `last_error` in plain French with a next step; the raw text is its `detail` (#28).
-    pub last_error_info: Option<helix_core::syncerr::Friendly>,
+    pub last_error_info: Option<helvyx_core::syncerr::Friendly>,
     /// Warning from the last full read (unreadable events), shown as a warning, not an error.
     pub unreadable_note: Option<String>,
     pub items: i64,
@@ -367,7 +367,7 @@ fn to_view(r: SourceRow) -> SourceView {
         last_error_info: r
             .last_error
             .as_deref()
-            .map(|e| helix_core::syncerr::explain(&mask_urls(e))),
+            .map(|e| helvyx_core::syncerr::explain(&mask_urls(e))),
         unreadable_note: r.unreadable_note,
         items: r.items,
         events: r.events,
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn local_paths_must_stay_inside_roots() {
-        let base = std::env::temp_dir().join(format!("helix-roots-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("helvyx-roots-{}", std::process::id()));
         let root = base.join("vault");
         let inside = root.join("cours");
         let outside = base.join("ailleurs");

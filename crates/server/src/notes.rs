@@ -4,8 +4,8 @@
 use crate::{AppError, AppState, documents_view};
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use helix_core::db;
-use helix_core::models::Note;
+use helvyx_core::db;
+use helvyx_core::models::Note;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;

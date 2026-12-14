@@ -2,7 +2,7 @@
 
 ## Déploiement actuel
 
-Helix tourne aujourd'hui sur un **hôte Proxmox VE**, pas sur un Raspberry Pi :
+Helvyx tourne aujourd'hui sur un **hôte Proxmox VE**, pas sur un Raspberry Pi :
 
 | Élément | Valeur |
 |---|---|
@@ -10,8 +10,8 @@ Helix tourne aujourd'hui sur un **hôte Proxmox VE**, pas sur un Raspberry Pi :
 | CPU / RAM | 8 cœurs, 32 Go |
 | Disque | NVMe, ext4 + LVM-thin |
 | Hyperviseur | Proxmox VE, hôte `<hôte>` |
-| Conteneur | CT `<CT>` `helix` : LXC Debian 13 non privilégié, 4 cœurs, 4 Go RAM + 1 Go swap, 16 Go |
-| Helix | `./scripts/install.sh system` : `/usr/local/bin/helix`, `helix.service`, `/srv/helix` |
+| Conteneur | CT `<CT>` `helvyx` : LXC Debian 13 non privilégié, 4 cœurs, 4 Go RAM + 1 Go swap, 16 Go |
+| Helvyx | `./scripts/install.sh system` : `/usr/local/bin/helvyx`, `helvyx.service`, `/srv/helvyx` |
 | Accès | HTTPS par `tailscale serve` sur l'hôte (voir `docs/REMOTE-ACCESS.md`) |
 
 Pourquoi : le portable était déjà là, il a beaucoup plus de RAM et un vrai SSD
@@ -61,7 +61,7 @@ Sans le hub et l'alim de secours : ~251.–.
   fonctionne sans vis le temps de la livraison.
 - **« OS obsolète »** : sans objet. On ne démarre **jamais** la carte fournie.
   On flashe nous-mêmes Raspberry Pi OS Lite 64-bit (Bookworm) avec
-  Raspberry Pi Imager, SSH activé, hostname `helix`.
+  Raspberry Pi Imager, SSH activé, hostname `helvyx`.
 - **« Pas d'alimentation »** : le kit annonce bien un bloc USB-C. S'il arrive
   en prise EU, l'adaptateur à 3.– ou l'alim officielle à 10.50 règle le
   problème. Une alim sous-dimensionnée est la première cause de corruption de
@@ -85,7 +85,7 @@ Sans le hub et l'alim de secours : ~251.–.
    `sudo hdparm -B 255 -S 0 /dev/sda` (ou règle udev), sinon SQLite réveille le
    disque en permanence et finit par le tuer.
 4. Monter avec `noatime`, et `commit=60` sur la racine pour épargner la SD.
-5. Sauvegarde : `sqlite3 helix.db ".backup"` quotidien + copie chiffrée hors
+5. Sauvegarde : `sqlite3 helvyx.db ".backup"` quotidien + copie chiffrée hors
    site (Borg vers un stockage distant chiffré ou un disque hors site). Un RAID ne
    remplace pas une sauvegarde.
 
@@ -97,9 +97,9 @@ X9/X6), qui supprime le hub et le bruit.
 ### Assemblage
 
 1. Flasher Raspberry Pi OS Lite 64-bit sur la microSD, activer SSH, hostname
-   `helix`.
+   `helvyx`.
 2. Brancher le hub alimenté, puis le disque dessus.
-3. Formater le disque en ext4 (`/dev/sda1` → `/srv/helix`), `noatime`.
+3. Formater le disque en ext4 (`/dev/sda1` → `/srv/helvyx`), `noatime`.
 4. `sudo apt install wireguard-tools sqlite3 caddy tailscale`.
-5. Déployer le binaire (`deploy/helix.service`) et suivre
+5. Déployer le binaire (`deploy/helvyx.service`) et suivre
    `docs/REMOTE-ACCESS.md`.

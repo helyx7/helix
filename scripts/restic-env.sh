@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared loader for the restic credentials file (#38). Sourced by offsite.sh and
-# backup-status.sh, never run on its own. The file lives in /etc/helix (root-owned),
-# not under /srv/helix: the hub user owns /srv/helix and could replace the file.
+# backup-status.sh, never run on its own. The file lives in /etc/helvyx (root-owned),
+# not under /srv/helvyx: the hub user owns /srv/helvyx and could replace the file.
 #
 #   restic_env_load FILE
 #     returns 0: loaded into the environment (set -a)
@@ -24,7 +24,7 @@ restic_env_load() {
     echo "!! $f : doit appartenir à root:root et ne pas être lisible hors root (600)" >&2
     return 1
   fi
-  # The directory holding the file (/etc/helix) must not be changeable by the hub:
+  # The directory holding the file (/etc/helvyx) must not be changeable by the hub:
   # otherwise the hub could swap the file for its own between the check and the load.
   dir=$(dirname -- "$f")
   if [ -L "$dir" ]; then

@@ -4,8 +4,8 @@
 //! `#[ignore]` describe what is still missing: `cargo test -- --ignored` lists them.
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use helix_core::ics::{IcsEvent, parse};
-use helix_core::recurrence::RRule;
+use helvyx_core::ics::{IcsEvent, parse};
+use helvyx_core::recurrence::RRule;
 
 const FIXTURE: &str = include_str!("fixtures/outlook.ics");
 const SERIES: &str = "series-cours@example.com";

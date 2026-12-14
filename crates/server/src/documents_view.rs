@@ -65,7 +65,7 @@ pub fn escape_html(text: &str) -> String {
     out
 }
 
-/// The allow-list used for every HTML fragment Helix shows from a file.
+/// The allow-list used for every HTML fragment Helvyx shows from a file.
 /// No scripts, frames, forms, images from elsewhere, event handlers, or
 /// relative/`javascript:` links. Links open in a new tab without a referrer.
 pub fn sanitizer() -> ammonia::Builder<'static> {

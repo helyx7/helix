@@ -6,7 +6,7 @@
 //! au moment de la lecture. L'index est reconstruit au plus une fois par
 //! minute pour suivre les notes sans redémarrer le serveur.
 
-use helix_core::config::Config;
+use helvyx_core::config::Config;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -929,7 +929,7 @@ mod tests {
         fn new() -> Self {
             let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("helix-enrichment-{}-{n}", std::process::id()));
+                std::env::temp_dir().join(format!("helvyx-enrichment-{}-{n}", std::process::id()));
             std::fs::create_dir_all(&path).expect("create temp tree");
             Self(path)
         }

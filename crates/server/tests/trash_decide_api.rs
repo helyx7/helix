@@ -1,8 +1,8 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
 use chrono::{Duration, Utc};
-use helix_core::{auth, config::Config};
-use helix_server::{AppState, build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +15,8 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("helix-trash-api-{}-{n}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("helvyx-trash-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -634,7 +635,7 @@ async fn empty_trash_and_the_30_day_purge() {
         .await
         .unwrap();
 
-    assert_eq!(helix_core::trash::purge_expired(pool).await.unwrap(), 2);
+    assert_eq!(helvyx_core::trash::purge_expired(pool).await.unwrap(), 2);
     let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE id = ?")
         .bind(old_task)
         .fetch_one(pool)
@@ -657,7 +658,7 @@ async fn empty_trash_and_the_30_day_purge() {
         .execute(pool)
         .await
         .unwrap();
-    helix_core::trash::purge_expired_after(pool, 30)
+    helvyx_core::trash::purge_expired_after(pool, 30)
         .await
         .unwrap();
     assert_eq!(app.ok("GET", "/api/trash", None).await["tasks"], json!([]));
@@ -709,7 +710,7 @@ async fn trashed_tasks_and_events_get_no_notifications() {
         .unwrap();
     app.ok("DELETE", &format!("/api/tasks/{id}"), None).await;
     assert_eq!(
-        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
             .await
             .unwrap(),
         0
@@ -717,7 +718,7 @@ async fn trashed_tasks_and_events_get_no_notifications() {
     app.ok("POST", &format!("/api/trash/task/{id}/restore"), None)
         .await;
     // Restored: the timed task gets its "soon" push (once) plus the day reminder.
-    let n = helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+    let n = helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
         .await
         .unwrap();
     assert!(n >= 1);

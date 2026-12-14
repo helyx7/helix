@@ -9,7 +9,8 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+# Cargo takes three numbers only. The version people see is the VERSION file (four numbers).
+version = "0.0.1"
 edition = "2024"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"

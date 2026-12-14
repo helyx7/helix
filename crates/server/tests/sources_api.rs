@@ -1,7 +1,7 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
-use helix_core::{auth, config::Config};
-use helix_server::{build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{build_state, router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,7 +17,7 @@ impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("helix-sources-api-{}-{n}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-sources-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }

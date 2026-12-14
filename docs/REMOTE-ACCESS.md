@@ -2,7 +2,7 @@
 
 ## Configuration actuelle (Proxmox)
 
-Helix tourne dans le conteneur LXC `<CT>` sur un hôte Proxmox VE
+Helvyx tourne dans le conteneur LXC `<CT>` sur un hôte Proxmox VE
 (voir `docs/HARDWARE.md`). L'accès distant passe **uniquement par Tailscale**,
 installé **sur l'hôte Proxmox**, pas dans le conteneur. **Pas de WireGuard
 pour l'instant.**
@@ -16,7 +16,7 @@ tailscale serve status
 
 - URL : `https://<machine>.<tailnet>.ts.net` (nom MagicDNS de l'hôte `<hôte>`),
   certificat valide, visible **sur le tailnet uniquement** (pas de Funnel).
-- Dans le CT, `/srv/helix/config.toml` :
+- Dans le CT, `/srv/helvyx/config.toml` :
 
   ```toml
   [server]
@@ -26,12 +26,12 @@ tailscale serve status
   secure_cookies = true
   ```
 
-  puis `systemctl restart helix`.
+  puis `systemctl restart helvyx`.
 - Conséquence de `bind = "0.0.0.0"` : le port 8787 est joignable en HTTP sur
   le LAN (`http://<IP du conteneur>:8787`). Ne jamais le rediriger depuis le routeur.
 - Le téléphone et le PC rejoignent le même tailnet, puis ouvrent
   `https://<machine>.<tailnet>.ts.net` (installation de la PWA).
-- `scripts/tailscale-account.sh` suppose Tailscale et Helix sur la même machine
+- `scripts/tailscale-account.sh` suppose Tailscale et Helvyx sur la même machine
   (service utilisateur) : il ne s'applique pas tel quel à cette configuration.
   Changer de compte = `tailscale logout` / `tailscale up` sur l'hôte, relancer
   la commande `tailscale serve` ci-dessus, puis mettre à jour `base_url` dans le CT.
@@ -99,7 +99,7 @@ DNS = 10.0.0.x
 
 [Peer]
 PublicKey = <server.pub>
-Endpoint = helix.example.ch:51820
+Endpoint = helvyx.example.ch:51820
 AllowedIPs = 10.0.0.x/24, 192.0.2.x/24
 PersistentKeepalive = 25
 ```
@@ -127,10 +127,10 @@ sudo ufw allow 80,443/tcp        # seulement si Caddy expose du HTTPS public
 sudo ufw enable
 ```
 
-*Plan d'origine (Pi) :* Helix écoute sur `127.0.0.1:8787` : il n'est
+*Plan d'origine (Pi) :* Helvyx écoute sur `127.0.0.1:8787` : il n'est
 **jamais** exposé directement. Seuls Caddy et WireGuard parlent à l'extérieur.
 
-> Ce n'est **pas** la configuration actuelle. Dans le CT Proxmox, Helix écoute
+> Ce n'est **pas** la configuration actuelle. Dans le CT Proxmox, Helvyx écoute
 > sur `bind = "0.0.0.0"` pour que `tailscale serve` sur l'hôte le joigne : le
 > port 8787 est donc ouvert en HTTP sur le LAN (voir « Configuration actuelle »),
 > jamais depuis Internet.
@@ -143,13 +143,13 @@ sudo tailscale up --ssh
 sudo tailscale serve --bg 8787
 ```
 
-`tailscale serve` publie `https://helix.<tailnet>.ts.net` avec un certificat
+`tailscale serve` publie `https://helvyx.<tailnet>.ts.net` avec un certificat
 valide, uniquement sur ton tailnet. C'est l'URL à mettre dans l'iPhone et
 l'Android pour « Ajouter à l'écran d'accueil ». Aucun port ouvert, aucun
 domaine à acheter.
 
-Mettre `HELIX_BASE_URL=https://helix.<tailnet>.ts.net` et
-`HELIX_SECURE_COOKIES=1` pour que les liens du calendrier et le cookie de
+Mettre `HELVYX_BASE_URL=https://helvyx.<tailnet>.ts.net` et
+`HELVYX_SECURE_COOKIES=1` pour que les liens du calendrier et le cookie de
 session soient corrects.
 
 ### Changer de compte Tailscale
@@ -161,7 +161,7 @@ Le nœud appartient à un compte (un tailnet). Pour passer à un autre compte :
 ```
 
 Le script déconnecte le nœud, ouvre la connexion, attend le nouveau nom
-`https://….ts.net`, relance `tailscale serve` sur le port de Helix, met à jour
+`https://….ts.net`, relance `tailscale serve` sur le port de Helvyx, met à jour
 `base_url` et `secure_cookies`, puis redémarre le service.
 
 Conséquences à prévoir :
@@ -169,7 +169,7 @@ Conséquences à prévoir :
 - l'ancienne URL HTTPS et l'ancienne PWA ne fonctionnent plus ;
 - le téléphone doit se connecter à Tailscale avec le **nouveau** compte,
   puis réinstaller la PWA depuis la nouvelle URL ;
-- l'abonnement calendrier doit être refait (`helix connect` affiche la
+- l'abonnement calendrier doit être refait (`helvyx connect` affiche la
   nouvelle URL ICS) ;
 - les notifications ntfy ne changent pas.
 
@@ -178,8 +178,8 @@ Manuellement, l'équivalent est :
 ```bash
 sudo tailscale logout
 sudo tailscale up                 # ouvrir l'URL, choisir le nouveau compte
-sudo tailscale serve --bg "$(grep -E '^port' ~/.config/helix/config.toml | tr -dc 0-9)"
-# puis mettre à jour base_url + secure_cookies et redémarrer helix
+sudo tailscale serve --bg "$(grep -E '^port' ~/.config/helvyx/config.toml | tr -dc 0-9)"
+# puis mettre à jour base_url + secure_cookies et redémarrer helvyx
 ```
 
 
@@ -188,7 +188,7 @@ sudo tailscale serve --bg "$(grep -E '^port' ~/.config/helix/config.toml | tr -d
 `deploy/Caddyfile` :
 
 ```caddyfile
-helix.example.ch {
+helvyx.example.ch {
     encode gzip
     reverse_proxy 127.0.0.1:8787
     header {
@@ -204,7 +204,7 @@ le challenge DNS-01 du module Caddy correspondant à ton registrar.
 
 ## Sécurité — la liste courte
 
-- Helix : un seul compte, argon2id, sessions en cookie `HttpOnly` + `Secure`,
+- Helvyx : un seul compte, argon2id, sessions en cookie `HttpOnly` + `Secure`,
   expiration 30 jours.
 - Le token du flux ICS est un secret : il donne un accès en lecture au
   calendrier. Ne pas le publier.
@@ -215,8 +215,8 @@ le challenge DNS-01 du module Caddy correspondant à ton registrar.
 
 ## Ordre de mise en place
 
-1. SSH + utilisateur `helix` + UFW.
-2. Binaire + `helix.service`, vérifier `http://127.0.0.1:8787/healthz`.
+1. SSH + utilisateur `helvyx` + UFW.
+2. Binaire + `helvyx.service`, vérifier `http://127.0.0.1:8787/healthz`.
 3. Tailscale + `tailscale serve`, installer la PWA sur les deux téléphones.
 4. WireGuard + redirection UDP, tester depuis la 4G.
 5. Caddy + domaine seulement si tu veux une URL à toi.

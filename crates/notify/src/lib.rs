@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::{DateTime, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
-use helix_core::config::{Config, NotificationSettings, NotificationsConfig, parse_hhmm};
+use helvyx_core::config::{Config, NotificationSettings, NotificationsConfig, parse_hhmm};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
@@ -155,11 +155,11 @@ pub struct Notifier {
     cfg: Arc<RwLock<NotificationsConfig>>,
     tz: Tz,
     client: reqwest::Client,
-    /// Helix logo shown by the ntfy app; only set when the phone can reach it.
+    /// Helvyx logo shown by the ntfy app; only set when the phone can reach it.
     icon: Option<String>,
 }
 
-/// Public URL of the Helix icon, or `None` when `base_url` is not HTTPS
+/// Public URL of the Helvyx icon, or `None` when `base_url` is not HTTPS
 /// (the default `http://127.0.0.1` is unreachable from a phone).
 fn icon_url(base_url: &str) -> Option<String> {
     let base = base_url.trim().trim_end_matches('/');
@@ -189,7 +189,7 @@ impl Notifier {
         let client = reqwest::Client::builder()
             .timeout(NTFY_TIMEOUT)
             .connect_timeout(Duration::from_secs(5))
-            .user_agent(concat!("helix/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("helvyx/{}", helvyx_core::app_version()))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -292,7 +292,7 @@ impl Notifier {
         };
         let mut cmd = tokio::process::Command::new("notify-send");
         cmd.arg("-a")
-            .arg("helix")
+            .arg("helvyx")
             .arg("-u")
             .arg(urgency)
             .arg(clean_line(&n.title, 200))
@@ -518,7 +518,7 @@ mod tests {
         NotificationsConfig {
             desktop: false,
             ntfy_url: url,
-            ntfy_topic: "helix-test-topic".into(),
+            ntfy_topic: "helvyx-test-topic".into(),
             quiet_start: String::new(),
             quiet_end: String::new(),
             ..Default::default()
@@ -564,8 +564,8 @@ mod tests {
     #[test]
     fn icon_only_for_https_base_url() {
         assert_eq!(
-            icon_url("https://helix.example.ts.net/").as_deref(),
-            Some("https://helix.example.ts.net/icon-192.png")
+            icon_url("https://helvyx.example.ts.net/").as_deref(),
+            Some("https://helvyx.example.ts.net/icon-192.png")
         );
         assert_eq!(icon_url("http://127.0.0.1:8787"), None);
         assert_eq!(icon_url(""), None);
@@ -611,12 +611,12 @@ mod tests {
         let (url, server) = fake_ntfy("200 OK");
         let mut cfg = cfg_for(url);
         cfg.ntfy_token = "tk_secret".into();
-        let notice = Notice::new("Échéance dépassée", "À traiter dans Helix.")
+        let notice = Notice::new("Échéance dépassée", "À traiter dans Helvyx.")
             .priority(5)
-            .click("https://helix.example.test/?task=1")
+            .click("https://helvyx.example.test/?task=1")
             .action(Action::Http {
                 label: "Terminer".into(),
-                url: "https://helix.example.test/api/notifications/action".into(),
+                url: "https://helvyx.example.test/api/notifications/action".into(),
                 body: r#"{"token":"abc"}"#.into(),
                 clear: true,
             });
@@ -627,10 +627,10 @@ mod tests {
         assert!(head.starts_with("post / "));
         assert!(head.contains("authorization: bearer tk_secret"));
         let v: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["topic"], "helix-test-topic");
+        assert_eq!(v["topic"], "helvyx-test-topic");
         assert_eq!(v["title"], "Échéance dépassée");
         assert_eq!(v["priority"], 5);
-        assert_eq!(v["click"], "https://helix.example.test/?task=1");
+        assert_eq!(v["click"], "https://helvyx.example.test/?task=1");
         assert_eq!(v["actions"][0]["action"], "http");
         assert_eq!(v["actions"][0]["method"], "POST");
     }

@@ -1,7 +1,7 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
-use helix_core::{auth, config::Config, notifications};
-use helix_server::{AppState, build_state, router};
+use helvyx_core::{auth, config::Config, notifications};
+use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +14,8 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("helix-notif-api-{}-{n}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("helvyx-notif-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -296,7 +297,7 @@ async fn action_token_completes_or_postpones_once_without_login() {
 
     // No immediate "Demain : B" push right after the user postponed it.
     let created =
-        helix_ingest::enqueue_due_reminders(&state.pool, &state.notifier, "https://h.test")
+        helvyx_ingest::enqueue_due_reminders(&state.pool, &state.notifier, "https://h.test")
             .await
             .unwrap();
     assert_eq!(created, 0);

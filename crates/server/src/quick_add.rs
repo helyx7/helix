@@ -13,7 +13,7 @@ use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc, Weekday,
 };
 use chrono_tz::Tz;
-use helix_core::recurrence::{Freq, RRule, RecurFrom, Recurrence, to_utc};
+use helvyx_core::recurrence::{Freq, RRule, RecurFrom, Recurrence, to_utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

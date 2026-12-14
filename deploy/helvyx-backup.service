@@ -1,0 +1,24 @@
+[Unit]
+OnFailure=helvyx-alert@%N.service
+# Only after a good local copy: the off-site copy runs as root (helvyx-offsite.service).
+OnSuccess=helvyx-offsite.service
+Description=Helvyx : sauvegarde locale (SQLite + blobs)
+Documentation=https://github.com/helyx7/helvyx
+
+[Service]
+Type=oneshot
+User=helvyx
+Group=helvyx
+Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
+Environment=HELVYX_DATA_DIR=/srv/helvyx/data
+# Fichiers créés en 600/700 : la base et les blobs ne sont pas lisibles par les autres.
+UMask=0077
+ExecStart=/bin/bash /usr/local/lib/helvyx/backup.sh
+# Runs after success and failure: records the result for the health check.
+ExecStopPost=+/bin/bash /usr/local/lib/helvyx/backup-status.sh local
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/helvyx/data
+ReadWritePaths=-/var/lib/helvyx-backup
+PrivateTmp=true

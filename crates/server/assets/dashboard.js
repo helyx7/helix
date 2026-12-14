@@ -42,10 +42,10 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helix-shell-v20";
+  const PWA_CACHE_VERSION = "helvyx-shell-v20";
 
   const icons = {
-    helix: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    helvyx: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     today: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 2.8v3.4M16.5 2.8v3.4M3.8 9h16.4M8 13h3M8 16.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     tasks: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 6.5 1.7 1.7L8.5 5M11 6.5h9M4 13l1.7 1.7 2.8-3.2M11 13h9M4 19l1.7 1.7 2.8-3.2M11 19h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     calendar: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 2.8v3.4M16.5 2.8v3.4M3.8 9h16.4M8 12.5h2M14 12.5h2M8 16h2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -113,14 +113,14 @@
         headers,
       });
     } catch (cause) {
-      const failure = new Error("Le serveur Helix ne répond pas. Vérifie Tailscale et que l’hôte est allumé.");
+      const failure = new Error("Le serveur Helvyx ne répond pas. Vérifie Tailscale et que l’hôte est allumé.");
       failure.offline = true;
       failure.cause = cause;
       setServerOnline(false);
       throw failure;
     }
     if ([502, 503, 504].includes(response.status)) {
-      const failure = new Error("Le serveur Helix ne répond pas. Vérifie Tailscale et que l’hôte est allumé.");
+      const failure = new Error("Le serveur Helvyx ne répond pas. Vérifie Tailscale et que l’hôte est allumé.");
       failure.offline = true;
       setServerOnline(false);
       throw failure;
@@ -166,7 +166,7 @@
     }, 200); // after the fade
   }
   function toast(message, action = null) {
-    const node = document.getElementById("helixToast");
+    const node = document.getElementById("helvyxToast");
     if (!node) return;
     const merge = Boolean(action?.key) && pendingUndo?.key === action.key;
     if (!merge) commitPendingUndo();
@@ -296,8 +296,8 @@
       <main class="login-shell">
         <form class="login-panel" id="loginForm" aria-labelledby="loginTitle">
           <div class="brand">
-            <span class="brand-mark">${icons.helix}</span>
-            <span><span class="brand-name">Helix</span><span class="brand-caption">Ton espace de travail personnel</span></span>
+            <span class="brand-mark">${icons.helvyx}</span>
+            <span><span class="brand-name">Helvyx</span><span class="brand-caption">Ton espace de travail personnel</span></span>
           </div>
           <h1 id="loginTitle">Heureux de te revoir.</h1>
           <p>Connecte-toi pour retrouver tes cours, tâches et documents.</p>
@@ -308,7 +308,7 @@
             <input name="password" type="password" autocomplete="current-password" required>
           </label>
           <div class="login-error" id="loginError" role="alert">${esc(message)}</div>
-          <button class="btn btn-primary" type="submit">Ouvrir Helix</button>
+          <button class="btn btn-primary" type="submit">Ouvrir Helvyx</button>
         </form>
       </main>`;
     const form = document.getElementById("loginForm");
@@ -339,7 +339,7 @@
           ? "Nom d'utilisateur ou mot de passe incorrect."
           : failure.message;
         button.disabled = false;
-        button.textContent = "Ouvrir Helix";
+        button.textContent = "Ouvrir Helvyx";
       }
     });
   }
@@ -363,20 +363,20 @@
     root.innerHTML = `
       <main class="offline-shell">
         <section class="offline-panel" aria-labelledby="offlineTitle">
-          <div class="offline-mark" aria-hidden="true">${icons.helix}</div>
+          <div class="offline-mark" aria-hidden="true">${icons.helvyx}</div>
           <p class="offline-kicker">Connexion à la maison</p>
-          <h1 id="offlineTitle">Helix est hors ligne</h1>
+          <h1 id="offlineTitle">Helvyx est hors ligne</h1>
           <p class="offline-lead">Le serveur ne répond pas. Tes données restent sur le serveur à la maison; rien n’a été supprimé.</p>
           <div class="offline-reason" id="offlineReason">${esc(message || "L’app ne peut pas joindre le serveur pour le moment.")}</div>
           <div class="offline-steps">
             <strong>À vérifier sur ton Android</strong>
             <ol>
               <li>Ouvre <b>Tailscale</b> sur ton téléphone et vérifie « Connected ».</li>
-              <li>Vérifie que l’ordinateur ou le Raspberry Pi qui héberge Helix est allumé.</li>
-              <li>Réessaie. Ensuite, l’écran Helix reviendra.</li>
+              <li>Vérifie que l’ordinateur ou le Raspberry Pi qui héberge Helvyx est allumé.</li>
+              <li>Réessaie. Ensuite, l’écran Helvyx reviendra.</li>
             </ol>
           </div>
-          <button class="btn btn-primary offline-retry" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
+          <button class="btn btn-primary offline-retry" type="button" onclick="HelvyxUI.retryConnection(this)">Réessayer</button>
           <p class="offline-note">L’app garde son écran installable hors ligne, mais ne montre pas de données périmées.</p>
         </section>
       </main>`;
@@ -396,13 +396,13 @@
         healthOptions.signal = AbortSignal.timeout(5000);
       }
       const health = await fetch("/healthz", healthOptions);
-      if (!health.ok) throw new Error("Le serveur répond, mais Helix n’est pas prêt.");
+      if (!health.ok) throw new Error("Le serveur répond, mais Helvyx n’est pas prêt.");
       const user = await api("/api/me");
       state.user = user;
       if (state.offlineTimer) clearInterval(state.offlineTimer);
       state.offlineTimer = null;
       await showApp();
-      toast("Helix est reconnecté.");
+      toast("Helvyx est reconnecté.");
     } catch (failure) {
       if (failure.unauthorized) {
         showLogin("Ta session a expiré. Connecte-toi à nouveau.");
@@ -494,8 +494,8 @@
         <a class="skip-link" href="#pageView">Aller au contenu</a>
         <aside class="side-rail" aria-label="Navigation principale">
           <div class="brand">
-            <span class="brand-mark">${icons.helix}</span>
-            <span class="brand-name">Helix</span>
+            <span class="brand-mark">${icons.helvyx}</span>
+            <span class="brand-name">Helvyx</span>
           </div>
           <div class="nav-section">
             <div class="nav-label">Organiser</div>
@@ -512,37 +512,37 @@
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
-          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
+          <button class="palette-trigger" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
             <div class="account-line">
               <span class="account-avatar" aria-hidden="true">${esc((state.user?.username || "H").slice(0, 1).toUpperCase())}</span>
               <span class="account-copy">
-                <span class="account-name">${esc(state.user?.username || "Compte Helix")}</span>
+                <span class="account-name">${esc(state.user?.username || "Compte Helvyx")}</span>
                 <span class="account-status">Données synchronisées chez toi</span>
               </span>
-              <button class="logout-button" type="button" aria-label="Se déconnecter" title="Se déconnecter" onclick="HelixUI.logout()">${icons.logout}</button>
+              <button class="logout-button" type="button" aria-label="Se déconnecter" title="Se déconnecter" onclick="HelvyxUI.logout()">${icons.logout}</button>
             </div>
           </div>
         </aside>
         <header class="mobile-topbar">
           <div class="brand">
-            <span class="brand-mark">${icons.helix}</span>
-            <span class="brand-name">Helix</span>
+            <span class="brand-mark">${icons.helvyx}</span>
+            <span class="brand-name">Helvyx</span>
           </div>
           <span class="topbar-actions">
-            <button class="btn btn-icon btn-quiet" type="button" onclick="HelixUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
-            <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelixUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
+            <button class="btn btn-icon btn-quiet" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
+            <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelvyxUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
           </span>
         </header>
         <main class="app-main">
           <div class="offline-banner" id="offlineBanner" role="status" hidden>
-            <span><strong>Serveur inaccessible.</strong> Vérifie Tailscale ou l’ordinateur qui héberge Helix.</span>
-            <button class="btn btn-small" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
+            <span><strong>Serveur inaccessible.</strong> Vérifie Tailscale ou l’ordinateur qui héberge Helvyx.</span>
+            <button class="btn btn-small" type="button" onclick="HelvyxUI.retryConnection(this)">Réessayer</button>
           </div>
-          <div class="page-main"><div class="page-view" id="pageView" tabindex="-1"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helix…</span></div></div></div>
+          <div class="page-main"><div class="page-view" id="pageView" tabindex="-1"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helvyx…</span></div></div></div>
         </main>
-        <button class="quick-fab" type="button" onclick="HelixUI.openTaskComposer()" aria-label="Nouvelle tâche" title="Nouvelle tâche">${icons.add}</button>
+        <button class="quick-fab" type="button" onclick="HelvyxUI.openTaskComposer()" aria-label="Nouvelle tâche" title="Nouvelle tâche">${icons.add}</button>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
           ${navButton("tasks", "Tâches", "tasks", "", "overdue")}
@@ -553,7 +553,7 @@
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
         <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
-        <div class="toast" id="helixToast" role="status" aria-live="polite" popover="manual"></div>
+        <div class="toast" id="helvyxToast" role="status" aria-live="polite" popover="manual"></div>
       </div>`;
 
     root.querySelectorAll("[data-view]").forEach((button) => {
@@ -948,31 +948,31 @@
       : '<span>Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
-        <button class="btn btn-small btn-complete" type="button" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
-        ${review ? `<button class="btn btn-small" type="button" onclick="HelixUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
-        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
+        <button class="btn btn-small btn-complete" type="button" onclick="HelvyxUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
+        ${review ? `<button class="btn btn-small" type="button" onclick="HelvyxUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
+        <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
         <details class="row-more"><summary aria-label="Plus d’actions pour « ${esc(task.title)} »">${icons.more}<span>Plus</span></summary>
           <div class="move-menu-list">
-            <button type="button" onclick="HelixUI.openTaskDetail(${id})">Modifier…</button>
-            <button type="button" class="task-dismiss" onclick="HelixUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helix, sans supprimer l’élément source">Retirer de Helix</button>
+            <button type="button" onclick="HelvyxUI.openTaskDetail(${id})">Modifier…</button>
+            <button type="button" class="task-dismiss" onclick="HelvyxUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helvyx, sans supprimer l’élément source">Retirer de Helvyx</button>
           </div>
         </details>
       </div>
       <div class="reschedule-form" id="reschedule-${prefix}-${id}" hidden>
-        <div class="snooze-row">${[["1h", "Dans 1 h"], ["evening", "Ce soir"], ["tomorrow", "Demain 8 h"], ["monday", "Lundi 8 h"]].map(([preset, label]) => `<button type="button" onclick="HelixUI.snoozeTask(${id},'${preset}',this,'${prefix}')">${label}</button>`).join("")}</div>
+        <div class="snooze-row">${[["1h", "Dans 1 h"], ["evening", "Ce soir"], ["tomorrow", "Demain 8 h"], ["monday", "Lundi 8 h"]].map(([preset, label]) => `<button type="button" onclick="HelvyxUI.snoozeTask(${id},'${preset}',this,'${prefix}')">${label}</button>`).join("")}</div>
         <label>Ou une date précise
         <input id="reschedule-date-${prefix}-${id}" type="datetime-local" value="${rescheduleDateValue(task.due_at)}">
         </label>
-        <button class="btn btn-primary btn-small" type="button" onclick="HelixUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
+        <button class="btn btn-primary btn-small" type="button" onclick="HelvyxUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
     return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
       ${review
         ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
-          ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
-          : `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelixUI.taskAction(${id},'reopen',this,'${prefix}')">${icons.check}</button>`}
+          ? `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelvyxUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}</button>`
+          : `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelvyxUI.taskAction(${id},'reopen',this,'${prefix}')">${icons.check}</button>`}
       <div class="task-copy">
-        <button class="task-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
+        <button class="task-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
         ${descriptionBlock(task.description, taskFallback(task), `task-${id}`)}
         <div class="task-meta">${taskTag(task)}${priorityTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}${checklistBadge(task)}</div>
         ${actions}
@@ -993,12 +993,12 @@
         <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}${event.module ? ` · Module ${esc(event.module)}` : ""}</div>
         ${event.note_excerpt ? `<div class="event-note"><span class="event-note-label">${esc(event.note_title || "Note liée")}</span><span>${esc(event.note_excerpt)}</span></div>` : ""}
       </div>
-      <button class="btn btn-small ${linked ? "btn-quiet" : ""}" type="button" ${linked ? "disabled" : `onclick="HelixUI.createTaskFromEvent(${Number(event.id)})"`}>${linked ? "Tâche liée" : "Créer une tâche"}</button>
+      <button class="btn btn-small ${linked ? "btn-quiet" : ""}" type="button" ${linked ? "disabled" : `onclick="HelvyxUI.createTaskFromEvent(${Number(event.id)})"`}>${linked ? "Tâche liée" : "Créer une tâche"}</button>
     </div>`;
   }
 
   function itemRow(item, compact = false) {
-    return `<article class="item-row" role="button" tabindex="0" onclick="HelixUI.openItem(${Number(item.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HelixUI.openItem(${Number(item.id)})}">
+    return `<article class="item-row" role="button" tabindex="0" onclick="HelvyxUI.openItem(${Number(item.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HelvyxUI.openItem(${Number(item.id)})}">
       <div class="item-copy">
         <div class="item-title">${esc(item.title)}</div>
         ${compact ? "" : `<div class="item-summary">${esc(item.summary || item.body_md || "Aucun aperçu disponible.").slice(0, 170)}</div>`}
@@ -1023,7 +1023,7 @@
 
   function syncStatusLine(errorCount, warningCount, latestSync) {
     if (errorCount) {
-      return { cls: "is-danger", html: `${plural(errorCount, "source en erreur", "sources en erreur")} · <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('settings')">Voir dans Réglages</button>` };
+      return { cls: "is-danger", html: `${plural(errorCount, "source en erreur", "sources en erreur")} · <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('settings')">Voir dans Réglages</button>` };
     }
     if (!latestSync) return { cls: "", html: "Pas encore de synchronisation" };
     if (warningCount) return { cls: "is-warn", html: `Synchro OK, avec avertissement · ${relativeAgo(latestSync)}` };
@@ -1105,9 +1105,9 @@
           <p><span class="today-date">${capitalize(formatDay(now))}</span> · Voici ce qui mérite ton attention.</p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
-          <button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
-          <button class="btn btn-quiet" type="button" onclick="HelixUI.openShutdown()">${icons.check}<span>Clore la journée</span></button>
+          <button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
+          <button class="btn" type="button" onclick="HelvyxUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
+          <button class="btn btn-quiet" type="button" onclick="HelvyxUI.openShutdown()">${icons.check}<span>Clore la journée</span></button>
         </div>
       </header>
       <nav class="overview-strip ${decideTotal + dueToday.length + todayEvents.length === 0 ? "is-empty" : ""}" aria-label="Résumé du jour">
@@ -1115,11 +1115,11 @@
           <span class="overview-label"><strong>À décider</strong><span>Dates passées</span></span>
           <span class="overview-value">${decideTotal}</span>
         </button>
-        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelixUI.openTasks('today')">
+        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelvyxUI.openTasks('today')">
           <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
           <span class="overview-value">${dueToday.length}</span>
         </button>
-        <button class="overview-cell" type="button" onclick="HelixUI.navigate('calendar')">
+        <button class="overview-cell" type="button" onclick="HelvyxUI.navigate('calendar')">
           <span class="overview-label"><strong>Agenda</strong><span>Événements du jour</span></span>
           <span class="overview-value">${todayEvents.length}</span>
         </button>
@@ -1156,13 +1156,13 @@
 
         <aside class="today-secondary">
           ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
-          ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
+          ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description sync-line ${syncLine.cls}">${syncLine.html}</p></div>
               <span class="status-pill ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : sourceWarnings.length ? "Avertissement" : "À jour"}</span>
             </header>
-            ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
+            ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelvyxUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
             ${sourceErrors.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-error">${esc(source.last_error_info?.message || source.last_error || "Échec de synchronisation")}</span></span></div>`).join("")}
             ${sourceWarnings.slice(0, 2).map((source) => `<div class="source-row"><span class="source-copy"><span class="source-name">${esc(source.name)}</span><span class="source-status is-warn">${esc(source.unreadable_note)}</span></span></div>`).join("")}
           </section>
@@ -1188,7 +1188,7 @@
           })()}
 
           <section class="panel" aria-labelledby="recentHeading">
-            <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
+            <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('inbox')">Tout voir</button></header>
             <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml("Rien de reçu pour l’instant.", "Les éléments de tes sources arrivent ici après une synchro.", "Voir les sources", () => navigate("settings"))}</div>
             <div class="stats-line"><span><strong>${Number(dashboard.totals.documents) || 0}</strong> ${Number(dashboard.totals.documents) > 1 ? "documents" : "document"}</span><span><strong>${Number(dashboard.totals.unread) || 0}</strong> ${Number(dashboard.totals.unread) > 1 ? "non lus" : "non lu"}</span></div>
           </section>
@@ -1210,7 +1210,7 @@
     return `<div class="decide-sub">
       <div class="decide-sub-head">
         <h3 class="decide-sub-title">Événements passés <span class="panel-count is-danger">${list.length}</span></h3>
-        ${list.length > 1 ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.archiveAllPastEvents(this)">Tout archiver</button>' : ""}
+        ${list.length > 1 ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.archiveAllPastEvents(this)">Tout archiver</button>' : ""}
       </div>
       <div class="list">${list.map(pastEventRow).join("")}</div>
     </div>`;
@@ -1235,9 +1235,9 @@
         <div class="event-meta"><time class="is-overdue" datetime="${esc(ended)}">Passé · ${esc(pastEventWhen(event))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
       </div>
       <div class="task-actions event-decide-actions">
-        <button class="btn btn-small" type="button" onclick="HelixUI.createTaskFromPastEvent(${id})">${icons.add}<span>Créer une tâche</span></button>
-        <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.decideEvent(${id},'archive',this)">Archiver</button>
-        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.decideEvent(${id},'trash',this)">Supprimer</button>
+        <button class="btn btn-small" type="button" onclick="HelvyxUI.createTaskFromPastEvent(${id})">${icons.add}<span>Créer une tâche</span></button>
+        <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.decideEvent(${id},'archive',this)">Archiver</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelvyxUI.decideEvent(${id},'trash',this)">Supprimer</button>
       </div>
     </article>`;
   }
@@ -1330,7 +1330,7 @@
       <p class="next-event-title">${esc(event.title)}</p>
       ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
       <p class="next-event-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")} · ${event.all_day ? "toute la journée" : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`}</p>
-      <div class="settings-actions"><button class="btn btn-small" type="button" onclick="HelixUI.openEventDialog(${Number(event.id)})">Détails</button><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></div>
+      <div class="settings-actions"><button class="btn btn-small" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">Détails</button><button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button></div>
     </section>`;
   }
 
@@ -1368,12 +1368,12 @@
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
     const nowLine = nowMinutes >= first * 60 && nowMinutes <= last * 60
       ? `<div class="tl-now" data-now-line data-first="${first}" style="top:${top(nowMinutes)}px"><span>${timeLabel(now)}</span></div>` : "";
-    const eventBlocks = placed.map(({ event, start, end, lane }) => `<button class="tl-event ${new Date(occEnd(event) || occStart(event)) < now ? "is-past" : ""}" type="button" style="--hue:${eventHue(event)};top:${top(start)}px;height:${Math.max(((end - start) / 60) * HOUR_PX - 4, 40)}px;left:calc(${(lane / laneCount) * 100}% + 2px);width:calc(${100 / laneCount}% - 4px)" onclick="HelixUI.openEventDialog(${Number(event.id)})">
+    const eventBlocks = placed.map(({ event, start, end, lane }) => `<button class="tl-event ${new Date(occEnd(event) || occStart(event)) < now ? "is-past" : ""}" type="button" style="--hue:${eventHue(event)};top:${top(start)}px;height:${Math.max(((end - start) / 60) * HOUR_PX - 4, 40)}px;left:calc(${(lane / laneCount) * 100}% + 2px);width:calc(${100 / laneCount}% - 4px)" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         <span class="tl-event-time">${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}</span>
         <span class="tl-event-title">${esc(event.title)}</span>
         ${event.location ? `<span class="tl-event-place">${esc(event.location)}</span>` : ""}
       </button>`).join("");
-    const taskMarks = timedTasks.map((task) => `<button class="tl-task" type="button" style="top:${top(minutesOf(task.due_at)) - 14}px" onclick="HelixUI.openTaskDetail(${Number(task.id)})">${icons.check}<span>${esc(task.title)}</span><time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time></button>`).join("");
+    const taskMarks = timedTasks.map((task) => `<button class="tl-task" type="button" style="top:${top(minutesOf(task.due_at)) - 14}px" onclick="HelvyxUI.openTaskDetail(${Number(task.id)})">${icons.check}<span>${esc(task.title)}</span><time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time></button>`).join("");
     // Phone: the same day as a vertical list, with the "now" marker between items.
     const rows = [
       ...timedEvents.map((event) => ({ at: new Date(occStart(event)), html: eventRow(event, linkedItems) })),
@@ -1413,7 +1413,7 @@
   }
 
   function taskRowAction(task) {
-    return `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir « ${esc(task.title)} » dans Tâches" onclick="HelixUI.openTask(${Number(task.id)})">Voir</button>`;
+    return `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir « ${esc(task.title)} » dans Tâches" onclick="HelvyxUI.openTask(${Number(task.id)})">Voir</button>`;
   }
 
   function openTasks(filter) {
@@ -1445,11 +1445,11 @@
   ];
 
   function readPref(key, fallback) {
-    try { return localStorage.getItem(`helix-${key}`) || fallback; } catch { return fallback; }
+    try { return localStorage.getItem(`helvyx-${key}`) || fallback; } catch { return fallback; }
   }
 
   function writePref(key, value) {
-    try { localStorage.setItem(`helix-${key}`, value); } catch { /* per-viewer convenience only */ }
+    try { localStorage.setItem(`helvyx-${key}`, value); } catch { /* per-viewer convenience only */ }
   }
 
   function startOfDay(offsetDays = 0) {
@@ -1574,15 +1574,15 @@
     return `<article class="task-card ${done ? "is-done" : ""} ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
       <div class="task-card-head">
         ${done
-          ? `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelixUI.taskAction(${id},'reopen',this,'list')">${icons.check}</button>`
-          : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelixUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
-        <button class="task-card-title" type="button" onclick="HelixUI.openTaskDetail(${id})">${esc(task.title)}</button>
+          ? `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelvyxUI.taskAction(${id},'reopen',this,'list')">${icons.check}</button>`
+          : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
+        <button class="task-card-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
       <div class="task-card-meta">${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
       ${cardLabels(task)}
       ${done ? "" : `<details class="move-menu">
         <summary title="Déplacer">${icons.more}<span class="visually-hidden">Déplacer « ${esc(task.title)} »</span></summary>
-        <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelixUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
+        <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelvyxUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
       </details>`}
     </article>`;
   }
@@ -1602,7 +1602,7 @@
         <label class="form-field compact-field"><span class="field-name">Priorité</span><select data-task-filter="priority">${option("", "Priorité", filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
         <label class="form-field compact-field"><span class="field-name">Catégorie</span><select data-task-filter="category">${option("", "Catégorie", filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
         ${caps.tags ? `<label class="form-field compact-field"><span class="field-name">Étiquette</span><select data-task-filter="tag">${option("", "Étiquette", filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
-        ${active ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.clearTaskFilters()">Effacer les filtres</button>' : ""}
+        ${active ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.clearTaskFilters()">Effacer les filtres</button>' : ""}
       </div>
       </details>
     </div>`;
@@ -1628,10 +1628,10 @@
     const mode = state.taskMode || readPref("task-mode", window.matchMedia("(min-width: 1100px)").matches ? "board" : "list");
     state.taskMode = mode;
     const actions = `<div class="segmented" role="group" aria-label="Affichage">
-        <button type="button" aria-pressed="${mode === "list"}" onclick="HelixUI.setTaskMode('list')">${icons.tasks}<span>Liste</span></button>
-        <button type="button" aria-pressed="${mode === "board"}" onclick="HelixUI.setTaskMode('board')">${icons.today}<span>Tableau</span></button>
+        <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setTaskMode('list')">${icons.tasks}<span>Liste</span></button>
+        <button type="button" aria-pressed="${mode === "board"}" onclick="HelvyxUI.setTaskMode('board')">${icons.today}<span>Tableau</span></button>
       </div>
-      <button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
+      <button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
     setTaskBadge(tasks);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Tâches", "Organise, priorise et déplace tes tâches. Une décision explicite quand une échéance est dépassée.", actions)}
@@ -1645,7 +1645,7 @@
             ["late", "Gardées en retard"],
             ["done", "Terminées"],
             ["dismissed", "Retirées"],
-          ].map(([key, label]) => `<button class="filter-tab" type="button" aria-pressed="${state.taskFilter === key}" onclick="HelixUI.setTaskFilter('${key}')">${label}<span> ${tasks.filter((task) => taskMatchesFilter(task, key) && taskPassesFilters(task)).length}</span></button>`).join("")}
+          ].map(([key, label]) => `<button class="filter-tab" type="button" aria-pressed="${state.taskFilter === key}" onclick="HelvyxUI.setTaskFilter('${key}')">${label}<span> ${tasks.filter((task) => taskMatchesFilter(task, key) && taskPassesFilters(task)).length}</span></button>`).join("")}
         </div>` : ""}
       </section>
       ${mode === "board" ? '<div class="task-board" id="taskBoard"></div>' : '<section class="panel"><div id="taskList" class="list"></div></section>'}`;
@@ -1814,9 +1814,9 @@
     if (!tasks.length) {
       const [title, hint, label, action] = {
         today: ["Rien d’autre prévu aujourd’hui.", "Les tâches avec une échéance aujourd’hui apparaissent ici.", "Voir toutes les tâches", () => setTaskFilter("active")],
-        review: ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture.", "Voir les tâches actives", () => setTaskFilter("active")],
+        review: ["Aucune échéance à décider.", "Si une date passe, Helvyx te demandera quoi faire à la prochaine ouverture.", "Voir les tâches actives", () => setTaskFilter("active")],
         done: ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille.", "Ouvrir la Corbeille", () => navigate("trash")],
-        dismissed: ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte.", "Ouvrir la Corbeille", () => navigate("trash")],
+        dismissed: ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte.", "Ouvrir la Corbeille", () => navigate("trash")],
       }[state.taskFilter] || ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète.", "Créer une tâche", () => openTaskComposer()];
       target.replaceChildren(emptyState(title, hint, label, action));
       return;
@@ -1834,7 +1834,7 @@
     complete: "Tâche terminée.",
     keep_overdue: "Tâche gardée dans « En retard ».",
     reschedule: "Nouvelle échéance enregistrée.",
-    dismiss: "Tâche retirée de Helix. La source n’a pas été modifiée.",
+    dismiss: "Tâche retirée de Helvyx. La source n’a pas été modifiée.",
     reopen: "Tâche rouverte.",
   };
   const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
@@ -1870,7 +1870,7 @@
       });
   }
 
-  const UNSENT_KEY = "helix-unsent-action";
+  const UNSENT_KEY = "helvyx-unsent-action";
   const ACTION_RESULT = { complete: "done", keep_overdue: "late", dismiss: "dismissed" };
 
   function storeUnsentAction(pending) {
@@ -2091,7 +2091,7 @@
           ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
         </div>
         <details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
-          ${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helix<small>La source reste intacte.</small></button>' : ""}
+          ${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helvyx<small>La source reste intacte.</small></button>' : ""}
           <button type="button" class="source-remove" data-sheet-action="delete">Mettre à la corbeille<small>Restaurable pendant 30 jours.</small></button>
         </div></details>
       </footer>
@@ -2734,7 +2734,7 @@
     if (!calendars.length) return "";
     const hidden = hiddenCalendars();
     return `<fieldset class="calendar-filters"><legend class="visually-hidden">Agendas affichés</legend>
-      <div class="calendar-filter-list"><span class="agenda-tasks-label" aria-hidden="true">Agendas</span>${calendars.map((calendar) => `<label class="calendar-filter" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelixUI.toggleCalendar(this)"><span class="category-dot" aria-hidden="true"></span><span>${esc(calendar.name)}</span></label>`).join("")}</div>
+      <div class="calendar-filter-list"><span class="agenda-tasks-label" aria-hidden="true">Agendas</span>${calendars.map((calendar) => `<label class="calendar-filter" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelvyxUI.toggleCalendar(this)"><span class="category-dot" aria-hidden="true"></span><span>${esc(calendar.name)}</span></label>`).join("")}</div>
     </fieldset>`;
   }
 
@@ -2808,7 +2808,7 @@
     const manual = event.editable === true || event.manual === true;
     const undecided = state.pastEventIds.has(Number(event.id));
     return `<article class="event-card ${event.hidden ? "is-hidden" : ""} ${undecided ? "is-overdue" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
-      <button class="event-card-main" type="button" onclick="HelixUI.openEventDialog(${Number(event.id)})">
+      <button class="event-card-main" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         <span class="event-card-time ${undecided ? "is-overdue" : ""}"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
         <span class="event-card-title">${esc(event.title)}</span>
         <span class="event-card-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${esc(event.location)}` : ""}</span>
@@ -2819,7 +2819,7 @@
   }
 
   function agendaTaskChip(task) {
-    return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "done" ? "is-done" : ""}" type="button" onclick="HelixUI.openTaskDetail(${Number(task.id)})">
+    return `<button class="agenda-task ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "done" ? "is-done" : ""}" type="button" onclick="HelvyxUI.openTaskDetail(${Number(task.id)})">
       ${icons.check}<span>${esc(task.title)}</span>${isOverdue(task) ? '<span class="visually-hidden"> (à décider)</span>' : ""}${task.due_at && !task.due_all_day ? `<time datetime="${esc(task.due_at)}">${timeLabel(task.due_at)}</time>` : ""}
     </button>`;
   }
@@ -2874,10 +2874,10 @@
     const fmt = (date, options) => new Intl.DateTimeFormat("fr-CH", options).format(date);
     const title = `Semaine du ${fmt(weekStart, { day: "numeric", month: "short" })} au ${fmt(addDays(weekStart, 6), { day: "numeric", month: "short" })}`;
     const actions = `<div class="segmented" role="group" aria-label="Affichage">
-        <button type="button" aria-pressed="${mode === "week"}" onclick="HelixUI.setAgendaMode('week')">${icons.calendar}<span>Semaine</span></button>
-        <button type="button" aria-pressed="${mode === "list"}" onclick="HelixUI.setAgendaMode('list')">${icons.tasks}<span>Liste</span></button>
+        <button type="button" aria-pressed="${mode === "week"}" onclick="HelvyxUI.setAgendaMode('week')">${icons.calendar}<span>Semaine</span></button>
+        <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setAgendaMode('list')">${icons.tasks}<span>Liste</span></button>
       </div>
-      ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
+      ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     const body = days.map(dayHtml).join("");
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
@@ -2885,12 +2885,12 @@
     page.innerHTML = `${pageHeader("Agenda", "Cours, rendez-vous et échéances de la semaine. Transforme un événement en tâche quand une action est nécessaire.", actions)}
       <div class="agenda-toolbar">
         <div class="agenda-nav">
-          <button class="btn btn-icon" type="button" onclick="HelixUI.shiftAgenda(-1)" aria-label="Semaine précédente">${icons.chevronLeft}<span>Semaine précédente</span></button>
-          <button class="btn btn-small" type="button" onclick="HelixUI.shiftAgenda(0)">Cette semaine</button>
-          <button class="btn btn-icon" type="button" onclick="HelixUI.shiftAgenda(1)" aria-label="Semaine suivante">${icons.chevronRight}<span>Semaine suivante</span></button>
+          <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(-1)" aria-label="Semaine précédente">${icons.chevronLeft}<span>Semaine précédente</span></button>
+          <button class="btn btn-small" type="button" onclick="HelvyxUI.shiftAgenda(0)">Cette semaine</button>
+          <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(1)" aria-label="Semaine suivante">${icons.chevronRight}<span>Semaine suivante</span></button>
         </div>
         <h2 class="agenda-title">${esc(title)}</h2>
-        ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
+        ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelvyxUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       ${calendarFilterBar(calendarFilters(events))}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
@@ -3117,9 +3117,9 @@
           <div class="prose doc-rendered" data-md>${esc(item.body_md || item.summary || "Pas de contenu détaillé.")}</div>
           ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
           ${detail.documents?.length ? `<h3 class="panel-title">Documents</h3>${detail.documents.map((document) => `<p><a href="/api/documents/${Number(document.id)}/file" target="_blank" rel="noreferrer">${esc(document.title)}</a> · ${Math.round(document.size / 1024)} Ko</p>`).join("")}` : ""}
-          ${detail.tasks?.length ? `<p class="panel-description">Une tâche est déjà liée à cet élément.</p>` : `<button class="btn btn-primary" type="button" onclick="HelixUI.createTaskFromItem(${Number(item.id)});this.closest('dialog').close();this.closest('dialog').remove()">${icons.add}<span>Créer une tâche depuis cet élément</span></button>`}
-          <button class="btn btn-quiet" type="button" onclick="HelixUI.markRead(${Number(item.id)},this)">Marquer comme lu</button>
-          <button class="btn btn-quiet" type="button" onclick="HelixUI.addNote(${Number(item.id)})">Ajouter une note</button>
+          ${detail.tasks?.length ? `<p class="panel-description">Une tâche est déjà liée à cet élément.</p>` : `<button class="btn btn-primary" type="button" onclick="HelvyxUI.createTaskFromItem(${Number(item.id)});this.closest('dialog').close();this.closest('dialog').remove()">${icons.add}<span>Créer une tâche depuis cet élément</span></button>`}
+          <button class="btn btn-quiet" type="button" onclick="HelvyxUI.markRead(${Number(item.id)},this)">Marquer comme lu</button>
+          <button class="btn btn-quiet" type="button" onclick="HelvyxUI.addNote(${Number(item.id)})">Ajouter une note</button>
         </div>
       </div>`;
       document.body.appendChild(dialog);
@@ -3173,7 +3173,7 @@
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     if (!data) {
       page.innerHTML = `${pageHeader("Corbeille", "Retrouve ce que tu as supprimé, archivé ou terminé.")}
-        <section class="panel"><div class="empty-state"><strong>La corbeille n’est pas disponible.</strong><p>Mets Helix à jour sur le serveur pour l’utiliser.</p></div></section>`;
+        <section class="panel"><div class="empty-state"><strong>La corbeille n’est pas disponible.</strong><p>Mets Helvyx à jour sur le serveur pour l’utiliser.</p></div></section>`;
       return;
     }
     const deleted = [
@@ -3551,7 +3551,7 @@
       : "";
     return `<article class="doc-card">
       <div class="doc-card-top"><span class="doc-kind ${meta.className}">${meta.label}</span><span class="doc-size">${formatBytes(doc.size)}</span></div>
-      <button class="doc-title-button" type="button" onclick="HelixUI.openDocument(${Number(doc.id)})">${esc(doc.title)}</button>
+      <button class="doc-title-button" type="button" onclick="HelvyxUI.openDocument(${Number(doc.id)})">${esc(doc.title)}</button>
       <p class="doc-desc">${esc(description)}</p>
       <div class="doc-tags">${moduleTag}${relatedTag}</div>
       <footer class="doc-card-foot"><span class="doc-date">${formatDate(doc.created_at, { dateOnly: true })}</span><a class="btn btn-small" href="/api/documents/${Number(doc.id)}/file" target="_blank" rel="noreferrer">${icons.documents}<span>Ouvrir</span></a></footer>
@@ -4410,7 +4410,7 @@
       <h3 class="settings-block-title">Rangement automatique</h3>
       <p class="settings-intro">Chaque réglage s’enregistre dès que tu le modifies.</p>
       ${rows}${hour}
-      ${settingsRow("Corbeille", "Retrouve ou supprime ce qui a été rangé.", `<button class="btn" type="button" onclick="HelixUI.navigate('trash')">Ouvrir la corbeille</button>`)}
+      ${settingsRow("Corbeille", "Retrouve ou supprime ce qui a été rangé.", `<button class="btn" type="button" onclick="HelvyxUI.navigate('trash')">Ouvrir la corbeille</button>`)}
       <p class="save-status" id="cleanupSaveStatus" role="status" aria-live="polite"></p>
     </div>`;
   }
@@ -4442,7 +4442,7 @@
     const start = readPref("start", "today");
     return `<p class="settings-intro">Ces choix valent pour cet appareil. Chaque réglage s’enregistre dès que tu le modifies.</p>
       <div class="settings-block" id="appearanceBlock">
-        ${settingsRow("Page de départ", "La page qui s’ouvre quand tu lances Helix.", `<select id="startView">${START_VIEWS.map(([id, label]) => `<option value="${id}" ${id === start ? "selected" : ""}>${label}</option>`).join("")}</select>`, { forId: "startView" })}
+        ${settingsRow("Page de départ", "La page qui s’ouvre quand tu lances Helvyx.", `<select id="startView">${START_VIEWS.map(([id, label]) => `<option value="${id}" ${id === start ? "selected" : ""}>${label}</option>`).join("")}</select>`, { forId: "startView" })}
         ${settingsRow("Réduire les animations", "Supprime les glissements et fondus. Déjà actif si ton appareil le demande.", `<label class="switch"><input id="reduceMotion" type="checkbox" ${readPref("reduce-motion", "0") === "1" ? "checked" : ""}><span class="visually-hidden">Réduire les animations</span></label>`)}
         <p class="save-status" id="appearanceSaveStatus" role="status" aria-live="polite"></p>
       </div>`;
@@ -4463,13 +4463,13 @@
 
   function aboutPane(config) {
     const update = config.update;
-    const docs = [["Installer et mettre à jour le serveur", "docs/SERVER.md"], ["Notifications ntfy", "docs/NTFY.md"], ["Utiliser Helix sur Android", "docs/ANDROID.md"], ["Accès à distance", "docs/REMOTE-ACCESS.md"]];
+    const docs = [["Installer et mettre à jour le serveur", "docs/SERVER.md"], ["Notifications ntfy", "docs/NTFY.md"], ["Utiliser Helvyx sur Android", "docs/ANDROID.md"], ["Accès à distance", "docs/REMOTE-ACCESS.md"]];
     return `${settingsGroup("Version", [
-      settingsRow("Helix", "La version de ce serveur.", `<span class="settings-value">${esc(config.version || "inconnue")}</span>`),
+      settingsRow("Helvyx", "La version de ce serveur.", `<span class="settings-value">${esc(config.version || "inconnue")}</span>`),
       settingsRow("Dernière vérification de mise à jour", update ? esc(update.message || "") : "Le serveur n’a pas encore vérifié les mises à jour.",
         update ? `<span class="settings-value">${esc(UPDATE_RESULTS[update.result] || update.result)} · ${esc(formatDate(update.at, { weekday: "short" }))}${update.version ? ` · ${esc(update.version)}` : ""}</span>` : `<span class="settings-value">Jamais</span>`),
     ].join(""))}
-    ${settingsGroup("Documentation (GitHub, compte requis)", `<ul class="about-links">${docs.map(([label, path]) => `<li><a href="https://github.com/helyx7/helix/blob/main/${path}" target="_blank" rel="noopener noreferrer">${label}</a></li>`).join("")}</ul>`)}`;
+    ${settingsGroup("Documentation (GitHub, compte requis)", `<ul class="about-links">${docs.map(([label, path]) => `<li><a href="https://github.com/helyx7/helvyx/blob/main/${path}" target="_blank" rel="noopener noreferrer">${label}</a></li>`).join("")}</ul>`)}`;
   }
 
   // One setting: name and short help on the left, its control on the right.
@@ -4589,14 +4589,14 @@
       sync: renderSourcesPanel(sources, syncSettings),
       agenda: settingsGroup("Abonnement au calendrier", `
           <div class="settings-row is-stacked"><div class="settings-copy"><label class="settings-label" for="calendarUrl">Lien du calendrier (ICS)</label><span class="settings-help" id="calendarHint">En lecture seule. Lien privé : il donne accès à ton agenda, ne le partage pas.</span></div>
-            <div class="settings-control"><input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"><button class="btn" type="button" onclick="HelixUI.copyCalendarUrl()">Copier le lien ICS</button></div></div>`)
-        + settingsGroup("Agendas", settingsRow("Couleur des agendas", "Choisie source par source.", `<button class="btn" type="button" onclick="HelixUI.showSettingsSection('sync')">Voir les sources</button>`))
+            <div class="settings-control"><input id="calendarUrl" readonly value="${esc(config.calendar_url)}" aria-describedby="calendarHint"><button class="btn" type="button" onclick="HelvyxUI.copyCalendarUrl()">Copier le lien ICS</button></div></div>`)
+        + settingsGroup("Agendas", settingsRow("Couleur des agendas", "Choisie source par source.", `<button class="btn" type="button" onclick="HelvyxUI.showSettingsSection('sync')">Voir les sources</button>`))
         + cleanupBlock(cleanup, typeof notifyStatus?.morning_hour === "number" ? notifyStatus.morning_hour : null),
       appearance: appearancePane(),
       about: aboutPane(config),
       account: settingsGroup("", [
-        settingsRow("Utilisateur", "Le compte connecté sur cet appareil.", `<span class="settings-value">${esc(state.user?.username || "Compte Helix")}</span>`),
-        settingsRow("Session", "Ferme la session sur cet appareil.", `<button class="btn" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`),
+        settingsRow("Utilisateur", "Le compte connecté sur cet appareil.", `<span class="settings-value">${esc(state.user?.username || "Compte Helvyx")}</span>`),
+        settingsRow("Session", "Ferme la session sur cet appareil.", `<button class="btn" type="button" onclick="HelvyxUI.logout()">Se déconnecter</button>`),
       ].join("")),
       status: healthPane(health, settings),
     };
@@ -4611,11 +4611,11 @@
           const [summary, alert] = summaries[id];
           // On the phone the section list is the menu: no section is current until one is open.
           const current = id === shown && (Boolean(state.settingsSection) || window.matchMedia("(min-width: 801px)").matches);
-          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${current}" onclick="HelixUI.showSettingsSection('${id}')"><span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
+          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${current}" onclick="HelvyxUI.showSettingsSection('${id}')"><span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
         }).join("")}</nav>
         <div class="settings-content">${SETTINGS_SECTIONS.map(([id, label]) => `
           <section class="settings-pane" data-section="${id}" aria-labelledby="settings-title-${id}" ${id === shown ? "" : "hidden"}>
-            <button type="button" class="btn btn-quiet settings-back" onclick="HelixUI.showSettingsSection(null)">Réglages</button>
+            <button type="button" class="btn btn-quiet settings-back" onclick="HelvyxUI.showSettingsSection(null)">Réglages</button>
             <h2 class="settings-title" id="settings-title-${id}" tabindex="-1">${label}</h2>
             ${panes[id]}
           </section>`).join("")}</div>
@@ -4683,8 +4683,8 @@
       <p class="settings-intro">Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
       <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
       <div class="settings-actions">
-        <button class="btn" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
-        ${sources.length ? `<button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
+        <button class="btn" type="button" onclick="HelvyxUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
+        ${sources.length ? `<button class="btn" type="button" onclick="HelvyxUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
       </div>
     </div>`;
   }
@@ -4753,14 +4753,14 @@
       if (!result.sources) {
         toast("Aucune source active à synchroniser.");
       } else if (result.status === "running") {
-        toast("Synchronisation en cours. Helix actualisera les données à la fin.");
+        toast("Synchronisation en cours. Helvyx actualisera les données à la fin.");
       } else {
         const t = result.totals || {};
         toast(`${result.sources} source${result.sources === 1 ? "" : "s"} : ${t.new || 0} nouveau${t.new === 1 ? "" : "x"}, ${t.updated || 0} mis à jour${t.errors ? `, ${t.errors} en erreur` : ""}.`);
       }
       await refresh({ quiet: true });
     } catch (failure) {
-      if (failure.status === 409) toast("Une synchronisation tourne déjà. Helix actualisera les données à la fin.");
+      if (failure.status === 409) toast("Une synchronisation tourne déjà. Helvyx actualisera les données à la fin.");
       else toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
       if (button) {
@@ -4811,7 +4811,7 @@
     const kind = { reminder: "Rappel", overdue: "Échéance dépassée", digest: "Résumé du jour", test: "Test" }[notice.kind] || "";
     const urgency = Number(notice.priority) >= 5 ? '<span class="tag is-error">Urgent</span>'
       : Number(notice.priority) === 4 ? '<span class="tag is-pending">Bientôt</span>' : "";
-    const open = notice.task_id ? `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir la tâche : ${esc(notice.title)}" onclick="HelixUI.openTask(${Number(notice.task_id)})">Voir la tâche</button>` : "";
+    const open = notice.task_id ? `<button class="btn btn-small btn-quiet" type="button" aria-label="Voir la tâche : ${esc(notice.title)}" onclick="HelvyxUI.openTask(${Number(notice.task_id)})">Voir la tâche</button>` : "";
     return `<div class="notice-row ${stateClass}">
       ${icons[icon]}
       <div class="notice-copy">
@@ -4837,7 +4837,7 @@
     const inQuiet = status.in_quiet_hours ? " · en cours" : "";
     const title = !configured ? "ntfy non configuré" : enabled ? "ntfy actif" : "ntfy en pause";
     const detail = !configured
-      ? "Lance <code>helix connect</code> sur le serveur pour relier ton téléphone."
+      ? "Lance <code>helvyx connect</code> sur le serveur pour relier ton téléphone."
       : [quiet ? quiet + inQuiet : "", status.lead_days ? `Rappels ${esc(String(status.lead_days).replaceAll(",", "/"))} j avant` : ""].filter(Boolean).join(" · ") || "Les rappels partent vers ton téléphone.";
     return `<div class="notify-status">
       <span class="source-dot ${!configured ? "is-off" : enabled ? (status.in_quiet_hours ? "is-warn" : "") : "is-warn"}" aria-hidden="true"></span>
@@ -4857,26 +4857,26 @@
       : notices.filter((notice) => notice.status === "pending" || notice.status === "scheduled").length;
     const list = shown.slice(0, limit).map((notice) => noticeRow(notice, { compact })).join("") || noticesEmptyState();
     return `<section class="panel" aria-labelledby="notifyHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="notifyHeading">${icons.bell}Rappels</h2><p class="panel-description">${pending ? `${pending} rappel${pending === 1 ? "" : "s"} programmé${pending === 1 ? "" : "s"}` : "Derniers rappels envoyés."}</p></div>${compact ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openSettings('notifications')">Réglages</button>` : ""}</header>
+      <header class="panel-header"><div><h2 class="panel-title" id="notifyHeading">${icons.bell}Rappels</h2><p class="panel-description">${pending ? `${pending} rappel${pending === 1 ? "" : "s"} programmé${pending === 1 ? "" : "s"}` : "Derniers rappels envoyés."}</p></div>${compact ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.openSettings('notifications')">Réglages</button>` : ""}</header>
       ${notifyStatusBlock(status)}
-      ${failed ? `<div class="notice-alert"><span class="source-dot is-error" aria-hidden="true"></span><span>${plural(failed, "envoi en échec", "envois en échec")}</span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openSettings('notifications')">Voir dans Réglages</button></div>` : ""}<div class="list">${list}</div>
+      ${failed ? `<div class="notice-alert"><span class="source-dot is-error" aria-hidden="true"></span><span>${plural(failed, "envoi en échec", "envois en échec")}</span><button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.openSettings('notifications')">Voir dans Réglages</button></div>` : ""}<div class="list">${list}</div>
     </section>`;
   }
 
   function noticesEmptyState() {
-    return `<div class="empty-state"><strong>Aucun rappel pour l’instant.</strong><p>Helix t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.</p></div>`;
+    return `<div class="empty-state"><strong>Aucun rappel pour l’instant.</strong><p>Helvyx t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.</p></div>`;
   }
 
   function notifySwitch(key, label, help, checked) {
-    return settingsRow(label, help, `<label class="switch"><input type="checkbox" role="switch" ${checked ? "checked" : ""} onchange="HelixUI.toggleNotify(this,'${key}')"><span class="visually-hidden">${label}</span></label>`);
+    return settingsRow(label, help, `<label class="switch"><input type="checkbox" role="switch" ${checked ? "checked" : ""} onchange="HelvyxUI.toggleNotify(this,'${key}')"><span class="visually-hidden">${label}</span></label>`);
   }
 
   function settingsNotifications(notices, status) {
     const configured = Boolean(status?.ntfy_configured);
     const channels = [
       configured && typeof status.ntfy_enabled === "boolean" ? notifySwitch("ntfy_enabled", "Rappels ntfy", "Les rappels partent vers ton téléphone.", status.ntfy_enabled) : "",
-      typeof status?.desktop === "boolean" ? notifySwitch("desktop", "Notifications du bureau", "Sur la machine qui héberge Helix.", status.desktop) : "",
-      settingsRow("Notification test", "Vérifie que les rappels arrivent.", `<button class="btn" type="button" onclick="HelixUI.testNotify(this)">${icons.bell}<span>Envoyer une notification test</span></button>`),
+      typeof status?.desktop === "boolean" ? notifySwitch("desktop", "Notifications du bureau", "Sur la machine qui héberge Helvyx.", status.desktop) : "",
+      settingsRow("Notification test", "Vérifie que les rappels arrivent.", `<button class="btn" type="button" onclick="HelvyxUI.testNotify(this)">${icons.bell}<span>Envoyer une notification test</span></button>`),
     ].join("");
     const recent = notices.slice(0, 3).map((notice) => noticeRow(notice)).join("") || noticesEmptyState();
     const older = notices.slice(3);
@@ -4899,7 +4899,7 @@
       ${settingsRow("Jours de rappel avant l’échéance", "De 0 à 60, séparés par des virgules (10 au maximum).", `<input id="leadDays" name="lead_days" inputmode="numeric" autocomplete="off" value="${esc(days)}" placeholder="7, 3, 1" aria-describedby="leadDaysHint">`, { forId: "leadDays", helpId: "leadDaysHint" })}
       ${settingsRow("Heures calmes : début", "Laisse les deux heures vides pour les désactiver.", time("quietStart", "quiet_start", status.quiet_start, 'aria-describedby="quietHint"'), { forId: "quietStart", helpId: "quietHint" })}
       ${settingsRow("Heures calmes : fin", "Aucune notification entre le début et la fin.", time("quietEnd", "quiet_end", status.quiet_end, 'aria-describedby="quietHint"'), { forId: "quietEnd" })}
-      ${typeof status.ntfy_actions === "boolean" ? notifySwitch("ntfy_actions", "Boutons dans la notification", "Terminer ou reporter sans ouvrir Helix.", status.ntfy_actions) : ""}
+      ${typeof status.ntfy_actions === "boolean" ? notifySwitch("ntfy_actions", "Boutons dans la notification", "Terminer ou reporter sans ouvrir Helvyx.", status.ntfy_actions) : ""}
       <div class="form-error" id="notifyFormError" role="alert"></div>
       <p class="save-status" id="notifySaveStatus" role="status" aria-live="polite"></p>
     </form>`;
@@ -5028,7 +5028,7 @@
       ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
       <button class="nav-link" type="button" data-shutdown>${icons.check}<span>Clore la journée</span></button>
-      <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`;
+      <button class="logout-button" type="button" onclick="HelvyxUI.logout()">Se déconnecter</button>`;
     dialog.querySelector("[data-shutdown]").addEventListener("click", () => { dialog.close(); openShutdown(); });
     dialog.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -5053,15 +5053,15 @@
     if (!page) return toast(failure.message);
     if (failure.offline) {
       page.innerHTML = `<section class="offline-inline">
-        <div class="offline-mark" aria-hidden="true">${icons.helix}</div>
+        <div class="offline-mark" aria-hidden="true">${icons.helvyx}</div>
         <h1>Connexion interrompue</h1>
-        <p>Le serveur Helix n’est plus joignable. Tes données restent sur l’hôte et ne sont pas remplacées par des copies périmées.</p>
+        <p>Le serveur Helvyx n’est plus joignable. Tes données restent sur l’hôte et ne sont pas remplacées par des copies périmées.</p>
         <p class="offline-note">Vérifie Tailscale sur ton téléphone et que le serveur est allumé.</p>
-        <button class="btn btn-primary" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
+        <button class="btn btn-primary" type="button" onclick="HelvyxUI.retryConnection(this)">Réessayer</button>
       </section>`;
       return;
     }
-    page.innerHTML = `<div class="error-state" role="alert"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelixUI.refresh()">Réessayer</button></div>`;
+    page.innerHTML = `<div class="error-state" role="alert"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelvyxUI.refresh()">Réessayer</button></div>`;
   }
 
   // Deep links from ntfy: /?task=<id> highlights a task on Today, /?view=<name> opens a view.
@@ -5125,7 +5125,7 @@
 
   function sourceSyncText(name, sync) {
     if (!sync) return `${name} : synchronisation lancée.`;
-    if (sync.status === "running") return `${name} : synchronisation en cours, Helix actualisera à la fin.`;
+    if (sync.status === "running") return `${name} : synchronisation en cours, Helvyx actualisera à la fin.`;
     if (sync.status === "queued") return `${name} : enregistrée, elle sera lue à la prochaine synchronisation.`;
     if (sync.status === "error") return `${name} : ${sync.error_info ? `${sync.error_info.message} ${sync.error_info.action}` : `échec — ${sync.error || "erreur inconnue"}`}`;
     const parts = [];
@@ -5152,9 +5152,9 @@
         ${calendarColorPicker(source)}
       </span>
       <span class="source-admin-actions">
-        <label class="switch" title="Inclure dans la synchro automatique"><input type="checkbox" role="switch" ${source.enabled ? "checked" : ""} onchange="HelixUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
-        <button class="btn btn-small" type="button" onclick="HelixUI.syncOne(${Number(source.id)},this)">Synchroniser</button>
-        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelixUI.removeSource(${Number(source.id)})">Retirer</button>
+        <label class="switch" title="Inclure dans la synchro automatique"><input type="checkbox" role="switch" ${source.enabled ? "checked" : ""} onchange="HelvyxUI.toggleSource(${Number(source.id)}, this)"><span>Active</span></label>
+        <button class="btn btn-small" type="button" onclick="HelvyxUI.syncOne(${Number(source.id)},this)">Synchroniser</button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelvyxUI.removeSource(${Number(source.id)})">Retirer</button>
       </span>
     </div>`;
   }
@@ -5164,7 +5164,7 @@
   function calendarColorPicker(source) {
     const id = Number(source.id);
     const current = nearestCalendarHue(source.color);
-    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? CALENDAR_HUES[0]}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelixUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
+    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? CALENDAR_HUES[0]}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelvyxUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
     return `<span class="calendar-colors" role="group" aria-label="Couleur de l’agenda ${esc(source.name)}">${swatch(null, "Automatique", "Auto")}${CALENDAR_HUES.map((hue) => swatch(hue, `Couleur ${CALENDAR_LABELS[hue]}`, "")).join("")}</span>`;
   }
 
@@ -5182,8 +5182,8 @@
 
   function sourcesEmptyState() {
     return `<div class="empty-state sources-empty"><strong>Aucune source : ajoute ton agenda Moodle ou Outlook.</strong>
-      <p>Helix lira tes échéances et événements, puis te les rappellera.</p>
-      <button class="btn btn-small empty-action" type="button" onclick="HelixUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button></div>`;
+      <p>Helvyx lira tes échéances et événements, puis te les rappellera.</p>
+      <button class="btn btn-small empty-action" type="button" onclick="HelvyxUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button></div>`;
   }
 
   async function openSourceDialog() {
@@ -5206,7 +5206,7 @@
     const folderOptions = (folders.folders || []).map((folder) =>
       `<option value="${esc(folder.path)}">${esc(folder.label)}</option>`).join("");
     dialog.innerHTML = `<form class="task-form source-form" id="sourceForm" novalidate>
-      <header class="task-form-head"><div><h2 id="sourceDialogTitle">Ajouter une source</h2><p>Helix la synchronise tout de suite, puis automatiquement.</p></div>
+      <header class="task-form-head"><div><h2 id="sourceDialogTitle">Ajouter une source</h2><p>Helvyx la synchronise tout de suite, puis automatiquement.</p></div>
         <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
       <fieldset class="source-kind" aria-label="Type de source">
         <label><input type="radio" name="kind" value="ics" checked><span><strong>Calendrier ICS</strong><small>Moodle, Outlook, Google…</small></span></label>
@@ -5225,13 +5225,13 @@
         <details class="source-help disclosure"><summary>Où trouver ce lien ?</summary>
           <p><strong>Moodle</strong> : Calendrier → « Exporter le calendrier » → choisis les événements et la période → « Obtenir l'URL du calendrier », puis copie le lien.</p>
           <p><strong>Outlook</strong> : Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier » → copie le lien <em>ICS</em>.</p>
-          <p>Ce lien est secret (il contient une clé d'accès) : Helix le garde sur le serveur et n'affiche ensuite que le nom du site.</p>
+          <p>Ce lien est secret (il contient une clé d'accès) : Helvyx le garde sur le serveur et n'affiche ensuite que le nom du site.</p>
         </details>
       </div>
       <div class="source-kind-local" hidden>
         ${folders.configured && folderOptions
           ? `<label class="form-field">Dossier<select name="path">${folderOptions}</select></label>`
-          : `<p class="settings-source-detail">Aucun dossier autorisé sur le serveur. Ajoute <code>[sources] local_roots = ["/chemin"]</code> dans <code>config.toml</code>, puis redémarre Helix.</p>`}
+          : `<p class="settings-source-detail">Aucun dossier autorisé sur le serveur. Ajoute <code>[sources] local_roots = ["/chemin"]</code> dans <code>config.toml</code>, puis redémarre Helvyx.</p>`}
       </div>
       <p class="form-error" role="alert" hidden></p>
       <div class="form-actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter et synchroniser</span></button></div>
@@ -5323,7 +5323,7 @@
     const count = Number(source?.items || 0);
     const ok = await confirmDialog({
       title: `Retirer « ${name} » ?`,
-      message: `Ses ${count} élément${count === 1 ? "" : "s"} importé${count === 1 ? "" : "s"} (événements, fichiers et tâches liées) seront supprimés de Helix. La source d'origine n'est pas touchée.`,
+      message: `Ses ${count} élément${count === 1 ? "" : "s"} importé${count === 1 ? "" : "s"} (événements, fichiers et tâches liées) seront supprimés de Helvyx. La source d'origine n'est pas touchée.`,
       confirmLabel: "Retirer la source",
     });
     if (!ok) return;
@@ -5360,7 +5360,7 @@
     return target && (target.isContentEditable || target.matches?.("input, textarea, select"));
   }
 
-  const PALETTE_RECENT_KEY = "helix-palette-recent";
+  const PALETTE_RECENT_KEY = "helvyx-palette-recent";
   const GO_KEYS = { j: "today", t: "tasks", a: "calendar", b: "inbox", d: "documents", n: "notes", s: "stats", c: "trash", r: "settings" };
   const GO_LABELS = [["j", "Aujourd’hui"], ["t", "Tâches"], ["a", "Agenda"], ["b", "Boîte de réception"], ["d", "Documents"], ["n", "Notes"], ["s", "Statistiques"], ["c", "Corbeille"], ["r", "Réglages"]];
   let chordDeadline = 0; // "g" was pressed: the next key picks a page within 1.5 s
@@ -5624,7 +5624,7 @@
     });
   }
 
-  window.HelixUI = {
+  window.HelvyxUI = {
     openShutdown,
     openSettings,
     showSettingsSection,
@@ -5684,7 +5684,7 @@
     const hadController = Boolean(navigator.serviceWorker.controller);
     if (hadController) {
       navigator.serviceWorker.addEventListener("controllerchange", () => {
-        const refreshKey = `helix-sw-reloaded:${PWA_CACHE_VERSION}`;
+        const refreshKey = `helvyx-sw-reloaded:${PWA_CACHE_VERSION}`;
         if (sessionStorage.getItem(refreshKey) === "1") return;
         sessionStorage.setItem(refreshKey, "1");
         location.reload();

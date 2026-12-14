@@ -8,10 +8,10 @@
 
 set -euo pipefail
 
-BIN="${HELIX_BIN:-$HOME/.local/bin/helix}"
+BIN="${HELVYX_BIN:-$HOME/.local/bin/helvyx}"
 NAME="${1:-admin}"
 FOLDER="${2:-}"
-CONF="${HELIX_CONFIG:-$HOME/.config/helix/config.toml}"
+CONF="${HELVYX_CONFIG:-$HOME/.config/helvyx/config.toml}"
 
 if [ ! -x "$BIN" ]; then
   echo "!! binaire introuvable : $BIN"
@@ -49,4 +49,4 @@ PORT=$(grep -E '^port *= *[0-9]+' "$CONF" 2>/dev/null | head -1 | tr -dc '0-9')
 PORT=${PORT:-8787}
 echo
 echo "Interface : http://127.0.0.1:$PORT"
-echo "Téléphone : helix connect"
+echo "Téléphone : helvyx connect"

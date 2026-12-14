@@ -6,8 +6,8 @@ use crate::tasks::{clean_title, resolve_due};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Query, State};
-use helix_core::inbox::INBOX_WHERE;
-use helix_core::models::Item;
+use helvyx_core::inbox::INBOX_WHERE;
+use helvyx_core::models::Item;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Connection;
@@ -37,7 +37,7 @@ pub async fn list(
     ))
     .fetch_all(&state.pool)
     .await?;
-    let (new, total) = helix_core::inbox::counts(&state.pool)
+    let (new, total) = helvyx_core::inbox::counts(&state.pool)
         .await
         .map_err(AppError::internal)?;
     let names: std::collections::HashMap<Option<i64>, String> = sources
@@ -59,7 +59,7 @@ pub async fn list(
         "sources": sources.iter().map(|(id, name, count, new)| json!({
             "id": id, "name": name, "count": count, "new": new
         })).collect::<Vec<_>>(),
-        "read_item_days": helix_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+        "read_item_days": helvyx_core::cleanup::load(&state.pool, &state.cfg.cleanup)
             .await
             .map_err(AppError::internal)?
             .read_item_days,

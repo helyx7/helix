@@ -1,7 +1,7 @@
 //! Subscribe to an iCalendar feed.
 //!
 //! Used for Moodle (calendar export URL), Outlook published calendars and any
-//! other `.ics` endpoint. The parser lives in `helix_core::ics`.
+//! other `.ics` endpoint. The parser lives in `helvyx_core::ics`.
 
 use anyhow::{Context, Result};
 
@@ -284,7 +284,7 @@ impl SourceFetcher for IcsFeed {
             }
         }
         let body = String::from_utf8_lossy(&bytes);
-        let parsed = helix_core::ics::parse(&body, self.tz);
+        let parsed = helvyx_core::ics::parse(&body, self.tz);
         // Without a UID an unreadable block may hide any event: nothing is removed then.
         let complete = parsed.rejected_without_uid == 0;
         let unreadable = parsed.rejected_uids.len() + parsed.rejected_without_uid;

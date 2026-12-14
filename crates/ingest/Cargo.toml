@@ -1,5 +1,5 @@
 [package]
-name = "helix-ingest"
+name = "helvyx-ingest"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,8 +7,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-helix-core = { path = "../core" }
-helix-notify = { path = "../notify" }
+helvyx-core = { path = "../core" }
+helvyx-notify = { path = "../notify" }
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

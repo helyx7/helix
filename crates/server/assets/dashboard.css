@@ -1,4 +1,4 @@
-/* Helix dashboard — design tokens first, components after.
+/* Helvyx dashboard — design tokens first, components after.
    Red/black identity, fixed shell, Today-first. No external fonts. */
 :root {
   color-scheme: dark;
@@ -139,7 +139,7 @@ html {
   min-width: 320px;
   height: 100%;
   overflow: hidden;
-  overscroll-behavior: none; /* no native browser pull-to-reload: Helix handles the gesture itself */
+  overscroll-behavior: none; /* no native browser pull-to-reload: Helvyx handles the gesture itself */
   background: var(--bg);
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
@@ -517,7 +517,7 @@ span.task-mark.is-decide { border-color: var(--danger-line); background: var(--d
 .tag.is-late, .tag.is-pending { border-color: var(--warn-line); background: var(--warn-fill); color: var(--warn-text); }
 .tag.is-done, .tag.is-good { border-color: var(--good-line); background: var(--good-fill); color: var(--good-text); }
 .task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
-/* Retirer de Helix is destructive-looking but reversible: danger text, pushed away from the decision buttons. */
+/* Retirer de Helvyx is destructive-looking but reversible: danger text, pushed away from the decision buttons. */
 .task-actions .task-dismiss { margin-inline-start: auto; color: var(--danger); }
 .task-actions .task-dismiss:hover { border-color: rgba(255, 133, 133, .35); background: rgba(255, 133, 133, .08); color: var(--danger); }
 .reschedule-form {

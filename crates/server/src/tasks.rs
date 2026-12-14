@@ -6,8 +6,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
-use helix_core::models::Task;
-use helix_core::recurrence::{Recurrence, to_utc};
+use helvyx_core::models::Task;
+use helvyx_core::recurrence::{Recurrence, to_utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -73,7 +73,7 @@ pub(crate) fn effective_recurrence(
     tz: Tz,
 ) -> Option<Recurrence> {
     let mut r: Recurrence = raw.and_then(|r| serde_json::from_str(r).ok())?;
-    if r.freq == helix_core::recurrence::Freq::Monthly && r.month_day.is_none() {
+    if r.freq == helvyx_core::recurrence::Freq::Monthly && r.month_day.is_none() {
         r.month_day = due_at
             .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
             .map(|d| d.with_timezone(&tz).day() as u8);
@@ -234,7 +234,7 @@ fn clean_recurrence(
     tz: Tz,
 ) -> Result<Option<String>, AppError> {
     let Some(mut r) = raw else { return Ok(None) };
-    if r.freq == helix_core::recurrence::Freq::Monthly && r.month_day.is_none() {
+    if r.freq == helvyx_core::recurrence::Freq::Monthly && r.month_day.is_none() {
         let day = due
             .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
             .map(|d| d.with_timezone(&tz).day() as u8)
@@ -350,7 +350,7 @@ pub(crate) struct RecentWindows {
 }
 
 async fn recent_windows(state: &AppState) -> Result<RecentWindows, AppError> {
-    let c = helix_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+    let c = helvyx_core::cleanup::load(&state.pool, &state.cfg.cleanup)
         .await
         .map_err(AppError::internal)?;
     Ok(RecentWindows {
@@ -750,8 +750,8 @@ pub async fn update(
         && let Some(Some((new_due, _))) = &due_change
         && let Some(mut rule) =
             effective_recurrence(current.recurrence.as_deref(), current.due_at.as_deref(), tz)
-        && rule.freq == helix_core::recurrence::Freq::Monthly
-        && rule.from == helix_core::recurrence::RecurFrom::Due
+        && rule.freq == helvyx_core::recurrence::Freq::Monthly
+        && rule.from == helvyx_core::recurrence::RecurFrom::Due
     {
         // The monthly anchor follows a new due date (31st → 15th).
         rule.month_day = DateTime::parse_from_rfc3339(new_due)

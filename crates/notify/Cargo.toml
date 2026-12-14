@@ -1,5 +1,5 @@
 [package]
-name = "helix-notify"
+name = "helvyx-notify"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-helix-core = { path = "../core" }
+helvyx-core = { path = "../core" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

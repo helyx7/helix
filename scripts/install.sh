@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or reinstall Helix. Idempotent.
+# Install or reinstall Helvyx. Idempotent.
 #
 #   ./scripts/install.sh          # user install (desktop, no sudo)
 #   ./scripts/install.sh system   # system install (Pi, needs sudo)
@@ -13,96 +13,96 @@ cd "$(dirname "$0")/.."
 MODE="${1:-user}"
 
 # Binaire déjà compilé (self-update.sh, sans droits) ou compilation ici.
-if [ -n "${HELIX_PREBUILT_BIN:-}" ]; then
-  built="$HELIX_PREBUILT_BIN"
+if [ -n "${HELVYX_PREBUILT_BIN:-}" ]; then
+  built="$HELVYX_PREBUILT_BIN"
 else
   echo "==> build (release)"
-  cargo build --release -p helix-cli
-  built=target/release/helix
+  cargo build --release -p helvyx-cli
+  built=target/release/helvyx
 fi
 
 if [ "$MODE" = "system" ]; then
-  BIN=/usr/local/bin/helix
-  DATA=/srv/helix
-  CONF=/srv/helix/config.toml
+  BIN=/usr/local/bin/helvyx
+  DATA=/srv/helvyx
+  CONF=/srv/helvyx/config.toml
   echo "==> install $BIN (sudo)"
   sudo install -Dm755 "$built" "$BIN"
-  if ! id helix >/dev/null 2>&1; then
-    sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helix
+  if ! id helvyx >/dev/null 2>&1; then
+    sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helvyx
   fi
   # Compte de compilation de la mise à jour automatique : aucun droit, son dossier
   # porte la toolchain, le cache cargo et le dossier de build (voir docs/SERVER.md).
-  if ! id helix-build >/dev/null 2>&1; then
-    sudo useradd --system --home /var/lib/helix-build --shell /usr/sbin/nologin helix-build
+  if ! id helvyx-build >/dev/null 2>&1; then
+    sudo useradd --system --home /var/lib/helvyx-build --shell /usr/sbin/nologin helvyx-build
   fi
-  sudo install -d -o helix-build -g helix-build -m 755 /var/lib/helix-build
-  # /srv/helix belongs to root: the hub may write data/ and config.toml, not replace
+  sudo install -d -o helvyx-build -g helvyx-build -m 755 /var/lib/helvyx-build
+  # /srv/helvyx belongs to root: the hub may write data/ and config.toml, not replace
   # the directory's contents (secrets, restic). Safe on an existing install: the
   # owner and mode of the parent are fixed, its contents are left alone.
   sudo install -d -o root -g root -m 755 "$DATA"
-  sudo install -d -o helix -g helix -m 750 "$DATA/data"
-  # The hub writes config.toml on first run; create it helix-owned so that works.
-  [ -e "$CONF" ] || sudo install -m600 -o helix -g helix /dev/null "$CONF"
-  # Secrets (#33): config.toml 640 helix, data/ 750, secrets/ root:helix 750 with root:helix 640 files.
+  sudo install -d -o helvyx -g helvyx -m 750 "$DATA/data"
+  # The hub writes config.toml on first run; create it helvyx-owned so that works.
+  [ -e "$CONF" ] || sudo install -m600 -o helvyx -g helvyx /dev/null "$CONF"
+  # Secrets (#33): config.toml 640 helvyx, data/ 750, secrets/ root:helvyx 750 with root:helvyx 640 files.
   # The hub reads them, it never writes there. Values are never printed.
-  sudo install -d -o root -g helix -m 750 "$DATA/secrets"
-  sudo chown helix:helix "$CONF" && sudo chmod 640 "$CONF"
+  sudo install -d -o root -g helvyx -m 750 "$DATA/secrets"
+  sudo chown helvyx:helvyx "$CONF" && sudo chmod 640 "$CONF"
   sudo chmod 750 "$DATA/data"
   for f in ntfy.env calendar.env; do
-    [ -e "$DATA/secrets/$f" ] && sudo chown root:helix "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
+    [ -e "$DATA/secrets/$f" ] && sudo chown root:helvyx "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
   done
   # Fail loudly if the hub user cannot read what it needs: a silent failure here
   # would only show up as a broken calendar feed or missing notifications later.
-  sudo runuser -u helix -- test -r "$CONF" || { echo "!! helix ne peut pas lire $CONF (droits à corriger)" >&2; exit 1; }
+  sudo runuser -u helvyx -- test -r "$CONF" || { echo "!! helvyx ne peut pas lire $CONF (droits à corriger)" >&2; exit 1; }
   for f in ntfy.env calendar.env; do
     [ -e "$DATA/secrets/$f" ] || continue
-    sudo runuser -u helix -- test -r "$DATA/secrets/$f" || { echo "!! helix ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
+    sudo runuser -u helvyx -- test -r "$DATA/secrets/$f" || { echo "!! helvyx ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
   done
-  sudo -u helix env HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
-  sudo install -m644 deploy/helix.service /etc/systemd/system/helix.service
-  sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helix/calendar-token.sh
-  sudo install -Dm755 scripts/backup.sh /usr/local/lib/helix/backup.sh
-  sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helix/self-update.sh
-  sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helix/backup-status.sh
-  sudo install -Dm755 scripts/offsite.sh /usr/local/lib/helix/offsite.sh
-  sudo install -Dm644 scripts/restic-env.sh /usr/local/lib/helix/restic-env.sh
-  sudo install -d -o root -g root -m 755 /etc/helix
-  sudo install -d -o root -g root -m 711 /var/lib/helix-backup
+  sudo -u helvyx env HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
+  sudo install -m644 deploy/helvyx.service /etc/systemd/system/helvyx.service
+  sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helvyx/calendar-token.sh
+  sudo install -Dm755 scripts/backup.sh /usr/local/lib/helvyx/backup.sh
+  sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helvyx/self-update.sh
+  sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helvyx/backup-status.sh
+  sudo install -Dm755 scripts/offsite.sh /usr/local/lib/helvyx/offsite.sh
+  sudo install -Dm644 scripts/restic-env.sh /usr/local/lib/helvyx/restic-env.sh
+  sudo install -d -o root -g root -m 755 /etc/helvyx
+  sudo install -d -o root -g root -m 711 /var/lib/helvyx-backup
   # Root-owned state of the automatic update; the hub only reads status.json in it.
-  sudo install -d -o root -g root -m 711 /var/lib/helix-update
-  sudo install -m644 deploy/helix-backup.service deploy/helix-offsite.service deploy/helix-backup.timer \
-    deploy/helix-update.service deploy/helix-update.timer deploy/helix-alert@.service \
+  sudo install -d -o root -g root -m 711 /var/lib/helvyx-update
+  sudo install -m644 deploy/helvyx-backup.service deploy/helvyx-offsite.service deploy/helvyx-backup.timer \
+    deploy/helvyx-update.service deploy/helvyx-update.timer deploy/helvyx-alert@.service \
     /etc/systemd/system/
   # Drop-in for the off-site unit (#38): ProtectSystem=strict makes the USB key
   # (mp0 bind) read-only in the unit namespace; restic needs to write there.
-  if [ -d deploy/helix-offsite.service.d ]; then
-    sudo install -d -m 755 /etc/systemd/system/helix-offsite.service.d
-    sudo install -m644 deploy/helix-offsite.service.d/*.conf /etc/systemd/system/helix-offsite.service.d/
+  if [ -d deploy/helvyx-offsite.service.d ]; then
+    sudo install -d -m 755 /etc/systemd/system/helvyx-offsite.service.d
+    sudo install -m644 deploy/helvyx-offsite.service.d/*.conf /etc/systemd/system/helvyx-offsite.service.d/
   fi
   sudo systemctl daemon-reload
-  sudo systemctl enable --now helix-backup.timer helix-update.timer
+  sudo systemctl enable --now helvyx-backup.timer helvyx-update.timer
   # enable --now does not restart a running service: after an update the old
   # binary would keep running. restart starts it, or replaces the old process.
-  sudo systemctl enable helix
-  sudo systemctl restart helix
-  echo "==> installed as a system service (helix.service)"
-  HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA/data" "$BIN" doctor || true
+  sudo systemctl enable helvyx
+  sudo systemctl restart helvyx
+  echo "==> installed as a system service (helvyx.service)"
+  HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA/data" "$BIN" doctor || true
   exit 0
 fi
 
-BIN="$HOME/.local/bin/helix"
-DATA="$HOME/.local/share/helix"
-CONF="$HOME/.config/helix/config.toml"
+BIN="$HOME/.local/bin/helvyx"
+DATA="$HOME/.local/share/helvyx"
+CONF="$HOME/.config/helvyx/config.toml"
 
 echo "==> install $BIN"
 install -Dm755 "$built" "$BIN"
-mkdir -p "$HOME/.config/helix" "$DATA"
+mkdir -p "$HOME/.config/helvyx" "$DATA"
 
 # First run writes config.toml (and its calendar token) and creates the database.
-HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA" "$BIN" doctor >/dev/null 2>&1 || true
+HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA" "$BIN" doctor >/dev/null 2>&1 || true
 
 # Stop a previous instance so the port preflight does not see ourselves.
-systemctl --user stop helix 2>/dev/null || true
+systemctl --user stop helvyx 2>/dev/null || true
 
 PORT=$(grep -E '^port *= *[0-9]+' "$CONF" 2>/dev/null | head -1 | tr -dc '0-9')
 PORT=${PORT:-8787}
@@ -120,27 +120,27 @@ echo "==> install user service"
 mkdir -p "$HOME/.config/systemd/user"
 # Escape sed replacement specials (& | \) in $HOME.
 esc=$(printf '%s' "$HOME" | sed 's/[&|\\]/\\&/g')
-sed "s|@HOME@|$esc|g" deploy/helix-user.service > "$HOME/.config/systemd/user/helix.service"
+sed "s|@HOME@|$esc|g" deploy/helvyx-user.service > "$HOME/.config/systemd/user/helvyx.service"
 systemctl --user daemon-reload
 # enable + restart (not enable --now), so a running old binary is replaced.
-systemctl --user enable helix
-systemctl --user restart helix
+systemctl --user enable helvyx
+systemctl --user restart helvyx
 
 sleep 1
-if systemctl --user is-active --quiet helix; then
-  echo "==> helix is running on http://127.0.0.1:$PORT"
+if systemctl --user is-active --quiet helvyx; then
+  echo "==> helvyx is running on http://127.0.0.1:$PORT"
 else
-  echo "!! service did not start, check: systemctl --user status helix"
+  echo "!! service did not start, check: systemctl --user status helvyx"
 fi
 
-HELIX_CONFIG="$CONF" HELIX_DATA_DIR="$DATA" "$BIN" doctor || true
+HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA" "$BIN" doctor || true
 
 cat <<'EOF'
 
 Next steps
   1. create the account:   ./scripts/first-run.sh [nom] [dossier]
-     ou seulement :        ~/.local/bin/helix user add <nom>
-  2. add a source:         ~/.local/bin/helix source kinds
-  3. connect a phone:      ~/.local/bin/helix connect
+     ou seulement :        ~/.local/bin/helvyx user add <nom>
+  2. add a source:         ~/.local/bin/helvyx source kinds
+  3. connect a phone:      ~/.local/bin/helvyx connect
   4. update later:         ./scripts/update.sh
 EOF

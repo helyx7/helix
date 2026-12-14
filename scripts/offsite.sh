@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Off-site copy (#38), run as root by helix-offsite.service after a good local backup.
+# Off-site copy (#38), run as root by helvyx-offsite.service after a good local backup.
 # restic reads RESTIC_REPOSITORY and RESTIC_PASSWORD (or RESTIC_PASSWORD_FILE) from
-# /etc/helix/restic.env, loaded here after restic-env.sh checks its owner and mode.
-# The helix user never gets these credentials, so a compromised hub cannot delete
+# /etc/helvyx/restic.env, loaded here after restic-env.sh checks its owner and mode.
+# The helvyx user never gets these credentials, so a compromised hub cannot delete
 # the off-site snapshots. Values are never printed.
 #
-#   ./scripts/offsite.sh      (the unit sets HELIX_DATA_DIR and HELIX_CONFIG)
+#   ./scripts/offsite.sh      (the unit sets HELVYX_DATA_DIR and HELVYX_CONFIG)
 set -euo pipefail
 
-RESTIC_ENV="${HELIX_RESTIC_ENV:-/etc/helix/restic.env}"
-DATA="${HELIX_DATA_DIR:-/srv/helix/data}"
-CONF="${HELIX_CONFIG:-/srv/helix/config.toml}"
-EXTRA="${HELIX_OFFSITE_EXTRA:-/srv/helix/davmail}"
+RESTIC_ENV="${HELVYX_RESTIC_ENV:-/etc/helvyx/restic.env}"
+DATA="${HELVYX_DATA_DIR:-/srv/helvyx/data}"
+CONF="${HELVYX_CONFIG:-/srv/helvyx/config.toml}"
+EXTRA="${HELVYX_OFFSITE_EXTRA:-/srv/helvyx/davmail}"
 # Tokens (ntfy.env, calendar.env). Only root's off-site copy takes them: they are
 # encrypted by restic, and the local backup (backup.sh) never includes them.
-SECRETS="${HELIX_SECRETS_DIR:-/srv/helix/secrets}"
+SECRETS="${HELVYX_SECRETS_DIR:-/srv/helvyx/secrets}"
 # The knowledge vault (course notes copied from the PC) and uploaded documents
-# live under /srv/helix too. The local backup does not take them; the off-site
+# live under /srv/helvyx too. The local backup does not take them; the off-site
 # copy is the only encrypted copy, so it must.
-VAULT="${HELIX_OFFSITE_VAULT:-/srv/helix/vault}"
-DOCUMENTS="${HELIX_OFFSITE_DOCUMENTS:-/srv/helix/data/documents}"
+VAULT="${HELVYX_OFFSITE_VAULT:-/srv/helvyx/vault}"
+DOCUMENTS="${HELVYX_OFFSITE_DOCUMENTS:-/srv/helvyx/data/documents}"
 
 . "$(dirname "$0")/restic-env.sh"
 rc=0
@@ -66,11 +66,11 @@ if [ -e "$VAULT" ] || [ -L "$VAULT" ]; then add_path "$VAULT"; fi
 if [ -e "$DOCUMENTS" ] || [ -L "$DOCUMENTS" ]; then add_path "$DOCUMENTS"; fi
 restic backup "${paths[@]}"
 # Retention deletes snapshots. With an append-only target (recommended, see
-# docs/SERVER.md) the writer cannot delete: set HELIX_OFFSITE_PRUNE=no in restic.env
+# docs/SERVER.md) the writer cannot delete: set HELVYX_OFFSITE_PRUNE=no in restic.env
 # and prune from an admin machine with other credentials.
-if [ "${HELIX_OFFSITE_PRUNE:-yes}" = yes ]; then
+if [ "${HELVYX_OFFSITE_PRUNE:-yes}" = yes ]; then
   restic forget --keep-daily 7 --keep-weekly 4 --prune
 else
-  echo "==> rétention non appliquée (HELIX_OFFSITE_PRUNE=no)"
+  echo "==> rétention non appliquée (HELVYX_OFFSITE_PRUNE=no)"
 fi
 echo "==> done: hors site"

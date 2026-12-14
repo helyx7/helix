@@ -603,7 +603,7 @@ mod tests {
         );
         let h = highlight(
             "yaml",
-            "name: helix\nitems:\n  - id: 1\n  - url: http://x/#a\n",
+            "name: helvyx\nitems:\n  - id: 1\n  - url: http://x/#a\n",
         )
         .unwrap();
         assert!(

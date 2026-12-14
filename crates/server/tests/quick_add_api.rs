@@ -1,7 +1,7 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
-use helix_core::{auth, config::Config};
-use helix_server::{build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{build_state, router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tower::ServiceExt;
@@ -10,7 +10,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("helix-quick-add-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("helvyx-quick-add-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         Self(path)

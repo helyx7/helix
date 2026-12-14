@@ -949,17 +949,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "helix-cli"
-version = "0.1.0"
+name = "helvyx-cli"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
  "chrono",
  "clap",
- "helix-core",
- "helix-ingest",
- "helix-notify",
- "helix-server",
+ "helvyx-core",
+ "helvyx-ingest",
+ "helvyx-notify",
+ "helvyx-server",
  "qrcode",
  "rpassword",
  "serde_json",
@@ -970,8 +970,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "helix-core"
-version = "0.1.0"
+name = "helvyx-core"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -992,15 +992,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "helix-ingest"
-version = "0.1.0"
+name = "helvyx-ingest"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
  "chrono-tz",
- "helix-core",
- "helix-notify",
+ "helvyx-core",
+ "helvyx-notify",
  "hex",
  "mime_guess",
  "reqwest",
@@ -1016,13 +1016,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "helix-notify"
-version = "0.1.0"
+name = "helvyx-notify"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
- "helix-core",
+ "helvyx-core",
  "reqwest",
  "serde",
  "serde_json",
@@ -1031,8 +1031,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "helix-server"
-version = "0.1.0"
+name = "helvyx-server"
+version = "0.0.1"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -1042,9 +1042,9 @@ dependencies = [
  "chrono-tz",
  "csv",
  "futures",
- "helix-core",
- "helix-ingest",
- "helix-notify",
+ "helvyx-core",
+ "helvyx-ingest",
+ "helvyx-notify",
  "http",
  "pulldown-cmark",
  "quick-xml",

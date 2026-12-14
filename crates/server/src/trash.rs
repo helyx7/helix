@@ -1,20 +1,20 @@
 //! Corbeille: deleted tasks and events, archived past events, tasks done
 //! more than a day ago. Everything can be restored; "delete for good" and the
-//! 30-day purge follow `helix_core::trash`.
+//! 30-day purge follow `helvyx_core::trash`.
 
 use crate::events::{EVENT_SELECT, EventView, enrich, series_view};
 use crate::tasks::{TASK_SELECT, TaskView, views};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, State};
-use helix_core::models::{Event, Item, Task};
-use helix_core::trash;
+use helvyx_core::models::{Event, Item, Task};
+use helvyx_core::trash;
 use serde_json::{Value, json};
 
 pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let pool = &state.pool;
     let tz = state.notifier.timezone();
-    let c = helix_core::cleanup::load(pool, &state.cfg.cleanup)
+    let c = helvyx_core::cleanup::load(pool, &state.cfg.cleanup)
         .await
         .map_err(AppError::internal)?;
     let done_hours = c.done_task_days * 24;

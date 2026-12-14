@@ -19,19 +19,19 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
-use helix_core::auth;
-use helix_core::config::Config;
-use helix_core::config::NotificationSettingsPatch;
-use helix_core::db;
-use helix_core::models::{
+use helvyx_core::auth;
+use helvyx_core::config::Config;
+use helvyx_core::config::NotificationSettingsPatch;
+use helvyx_core::db;
+use helvyx_core::models::{
     Annotation, Category, CountRow, Dashboard, DayRow, Document, Event, Item, Note, Notification,
     Source, SyncRun, Task, Totals, User,
 };
-use helix_core::notifications;
-use helix_core::schedule;
-use helix_ingest::Engine;
-use helix_ingest::manage::{self, SourceError, SourceView};
-use helix_notify::Notifier;
+use helvyx_core::notifications;
+use helvyx_core::schedule;
+use helvyx_ingest::Engine;
+use helvyx_ingest::manage::{self, SourceError, SourceView};
+use helvyx_notify::Notifier;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -209,11 +209,11 @@ fn session_cookie(cfg: &Config, token: &str) -> String {
     } else {
         ""
     };
-    format!("helix_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}")
+    format!("helvyx_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}")
 }
 
 fn clear_cookie() -> String {
-    "helix_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0".into()
+    "helvyx_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0".into()
 }
 
 /// Request path as it may appear in logs: the calendar token of `/cal/<token>/…`
@@ -239,11 +239,15 @@ pub fn router(state: AppState) -> Router {
         .route("/icon-192.png", get(icon_192))
         .route("/icon-512.png", get(icon_512))
         .route("/icon-maskable-512.png", get(icon_maskable))
-        .route("/apple-touch-icon.png", get(apple_touch_icon))
+        .route("/apple-touch-180.png", get(apple_touch_icon))
+        .route("/favicon.svg", get(favicon_svg))
+        .route("/favicon.ico", get(favicon_ico))
+        .route("/favicon-16.png", get(favicon_16))
+        .route("/favicon-32.png", get(favicon_32))
         .route("/api/login", post(login))
         // Token-authenticated like the ICS feed: single-use ntfy buttons.
         .route("/api/notifications/action", post(notification_action))
-        .route("/cal/{token}/helix.ics", get(calendar_feed));
+        .route("/cal/{token}/helvyx.ics", get(calendar_feed));
 
     let protected = Router::new()
         .route("/api/me", get(me))
@@ -345,7 +349,7 @@ async fn auth_mw(
     mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let session = match cookie(req.headers(), "helix_session") {
+    let session = match cookie(req.headers(), "helvyx_session") {
         Some(t) => auth::user_for_session(&state.pool, &t).await?,
         None => None,
     };
@@ -382,7 +386,7 @@ async fn auth_mw(
 }
 
 async fn healthz() -> Json<Value> {
-    Json(json!({ "ok": true, "service": "helix" }))
+    Json(json!({ "ok": true, "service": "helvyx" }))
 }
 
 async fn index() -> Response {
@@ -461,7 +465,37 @@ async fn icon_maskable() -> Response {
 }
 
 async fn apple_touch_icon() -> Response {
-    png(include_bytes!("../assets/apple-touch-icon.png"))
+    png(include_bytes!("../assets/apple-touch-180.png"))
+}
+
+async fn favicon_svg() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        include_str!("../assets/favicon.svg"),
+    )
+        .into_response()
+}
+
+async fn favicon_ico() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        include_bytes!("../assets/favicon.ico").as_slice(),
+    )
+        .into_response()
+}
+
+async fn favicon_16() -> Response {
+    png(include_bytes!("../assets/favicon-16.png"))
+}
+
+async fn favicon_32() -> Response {
+    png(include_bytes!("../assets/favicon-32.png"))
 }
 
 #[derive(Deserialize)]
@@ -491,7 +525,7 @@ async fn login(
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(token) = cookie(&headers, "helix_session") {
+    if let Some(token) = cookie(&headers, "helvyx_session") {
         let _ = auth::delete_session(&state.pool, &token).await;
     }
     (
@@ -513,10 +547,11 @@ async fn config_info(
         "base_url": state.cfg.server.base_url,
         "timezone": state.cfg.calendar.timezone,
         // « À propos » (#27): version of this binary and the last automatic update run.
-        "version": helix_core::BUILD_VERSION,
-        "update": helix_core::health::read_update_status(&state.cfg.update.status_file),
+        "version": helvyx_core::app_version(),
+        "build": helvyx_core::BUILD_VERSION,
+        "update": helvyx_core::health::read_update_status(&state.cfg.update.status_file),
         "ntfy_configured": state.notifier.ntfy_configured(),
-        "sync_interval_minutes": helix_core::schedule::load_settings(&state.pool, &state.cfg.sync)
+        "sync_interval_minutes": helvyx_core::schedule::load_settings(&state.pool, &state.cfg.sync)
             .await
             .map(|s| s.interval_minutes)
             .unwrap_or(state.cfg.sync.interval_minutes),
@@ -524,7 +559,7 @@ async fn config_info(
     // The feed URL carries the calendar token: the people's own dashboard only, never an agent.
     if agent.is_none() {
         config["calendar_url"] = json!(format!(
-            "{}/cal/{}/helix.ics",
+            "{}/cal/{}/helvyx.ics",
             state.cfg.server.base_url.trim_end_matches('/'),
             state.cfg.calendar.token
         ));
@@ -533,7 +568,7 @@ async fn config_info(
 }
 
 /// Auto-setup of ntfy: the Settings page calls this to generate a
-/// `helix-<hex>` topic when none is configured, then saves it to the config
+/// `helvyx-<hex>` topic when none is configured, then saves it to the config
 /// file so the server sends push notifications on the next start.
 async fn save_ntfy_topic(
     State(_state): State<AppState>,
@@ -552,11 +587,11 @@ async fn save_ntfy_topic(
         .and_then(|text| toml::from_str::<Config>(&text).ok())
         .unwrap_or_default();
     // Keep the existing topic when there is one so re-runs are idempotent;
-    // otherwise generate a long, unpredictable one (like `helix connect`).
+    // otherwise generate a long, unpredictable one (like `helvyx connect`).
     let topic = requested.unwrap_or_else(|| {
         let existing = file_cfg.notifications.ntfy_topic.trim().to_owned();
         if existing.is_empty() {
-            format!("helix-{}", helix_core::config::random_hex(12))
+            format!("helvyx-{}", helvyx_core::config::random_hex(12))
         } else {
             existing
         }
@@ -585,9 +620,9 @@ async fn save_ntfy_topic(
 
 async fn readiness_report(
     State(state): State<AppState>,
-) -> Result<Json<helix_core::readiness::Readiness>, AppError> {
+) -> Result<Json<helvyx_core::readiness::Readiness>, AppError> {
     Ok(Json(
-        helix_core::readiness::check(&state.cfg, &state.pool).await,
+        helvyx_core::readiness::check(&state.cfg, &state.pool).await,
     ))
 }
 
@@ -601,7 +636,7 @@ struct HealthQuery {
 async fn health_report(
     State(state): State<AppState>,
     Query(q): Query<HealthQuery>,
-) -> Result<Json<helix_core::health::Health>, AppError> {
+) -> Result<Json<helvyx_core::health::Health>, AppError> {
     let report = if q.refresh.as_deref() == Some("1") {
         state.engine.health_report_refresh().await
     } else {
@@ -634,7 +669,7 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
-    (totals.past_events, totals.trash) = helix_core::trash::counts(&state.pool)
+    (totals.past_events, totals.trash) = helvyx_core::trash::counts(&state.pool)
         .await
         .map_err(AppError::internal)?;
 
@@ -710,7 +745,7 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     value["past_events"] = json!(past_events);
     value["trash"] = json!(trash_count);
     value["inbox"] = json!(
-        helix_core::inbox::counts(&state.pool)
+        helvyx_core::inbox::counts(&state.pool)
             .await
             .map_err(AppError::internal)?
             .0
@@ -727,11 +762,11 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     Ok(Json(value))
 }
 
-/// Statistiques: aggregates of the existing tables (see `helix_core::stats`).
-async fn stats(State(state): State<AppState>) -> Result<Json<helix_core::stats::Stats>, AppError> {
+/// Statistiques: aggregates of the existing tables (see `helvyx_core::stats`).
+async fn stats(State(state): State<AppState>) -> Result<Json<helvyx_core::stats::Stats>, AppError> {
     let tz = state.notifier.timezone();
     let module_of = |title: &str| state.enrichment.library().event(title, None).module_label;
-    let stats = helix_core::stats::compute(&state.pool, tz, Utc::now(), &module_of)
+    let stats = helvyx_core::stats::compute(&state.pool, tz, Utc::now(), &module_of)
         .await
         .map_err(AppError::internal)?;
     Ok(Json(stats))
@@ -1238,18 +1273,18 @@ impl From<SourceError> for AppError {
 /// Longest time a web request waits for a sync before answering "running".
 const SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
 
-fn outcome_json(o: &helix_ingest::SyncOutcome) -> Value {
+fn outcome_json(o: &helvyx_ingest::SyncOutcome) -> Value {
     json!({
         "status": if o.error.is_some() { "error" } else { "ok" },
         "new": o.new,
         "updated": o.updated,
         "skipped": o.skipped,
         "failed": o.failed,
-        "error": o.error.as_deref().map(helix_ingest::manage::mask_urls),
+        "error": o.error.as_deref().map(helvyx_ingest::manage::mask_urls),
         "error_info": o
             .error
             .as_deref()
-            .map(|e| helix_core::syncerr::explain(&helix_ingest::manage::mask_urls(e))),
+            .map(|e| helvyx_core::syncerr::explain(&helvyx_ingest::manage::mask_urls(e))),
     })
 }
 
@@ -1593,8 +1628,8 @@ async fn list_notifications(
 }
 
 async fn test_notification(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let notice = helix_ingest::test_notice(&state.cfg.server.base_url);
-    match helix_ingest::send_now(&state.pool, &state.notifier, "test", &notice).await {
+    let notice = helvyx_ingest::test_notice(&state.cfg.server.base_url);
+    match helvyx_ingest::send_now(&state.pool, &state.notifier, "test", &notice).await {
         Ok((id, delivery)) => {
             let _ = state.tx.send("refresh".into());
             Ok(Json(
@@ -1681,8 +1716,8 @@ fn postponed_due(due: Option<&str>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> Da
 /// gap) moves one hour later; 24 h is the last-resort fallback.
 fn add_local_day(at: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
     let local = at.with_timezone(&tz).naive_local() + Duration::days(1);
-    helix_notify::local_to_utc(tz, local)
-        .or_else(|| helix_notify::local_to_utc(tz, local + Duration::hours(1)))
+    helvyx_notify::local_to_utc(tz, local)
+        .or_else(|| helvyx_notify::local_to_utc(tz, local + Duration::hours(1)))
         .unwrap_or(at + Duration::days(1))
 }
 
@@ -1703,7 +1738,7 @@ async fn notification_action(
     else {
         return Err(AppError {
             status: StatusCode::FORBIDDEN,
-            message: "lien expiré ou déjà utilisé : ouvre Helix".into(),
+            message: "lien expiré ou déjà utilisé : ouvre Helvyx".into(),
         });
     };
     let task: Option<Task> = sqlx::query_as(&format!("{} WHERE id = ?", tasks::TASK_SELECT))
@@ -1747,7 +1782,7 @@ async fn notification_action(
 
 /// Cleanup delays (#54): effective values, plus the config.toml defaults.
 async fn defaults_json(state: &AppState) -> Result<Value, AppError> {
-    let effective = helix_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+    let effective = helvyx_core::cleanup::load(&state.pool, &state.cfg.cleanup)
         .await
         .map_err(AppError::internal)?;
     let mut out = effective.to_json();
@@ -1767,7 +1802,7 @@ async fn put_defaults(
 ) -> Result<Json<Value>, AppError> {
     let mut changes: Vec<(String, Option<i64>)> = Vec::with_capacity(body.len());
     for (key, value) in body {
-        if !helix_core::cleanup::KEYS.contains(&key.as_str()) {
+        if !helvyx_core::cleanup::KEYS.contains(&key.as_str()) {
             return Err(AppError::bad(format!("réglage inconnu : {key}")));
         }
         if value.is_null() {
@@ -1777,10 +1812,10 @@ async fn put_defaults(
         let days = value
             .as_i64()
             .ok_or_else(|| AppError::bad("le délai doit être un nombre entier de jours"))?;
-        helix_core::cleanup::CleanupSettings::check(&key, days).map_err(AppError::bad)?;
+        helvyx_core::cleanup::CleanupSettings::check(&key, days).map_err(AppError::bad)?;
         changes.push((key, Some(days)));
     }
-    helix_core::cleanup::apply_changes(&state.pool, &changes)
+    helvyx_core::cleanup::apply_changes(&state.pool, &changes)
         .await
         .map_err(AppError::internal)?;
     let _ = state.tx.send("refresh".into());
@@ -1810,7 +1845,7 @@ async fn put_settings(
             let minutes = v.as_i64().ok_or_else(|| {
                 AppError::bad("la fréquence de synchro doit être un nombre entier de minutes")
             })?;
-            json!(helix_core::config::clamp_sync_interval(minutes))
+            json!(helvyx_core::config::clamp_sync_interval(minutes))
         } else {
             v
         };
@@ -1873,7 +1908,7 @@ async fn calendar_feed(
     let live: std::collections::HashSet<String> = rows.iter().map(|e| e.uid.clone()).collect();
     let mut events = Vec::new();
     for e in rows {
-        let (master, moved) = helix_core::ics::split_moved_uid(&e.uid);
+        let (master, moved) = helvyx_core::ics::split_moved_uid(&e.uid);
         if moved.is_some() && !live.contains(master) {
             continue;
         }
@@ -1884,8 +1919,8 @@ async fn calendar_feed(
             .end_at
             .as_deref()
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
-        let excluded = helix_core::recurrence::parse_exdates(e.exdates.as_deref());
-        events.push(helix_core::ics::IcsEvent {
+        let excluded = helvyx_core::recurrence::parse_exdates(e.exdates.as_deref());
+        events.push(helvyx_core::ics::IcsEvent {
             uid: e.uid,
             title: e.title,
             description: e.description,
@@ -1902,7 +1937,7 @@ async fn calendar_feed(
             exdate_days: excluded.days,
         });
     }
-    let body = helix_core::ics::calendar("Helix", &events, state.notifier.timezone());
+    let body = helvyx_core::ics::calendar("Helvyx", &events, state.notifier.timezone());
     Ok((
         [(header::CONTENT_TYPE, "text/calendar; charset=utf-8")],
         body,
@@ -1965,10 +2000,10 @@ mod tests {
 
     #[test]
     fn logged_paths_hide_the_calendar_token() {
-        assert_eq!(log_path("/cal/s3cr3t/helix.ics"), "/cal/***/helix.ics");
+        assert_eq!(log_path("/cal/s3cr3t/helvyx.ics"), "/cal/***/helvyx.ics");
         assert_eq!(log_path("/cal/s3cr3t"), "/cal/***");
         assert_eq!(log_path("/api/items"), "/api/items");
-        assert!(!log_path("/cal/s3cr3t/helix.ics").contains("s3cr3t"));
+        assert!(!log_path("/cal/s3cr3t/helvyx.ics").contains("s3cr3t"));
     }
 
     #[test]

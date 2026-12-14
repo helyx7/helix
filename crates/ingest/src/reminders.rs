@@ -8,11 +8,11 @@
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
-use helix_core::config::parse_hhmm;
-use helix_core::notifications::{
+use helvyx_core::config::parse_hhmm;
+use helvyx_core::notifications::{
     self as store, ACTION_COMPLETE, ACTION_SNOOZE_HOUR, ACTION_SNOOZE_TOMORROW,
 };
-use helix_notify::{Action, Delivery, Notice, Notifier, local_to_utc, public_text};
+use helvyx_notify::{Action, Delivery, Notice, Notifier, local_to_utc, public_text};
 use sqlx::SqlitePool;
 
 /// Failed sends are retried this many times in total, then marked `failed`.
@@ -39,7 +39,7 @@ type SnoozedRow = (
 /// A task due soon: id, item id, title, due, description, all-day flag.
 type DueRow = (i64, Option<i64>, String, String, Option<String>, i64);
 /// The task's own description, else its item body; '' (cleared) gives NULL.
-/// Same rule as the API (`TASK_SELECT` in helix-server).
+/// Same rule as the API (`TASK_SELECT` in helvyx-server).
 const TASK_DESCRIPTION_SQL: &str = "CASE WHEN tasks.description IS NULL
     THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
     ELSE NULLIF(tasks.description, '') END";
@@ -345,12 +345,12 @@ pub async fn skip_new_task_reminders(
 pub async fn enqueue_health_alerts(
     pool: &SqlitePool,
     base_url: &str,
-    problems: &[helix_core::health::Problem],
+    problems: &[helvyx_core::health::Problem],
     now: DateTime<Utc>,
 ) -> Result<usize> {
-    use helix_core::health::Level;
+    use helvyx_core::health::Level;
     // Readiness problems (`readiness:*`) show in the UI only: no push for them.
-    let errors: Vec<&helix_core::health::Problem> = problems
+    let errors: Vec<&helvyx_core::health::Problem> = problems
         .iter()
         .filter(|p| p.level == Level::Error && !p.id.starts_with("readiness:"))
         .collect();
@@ -397,7 +397,7 @@ pub async fn enqueue_health_alerts(
              (kind, title, body, channel, priority, tags, click, dedupe_key, status)
              VALUES ('health', ?, ?, 'ntfy', 4, 'warning', ?, ?, 'pending')",
         )
-        .bind(format!("Helix : {}", public_text(&problem.title, 200)))
+        .bind(format!("Helvyx : {}", public_text(&problem.title, 200)))
         .bind(format!(
             "{}\n{}",
             public_text(&problem.detail, 300),
@@ -479,7 +479,7 @@ pub fn todays_all_day_occurrences(
     ) else {
         return Vec::new();
     };
-    let starts = match rrule.map(|r| helix_core::recurrence::RRule::parse(r, tz)) {
+    let starts = match rrule.map(|r| helvyx_core::recurrence::RRule::parse(r, tz)) {
         Some(Ok(rule)) => rule.occurrences(
             start,
             Duration::zero(),
@@ -491,11 +491,11 @@ pub fn todays_all_day_occurrences(
         Some(Err(_)) => Vec::new(),
         None => vec![start],
     };
-    let excluded = helix_core::recurrence::parse_exdates(exdates);
+    let excluded = helvyx_core::recurrence::parse_exdates(exdates);
     starts
         .into_iter()
         .filter(|s| s.with_timezone(&tz).date_naive() == today)
-        .filter(|s| !helix_core::recurrence::is_excluded(*s, true, &excluded, tz))
+        .filter(|s| !helvyx_core::recurrence::is_excluded(*s, true, &excluded, tz))
         .collect()
 }
 
@@ -701,7 +701,7 @@ async fn notice_for_row(
     notice = notice.click(click.clone());
 
     // ntfy shows 3 buttons max. Task pushes: Terminer, +1 h, Demain 8h (the
-    // notification itself opens Helix). Others: Ouvrir.
+    // notification itself opens Helvyx). Others: Ouvrir.
     let task_kind = matches!(row.kind.as_str(), "reminder" | "overdue");
     let mut task_buttons = false;
     if let (true, Some(task_id)) = (task_kind, row.task_id)
@@ -879,7 +879,7 @@ async fn mark_sent(pool: &SqlitePool, id: i64, delivery: &Delivery) -> Result<()
 }
 
 /// Send a notice right now (ignores quiet hours) and record it in the
-/// history. Used by the test button and `helix notify test|digest`.
+/// history. Used by the test button and `helvyx notify test|digest`.
 pub async fn send_now(
     pool: &SqlitePool,
     notifier: &Notifier,
@@ -917,8 +917,8 @@ pub async fn send_now(
 pub fn test_notice(base_url: &str) -> Notice {
     let base = base_url.trim_end_matches('/');
     Notice::new(
-        "Helix : notification de test",
-        "Si tu lis ceci, les notifications fonctionnent. Touche pour ouvrir Helix.",
+        "Helvyx : notification de test",
+        "Si tu lis ceci, les notifications fonctionnent. Touche pour ouvrir Helvyx.",
     )
     .priority(3)
     .tag("white_check_mark")
@@ -993,20 +993,20 @@ pub async fn enqueue_event_reminders_at(
         let starts: Vec<DateTime<Utc>> = match row
             .rrule
             .as_deref()
-            .map(|r| helix_core::recurrence::RRule::parse(r, tz))
+            .map(|r| helvyx_core::recurrence::RRule::parse(r, tz))
         {
             Some(Ok(rule)) => rule.occurrences(start, Duration::zero(), tz, from, to, 64),
             // Unsupported rule: no reminder rather than a misleading one.
             Some(Err(e)) => {
-                helix_core::recurrence::warn_unsupported_once(row.id, &e);
+                helvyx_core::recurrence::warn_unsupported_once(row.id, &e);
                 continue;
             }
             None => vec![start],
         };
-        let excluded = helix_core::recurrence::parse_exdates(row.exdates.as_deref());
+        let excluded = helvyx_core::recurrence::parse_exdates(row.exdates.as_deref());
         for occ in starts {
             // A deleted occurrence (EXDATE) gets no reminder.
-            if helix_core::recurrence::is_excluded(occ, all_day, &excluded, tz) {
+            if helvyx_core::recurrence::is_excluded(occ, all_day, &excluded, tz) {
                 continue;
             }
             let local = occ.with_timezone(&tz);
@@ -1140,14 +1140,14 @@ pub async fn run_cycle(
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use helix_core::config::NotificationsConfig;
+    use helvyx_core::config::NotificationsConfig;
     use serde_json::Value;
     use sqlx::sqlite::SqlitePoolOptions;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    const BASE: &str = "https://helix.example.test";
+    const BASE: &str = "https://helvyx.example.test";
 
     /// Requests seen by the fake ntfy: (headers, JSON body).
     type Seen = Arc<Mutex<Vec<(String, Value)>>>;
@@ -1204,7 +1204,7 @@ mod tests {
         let cfg = NotificationsConfig {
             desktop: false,
             ntfy_url,
-            ntfy_topic: "helix-test".into(),
+            ntfy_topic: "helvyx-test".into(),
             quiet_start: String::new(),
             quiet_end: String::new(),
             ..Default::default()
@@ -1474,8 +1474,8 @@ mod tests {
         );
     }
 
-    fn health_problem(id: &str, level: helix_core::health::Level) -> helix_core::health::Problem {
-        helix_core::health::Problem {
+    fn health_problem(id: &str, level: helvyx_core::health::Level) -> helvyx_core::health::Problem {
+        helvyx_core::health::Problem {
             id: id.into(),
             technical: None,
             area: "sources",
@@ -1488,7 +1488,7 @@ mod tests {
 
     #[tokio::test]
     async fn readiness_problems_never_push_even_at_error_level() {
-        use helix_core::health::Level::Error;
+        use helvyx_core::health::Level::Error;
         let (url, _seen) = fake_ntfy(vec!["200 OK"]);
         let (pool, _notifier) = setup(url).await;
         let t0 = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
@@ -1514,12 +1514,12 @@ mod tests {
 
     #[tokio::test]
     async fn lasting_error_problem_alerts_after_an_hour_and_once_a_day() {
-        use helix_core::health::Level::{Error, Warning};
+        use helvyx_core::health::Level::{Error, Warning};
         let (url, seen) = fake_ntfy(vec!["200 OK", "200 OK", "200 OK"]);
         let (pool, notifier) = setup(url).await;
         let t0 = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
         let error = vec![health_problem("source:Moodle", Error)];
-        let alert = |at: DateTime<Utc>, problems: &[helix_core::health::Problem]| {
+        let alert = |at: DateTime<Utc>, problems: &[helvyx_core::health::Problem]| {
             let pool = pool.clone();
             let problems = problems.to_vec();
             async move {
@@ -1555,7 +1555,7 @@ mod tests {
         );
         assert_eq!(
             seen.lock().unwrap()[0].1["title"],
-            "Helix : Source en erreur : source:Moodle"
+            "Helvyx : Source en erreur : source:Moodle"
         );
         // Not again the same day.
         assert_eq!(alert(t0 + Duration::hours(4), &error).await, 0);

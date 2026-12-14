@@ -1,18 +1,18 @@
 # SQLite or PostgreSQL? (issue #60)
 
 Short answer: **stay on SQLite for now.** Switching costs about 8 to 12 working
-days, adds a second service to look after, and fixes no problem Helix has today.
+days, adds a second service to look after, and fixes no problem Helvyx has today.
 This page explains why, and gives a plan in case you still want PostgreSQL.
 
-## What Helix uses today
+## What Helvyx uses today
 
 - **Driver**: `sqlx` 0.8 with the `sqlite` feature (not rusqlite). Already async.
-- **One file**: `helix.db` in `/srv/helix/data`, in WAL mode, `synchronous=NORMAL`,
+- **One file**: `helvyx.db` in `/srv/helvyx/data`, in WAL mode, `synchronous=NORMAL`,
   foreign keys on, 10 s busy timeout, pool of 8 connections (`crates/core/src/db.rs`).
 - **18 migrations**, 395 lines of SQL, run at start-up by `sqlx::migrate!`.
 - **404 `sqlx::query` call sites** in 21 Rust files (about 310 in app code, the
   rest in tests). All queries are hand-written SQL strings with `?` placeholders.
-- **No server to run**: the database lives inside the Helix process.
+- **No server to run**: the database lives inside the Helvyx process.
 
 ### SQLite-specific features used (counted with `rg`)
 
@@ -38,7 +38,7 @@ Other things that matter:
 - **Backups** all assume a single file:
   - `scripts/backup.sh` runs `sqlite3 .backup` and copies blobs and config.
   - `scripts/offsite.sh` sends `data/backups` to restic.
-  - `scripts/self-update.sh` copies `helix.db` before an update and puts it back on failure.
+  - `scripts/self-update.sh` copies `helvyx.db` before an update and puts it back on failure.
   - `scripts/test-backup.sh` and `scripts/test-self-update.sh` test those with a fake `sqlite3`.
   - Health checks in `core/src/health.rs` use `PRAGMA quick_check`.
 
@@ -51,7 +51,7 @@ Other things that matter:
 - Point-in-time recovery (restore to "yesterday 14:32") with WAL archiving.
 - A stronger date and time type system (`timestamptz`).
 
-None of these is a problem for Helix today: one user, one process, a small
+None of these is a problem for Helvyx today: one user, one process, a small
 database, one writer at a time.
 
 ## What it would cost
@@ -61,7 +61,7 @@ database, one writer at a time.
 - Roughly 100 to 250 MB RAM at idle with a small config. CT `<CT>` has 4 GB, so it fits,
   but SQLite uses almost nothing.
 - Need a user, a password (a new secret), `pg_hba.conf`, and a localhost-only listener.
-- Start-up order: `helix.service` must wait for PostgreSQL.
+- Start-up order: `helvyx.service` must wait for PostgreSQL.
 - Major version upgrades of PostgreSQL need `pg_upgrade` or dump and restore.
 
 **Backups and restore**
@@ -107,14 +107,14 @@ only show up in daily use.
 Move to PostgreSQL if any of these becomes true:
 
 1. **Several users** write at the same time (family, team) and busy waits show up in the logs.
-2. **More than one writer process**: remote agents or a second Helix server writing to the same data.
+2. **More than one writer process**: remote agents or a second Helvyx server writing to the same data.
 3. **The database moves to another machine** from the app (SQLite must not be used over a network share).
 4. **Size**: the database reaches tens of GB or search gets slow even after tuning.
 5. **You need point-in-time recovery** or per-user permissions in the database.
 6. **A feature needs it**: for example vector search (`pgvector`) or advanced reporting.
 
 Watch signals before deciding: "database is locked" errors, requests slower than
-a second under normal use, `helix.db` over about 5 GB.
+a second under normal use, `helvyx.db` over about 5 GB.
 
 ## Recommendation
 
@@ -134,7 +134,7 @@ easy.
 
 Do it in small, safe steps, on a branch, with the SQLite version still deployed.
 
-1. **Isolate the database**: add a small `Repository` layer in `helix-core` so
+1. **Isolate the database**: add a small `Repository` layer in `helvyx-core` so
    handlers stop writing raw SQL. Do this on SQLite first (it ships value alone,
    about 3 days) and keep all tests green.
 2. **Do not use sqlx `Any`**: it does not translate `?` to `$1` or date functions,
@@ -145,9 +145,9 @@ Do it in small, safe steps, on a branch, with the SQLite version still deployed.
 4. **Port queries module by module**, starting with the simple ones (auth, categories,
    notifications), then tasks and events, and last reminders and recurrence.
 5. **Tests on a real Postgres**: a service container in CI and `#[sqlx::test]` locally.
-6. **Write the SQLite-to-Postgres copy tool** (`helix db migrate`), run it on a copy of
+6. **Write the SQLite-to-Postgres copy tool** (`helvyx db migrate`), run it on a copy of
    the real data and compare row counts and a few screens.
 7. **Update ops**: install Postgres in CT `<CT>`, `pg_dump` in `backup.sh`, restic of the
-   dump, rewritten `self-update.sh` rollback, `helix doctor` checks.
-8. **Cut-over**: `pct snapshot <CT> before-pg`, stop Helix, final copy, start on
-   Postgres, keep the old `helix.db` for 30 days. Rollback is `pct rollback <CT>`.
+   dump, rewritten `self-update.sh` rollback, `helvyx doctor` checks.
+8. **Cut-over**: `pct snapshot <CT> before-pg`, stop Helvyx, final copy, start on
+   Postgres, keep the old `helvyx.db` for 30 days. Rollback is `pct rollback <CT>`.

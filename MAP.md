@@ -1,4 +1,4 @@
-# MAP — Helix
+# MAP — Helvyx
 Updated: 2026-12-02 (task board/agenda merged, À décider inbox, Corbeille, Obsidian deadlines; migrations up to 0019)
 
 ## What it is
@@ -7,11 +7,11 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 ## Run / build / test
 - check: `cargo check --workspace --all-targets` (must stay silent)
 - test: `cargo test --workspace`
-- run (dev): `cargo run -p helix-cli -- serve` (http://127.0.0.1:8787) or `npm run helix` (http://helix.localhost:8790)
-- build: `npm run build` = `cargo build --release -p helix-cli`
+- run (dev): `cargo run -p helvyx-cli -- serve` (http://127.0.0.1:8787) or `npm run helvyx` (http://helvyx.localhost:8790)
+- build: `npm run build` = `cargo build --release -p helvyx-cli`
 - install as service: `./scripts/install.sh` (user service) or `./scripts/install.sh system` (system service, used on the server)
-- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local), `scripts/offsite.sh` (restic, root unit `helix-offsite`), `scripts/first-run.sh`
-- readiness: `helix doctor`; CI: `.github/workflows/ci.yml`
+- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local), `scripts/offsite.sh` (restic, root unit `helvyx-offsite`), `scripts/first-run.sh`
+- readiness: `helvyx doctor`; CI: `.github/workflows/ci.yml`
 
 ## Layout
 - `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness, `stats.rs` (Statistiques: agrégats de `GET /api/stats`, vue `viewStats` dans `dashboard.js`)
@@ -20,10 +20,10 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
 - `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
-- `crates/cli/src/main.rs` — `helix` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
+- `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34)
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = invariants de `AGENTS.md` (#31)
-- `deploy/` — `helix.service` (system), `helix-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
+- `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
 - `docs/` — DAVMAIL (passerelle Microsoft 365, test #34), SPEC-trash-decide (À décider / Corbeille contract), ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
 - `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
 
@@ -43,25 +43,25 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - config keys → `crates/core/src/config.rs`
 
 ## Live deployment
-- Proxmox CT `<CT>` `helix` (Debian 13 LXC) at `<IP du conteneur>`, on host `<hôte>` (`<IP du conteneur>`). Host docs: private server repo.
+- Proxmox CT `<CT>` `helvyx` (Debian 13 LXC) at `<IP du conteneur>`, on host `<hôte>` (`<IP du conteneur>`). Host docs: private server repo.
 - HTTPS: https://<machine>.<tailnet>.ts.net (`tailscale serve` on the Proxmox host, tailnet only). LAN: http://<IP du conteneur>:8787.
-- Source `/root/helix` (read-only deploy key), binary `/usr/local/bin/helix`, unit `helix.service`, data + config `/srv/helix` (`config.toml`, `data/`).
+- Source `/root/helvyx` (read-only deploy key), binary `/usr/local/bin/helvyx`, unit `helvyx.service`, data + config `/srv/helvyx` (`config.toml`, `data/`).
 - Update (in the CT via `pct enter <CT>`):
   1. snapshot first on the host: `pct snapshot <CT> <name>`
-  2. `cd /root/helix && git pull && ./scripts/install.sh system`
-  3. `systemctl restart helix` (install.sh does not restart a running service yet)
-- Rollback: `pct rollback <CT> <name>` (clean install snapshot: `helix-installed`).
-- PC notifications: `~/.local/bin/helix-notify` + user service `helix-notify` (ntfy subscriber).
+  2. `cd /root/helvyx && git pull && ./scripts/install.sh system`
+  3. `systemctl restart helvyx` (install.sh does not restart a running service yet)
+- Rollback: `pct rollback <CT> <name>` (clean install snapshot: `helvyx-installed`).
+- PC notifications: `~/.local/bin/helvyx-notify` + user service `helvyx-notify` (ntfy subscriber).
 
 ## Gotchas
 - No secrets in Git or docs: ntfy topic, tokens, passwords stay in `config.toml` / env on the server only.
-- `HELIX_PORT`, `HELIX_BASE_URL`, `HELIX_DATA_DIR` are never written back to `config.toml`.
+- `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_DATA_DIR` are never written back to `config.toml`.
 - Never expose 8787 publicly; no Tailscale Funnel (notification action endpoint must stay private).
 - PWA only installs over HTTPS (tailscale serve / Caddy), not `http://192.168.x.x`.
 - `notify-send` does not work from a system service: server uses ntfy only.
-- `helix user add` asks the password interactively; never pass it as an argument.
+- `helvyx user add` asks the password interactively; never pass it as an argument.
 - `gh` must be on account **helyx7**.
 
 ## History & next
-- Session history + decisions: Obsidian `~/vault/Work/Helix/Helix History.md` (this map is linked there as `Helix MAP.md`).
-- Open work: `docs/NEXT.md` (same list as `~/vault/Work/Helix/Helix Next.md`; issues labelled `next-session`).
+- Session history + decisions: Obsidian `~/vault/Work/Helvyx/Helvyx History.md` (this map is linked there as `Helvyx MAP.md`).
+- Open work: `docs/NEXT.md` (same list as `~/vault/Work/Helvyx/Helvyx Next.md`; issues labelled `next-session`).

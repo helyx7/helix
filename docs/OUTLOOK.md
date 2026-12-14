@@ -14,7 +14,7 @@ donne les mails, Teams et fichiers, mais dépend du consentement Entra.
 
 ## A. Calendrier par flux ICS (immédiat, sans admin)
 
-Donne les événements Outlook dans Helix, sans autorisation spéciale.
+Donne les événements Outlook dans Helvyx, sans autorisation spéciale.
 
 1. Ouvre <https://outlook.office.com> avec le compte concerné.
 2. **Paramètres** (roue) → **Calendrier** → **Calendriers partagés**
@@ -23,13 +23,13 @@ Donne les événements Outlook dans Helix, sans autorisation spéciale.
 4. Ajoute-le en local (le lien est un secret, ne le colle pas dans le chat) :
 
 ```bash
-helix source add-ics "Outlook école" "<lien ICS>" --category École
-helix source add-ics "Outlook travail" "<lien ICS>" --category Travail
-helix sync
+helvyx source add-ics "Outlook école" "<lien ICS>" --category École
+helvyx source add-ics "Outlook travail" "<lien ICS>" --category Travail
+helvyx sync
 ```
 
 Limites : pas de mails, pas de pièces jointes, pas de Teams/SharePoint. Le
-calendrier est en lecture seule et se met à jour à chaque synchro Helix.
+calendrier est en lecture seule et se met à jour à chaque synchro Helvyx.
 Si l'administration interdit la publication, ce chemin est fermé : passe au B.
 
 ### B.0 Si Entra ne marche pas
@@ -47,8 +47,8 @@ fichiers autrement.
   `travail`, bouton **Synchroniser** → le dossier apparaît dans l'explorateur
   Windows/Files. Puis :
   ```bash
-  helix source add-local "SharePoint travail" "$HOME/OneDrive - travail/..." --category Travail
-  helix sync
+  helvyx source add-local "SharePoint travail" "$HOME/OneDrive - travail/..." --category Travail
+  helvyx sync
   ```
   Les PDF, Word et notes sont ingérés avec leur format d'origine.
 - **Mails** : sans Graph, ils ne sont pas ingérés. Une règle Outlook peut les
@@ -72,7 +72,7 @@ tenant scolaire peut exiger l'accord d'un administrateur.
 
 ### B.2 Créer l'application (une par tenant)
 
-1. **Nouvelle inscription** → nom `Helix` → comptes de cet annuaire
+1. **Nouvelle inscription** → nom `Helvyx` → comptes de cet annuaire
    uniquement → **Inscrire**.
 2. Note :
    - **ID d'application (client)** ;
@@ -80,7 +80,7 @@ tenant scolaire peut exiger l'accord d'un administrateur.
    Ces deux identifiants ne sont pas des secrets, mais ne les publie pas.
 3. **Authentification** → **Autoriser les flux de client public**
    (*Allow public client flows*) → **Oui** → Enregistrer.
-   C'est ce qui permet le device-code, sans mot de passe dans Helix.
+   C'est ce qui permet le device-code, sans mot de passe dans Helvyx.
 4. **Autorisations d'API** → **Microsoft Graph** → **Autorisations déléguées** :
    - `Mail.Read`
    - `Calendars.Read`
@@ -97,7 +97,7 @@ Pour chaque compte :
 - l'**ID client** et l'**ID tenant** ;
 - le résultat du consentement admin (accordé / refusé / en attente).
 
-Ensuite Helix affiche un code, tu ouvres <https://microsoft.com/devicelogin>,
+Ensuite Helvyx affiche un code, tu ouvres <https://microsoft.com/devicelogin>,
 tu colles le code et tu approuves. Le refresh token est stocké côté serveur,
 jamais dans Git.
 
@@ -113,9 +113,9 @@ jamais dans Git.
 Voir l'issue #46 : le jeton dépend du mot de passe Moodle (pas de bouton de réinitialisation).
 
 ```bash
-helix source list                          # repère l'id de la source Moodle
-helix source remove <id>
+helvyx source list                          # repère l'id de la source Moodle
+helvyx source remove <id>
 read -rsp "Lien : " URL; echo             # le lien ne va pas dans l'historique du shell
-helix source add-ics "Moodle école" "$URL" --category École
-helix sync
+helvyx source add-ics "Moodle école" "$URL" --category École
+helvyx sync
 ```

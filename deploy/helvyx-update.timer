@@ -1,5 +1,5 @@
 [Unit]
-Description=Helix : vérifie chaque nuit s'il y a une mise à jour
+Description=Helvyx : vérifie chaque nuit s'il y a une mise à jour
 
 [Timer]
 OnCalendar=*-*-* 04:00

@@ -1,6 +1,6 @@
 [Unit]
-OnFailure=helix-alert@%N.service
-Description=Helix : mise à jour automatique (tags signés)
+OnFailure=helvyx-alert@%N.service
+Description=Helvyx : mise à jour automatique (tags signés)
 After=network-online.target
 Wants=network-online.target
 
@@ -8,4 +8,4 @@ Wants=network-online.target
 Type=oneshot
 Environment=HOME=/root
 # Script hors du dépôt : un tag non vérifié ne peut pas modifier son propre contrôle.
-ExecStart=/bin/bash /usr/local/lib/helix/self-update.sh
+ExecStart=/bin/bash /usr/local/lib/helvyx/self-update.sh

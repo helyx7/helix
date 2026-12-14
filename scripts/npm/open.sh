@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# npm run open — open the hub in the browser via the helix.localhost alias.
+# npm run open — open the hub in the browser via the helvyx.localhost alias.
 set -euo pipefail
 
 # shellcheck disable=SC1091
 source "$(dirname "$0")/common.sh"
 
-PORT="$(helix_port)"
-URL="${HELIX_URL:-$(helix_base_url)}"
+PORT="$(helvyx_port)"
+URL="${HELVYX_URL:-$(helvyx_base_url)}"
 
 if ! curl -fsS -m 2 "$URL/healthz" >/dev/null 2>&1; then
   echo "!! rien ne répond sur $URL"
@@ -15,7 +15,7 @@ if ! curl -fsS -m 2 "$URL/healthz" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Helix : $URL"
+echo "Helvyx : $URL"
 if command -v xdg-open >/dev/null 2>&1; then
   xdg-open "$URL" >/dev/null 2>&1 &
 else

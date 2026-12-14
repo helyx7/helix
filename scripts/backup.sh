@@ -9,20 +9,20 @@
 
 set -euo pipefail
 
-DATA="${HELIX_DATA_DIR:-$HOME/.local/share/helix}"
-CONF="${HELIX_CONFIG:-$HOME/.config/helix/config.toml}"
+DATA="${HELVYX_DATA_DIR:-$HOME/.local/share/helvyx}"
+CONF="${HELVYX_CONFIG:-$HOME/.config/helvyx/config.toml}"
 DEST="${1:-$DATA/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
 mkdir -p "$DEST"
 
-if [ ! -f "$DATA/helix.db" ]; then
-  echo "!! no database at $DATA/helix.db"
+if [ ! -f "$DATA/helvyx.db" ]; then
+  echo "!! no database at $DATA/helvyx.db"
   exit 1
 fi
 
 echo "==> sqlite backup"
-sqlite3 "$DATA/helix.db" ".backup '$DEST/helix-$STAMP.db'"
+sqlite3 "$DATA/helvyx.db" ".backup '$DEST/helvyx-$STAMP.db'"
 
 if [ -d "$DATA/blobs" ]; then
   echo "==> blobs archive"
@@ -36,7 +36,7 @@ if [ -f "$CONF" ]; then
 fi
 
 # Keep the last 7 database snapshots and 3 blob archives.
-ls -1t "$DEST"/helix-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+ls -1t "$DEST"/helvyx-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f || true
 ls -1t "$DEST"/blobs-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
 ls -1t "$DEST"/config-*.toml 2>/dev/null | tail -n +8 | xargs -r rm -f || true
 

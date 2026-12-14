@@ -5,26 +5,26 @@ set -euo pipefail
 # shellcheck disable=SC1091
 source "$(dirname "$0")/common.sh"
 
-PORT="$(helix_port)"
-BASE="$(helix_base_url)"
+PORT="$(helvyx_port)"
+BASE="$(helvyx_base_url)"
 
-if ! systemctl --user cat helix >/dev/null 2>&1; then
-  echo "!! service utilisateur « helix » absent."
+if ! systemctl --user cat helvyx >/dev/null 2>&1; then
+  echo "!! service utilisateur « helvyx » absent."
   echo "   installe-le avec : npm run setup (ou ./scripts/install.sh)"
   echo "   pour développer sans service : npm run dev"
   exit 1
 fi
 
-systemctl --user start helix
+systemctl --user start helvyx
 
 for _ in $(seq 1 20); do
   if curl -fsS -m 1 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
-    echo "Helix : $BASE"
+    echo "Helvyx : $BASE"
     exit 0
   fi
   sleep 0.5
 done
 
 echo "!! le service ne répond pas sur le port $PORT"
-systemctl --user status helix --no-pager --lines=10 || true
+systemctl --user status helvyx --no-pager --lines=10 || true
 exit 1

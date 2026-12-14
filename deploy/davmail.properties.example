@@ -1,6 +1,6 @@
-# Configuration DavMail pour Helix (#34). Modèle, aucun secret ici.
-# À faire : copier vers /srv/helix/davmail/davmail.properties puis
-#   chmod 600 /srv/helix/davmail/davmail.properties
+# Configuration DavMail pour Helvyx (#34). Modèle, aucun secret ici.
+# À faire : copier vers /srv/helvyx/davmail/davmail.properties puis
+#   chmod 600 /srv/helvyx/davmail/davmail.properties
 # Voir docs/DAVMAIL.md.
 
 # Mode serveur (sans fenêtre ni icône)
@@ -17,9 +17,9 @@ davmail.oauth.redirectUri=https://localhost/common/oauth2/nativeclient
 # Facultatif : forcer l'ID du tenant de l'école au lieu de « common »
 #davmail.oauth.tenantId=<id du tenant>
 # Jeton dans le dossier de DavMail (le service ne peut écrire que là)
-davmail.oauth.tokenFilePath=/srv/helix/davmail/.env.oauth
+davmail.oauth.tokenFilePath=/srv/helvyx/davmail/.env.oauth
 
-# Écoute locale uniquement : seul Helix (sur ce conteneur) peut s'y connecter
+# Écoute locale uniquement : seul Helvyx (sur ce conteneur) peut s'y connecter
 davmail.allowRemote=false
 davmail.bindAddress=127.0.0.1
 
@@ -31,5 +31,5 @@ davmail.popPort=
 davmail.ldapPort=
 
 davmail.disableUpdateCheck=true
-davmail.logFilePath=/srv/helix/davmail/davmail.log
+davmail.logFilePath=/srv/helvyx/davmail/davmail.log
 davmail.logFileSize=1MB

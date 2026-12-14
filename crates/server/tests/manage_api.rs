@@ -1,8 +1,8 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
 use chrono::{Duration, TimeZone, Utc};
-use helix_core::{auth, config::Config};
-use helix_server::{AppState, build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,7 +16,7 @@ impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("helix-manage-api-{}-{n}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-manage-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -641,7 +641,7 @@ async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() 
 
     let manual = app.ok("POST", "/api/events", Some(json!({"title":"Réunion projet","start_at":"2026-12-16T09:00:00Z","description":"Ordre du jour"}))).await;
     let feed = app
-        .raw("GET", "/cal/test-calendar-token/helix.ics", None, false)
+        .raw("GET", "/cal/test-calendar-token/helvyx.ics", None, false)
         .await;
     let ics = String::from_utf8(
         to_bytes(feed.into_body(), usize::MAX)
@@ -674,7 +674,7 @@ async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() 
             .any(|e| e["id"] == 7 && e["hidden"] == true)
     );
     let feed = app
-        .raw("GET", "/cal/test-calendar-token/helix.ics", None, false)
+        .raw("GET", "/cal/test-calendar-token/helvyx.ics", None, false)
         .await;
     let ics = String::from_utf8(
         to_bytes(feed.into_body(), usize::MAX)
@@ -699,8 +699,9 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
         .unwrap();
     let pool = &app.state.pool;
     let notifier = &app.state.notifier;
-    let enqueue =
-        |at| helix_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", at);
+    let enqueue = |at| {
+        helvyx_ingest::reminders::enqueue_event_reminders(pool, notifier, "https://h.test", at)
+    };
     // 31 minutes before the start: window (start - 30 min) not open yet.
     assert_eq!(enqueue(start - Duration::minutes(31)).await.unwrap(), 0);
     let at = start - Duration::minutes(29);
@@ -827,7 +828,7 @@ async fn sync_schedule_settings_and_status() {
     app.bad("PUT", "/api/sync/settings", json!({"mode": "weekly"}))
         .await;
 
-    helix_core::schedule::mark_full_sync(&app.state.pool, Utc::now() - Duration::minutes(10))
+    helvyx_core::schedule::mark_full_sync(&app.state.pool, Utc::now() - Duration::minutes(10))
         .await
         .unwrap();
     let s = app
@@ -1147,7 +1148,7 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
         (ev["rrule_supported"].as_bool(), ev["recurring"].as_bool()),
         (Some(false), Some(true))
     );
-    let n = helix_ingest::reminders::enqueue_event_reminders(
+    let n = helvyx_ingest::reminders::enqueue_event_reminders(
         &app.state.pool,
         &app.state.notifier,
         "https://h.test",
@@ -1270,10 +1271,10 @@ async fn snooze_presets_via_api_and_ntfy_buttons() {
     .await;
 
     // ntfy "Demain 8h" button: same semantics.
-    let token = helix_core::notifications::create_action_token(
+    let token = helvyx_core::notifications::create_action_token(
         pool,
         id,
-        helix_core::notifications::ACTION_SNOOZE_TOMORROW,
+        helvyx_core::notifications::ACTION_SNOOZE_TOMORROW,
     )
     .await
     .unwrap();
@@ -1314,7 +1315,7 @@ async fn overdue_push_fires_again_after_a_same_day_snooze() {
         .as_i64()
         .unwrap();
     assert_eq!(
-        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
             .await
             .unwrap(),
         1
@@ -1331,13 +1332,13 @@ async fn overdue_push_fires_again_after_a_same_day_snooze() {
         .await
         .unwrap();
     assert_eq!(
-        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
             .await
             .unwrap(),
         1
     );
     assert_eq!(
-        helix_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
             .await
             .unwrap(),
         0
@@ -2173,7 +2174,7 @@ async fn settings_expose_every_cleanup_delay_the_version_and_the_morning_hour() 
     let app = App::new(&temp).await;
     // « Agenda et tâches » edits each of these through /api/defaults, auto-saved.
     let defaults = app.ok("GET", "/api/defaults", None).await;
-    for key in helix_core::cleanup::KEYS {
+    for key in helvyx_core::cleanup::KEYS {
         assert!(defaults[key].is_i64(), "{key} missing from /api/defaults");
     }
     let saved = app
@@ -2203,7 +2204,7 @@ async fn settings_expose_every_cleanup_delay_the_version_and_the_morning_hour() 
     assert_eq!(r["settings"]["morning_hour"], 8);
     // « À propos »: version of the binary; no update status file yet.
     let config = app.ok("GET", "/api/config", None).await;
-    assert_eq!(config["version"], helix_core::BUILD_VERSION);
+    assert_eq!(config["version"], helvyx_core::app_version());
     assert!(config["update"].is_null());
 }
 
@@ -2222,7 +2223,7 @@ async fn calendar_feed_stays_closed_without_a_configured_token() {
         cookie: String::new(),
     };
     // Even an empty path segment cannot match an empty configured token.
-    for uri in ["/cal//helix.ics", "/cal/x/helix.ics"] {
+    for uri in ["/cal//helvyx.ics", "/cal/x/helvyx.ics"] {
         let res = app.raw("GET", uri, None, false).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
     }

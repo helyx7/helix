@@ -95,7 +95,7 @@ impl Raw {
         Some(IcsEvent {
             uid: self
                 .uid
-                .unwrap_or_else(|| format!("helix-{}", start.timestamp())),
+                .unwrap_or_else(|| format!("helvyx-{}", start.timestamp())),
             title: self.summary.unwrap_or_else(|| "(sans titre)".into()),
             description: self.description,
             location: self.location,
@@ -577,7 +577,7 @@ fn fold(line: &str) -> String {
 /// local midnight in UTC, which is the previous day east of Greenwich).
 pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     let mut s = String::new();
-    s.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//helix//hub//FR\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n");
+    s.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//helvyx//hub//FR\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n");
     s.push_str(&fold(&format!("X-WR-CALNAME:{}", escape(name))));
     for e in events {
         s.push_str("BEGIN:VEVENT\r\n");
@@ -588,7 +588,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
         s.push_str(&fold(&format!(
             "UID:{}",
             if uid.is_empty() {
-                "helix-event".into()
+                "helvyx-event".into()
             } else {
                 uid
             }

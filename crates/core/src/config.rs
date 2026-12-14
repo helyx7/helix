@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const APP_NAME: &str = "helix";
+pub const APP_NAME: &str = "helvyx";
 pub const DEFAULT_PORT: u16 = 8787;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -55,7 +55,7 @@ pub struct UpdateConfig {
 impl Default for UpdateConfig {
     fn default() -> Self {
         Self {
-            status_file: PathBuf::from("/var/lib/helix-update/status.json"),
+            status_file: PathBuf::from("/var/lib/helvyx-update/status.json"),
         }
     }
 }
@@ -65,7 +65,7 @@ impl Default for UpdateConfig {
 pub struct SourcesConfig {
     /// Folders the web UI may add as "local" sources (the folder itself or
     /// any sub-folder). Empty = adding folders from the web UI is disabled.
-    /// The CLI (`helix source add-local`) is not restricted.
+    /// The CLI (`helvyx source add-local`) is not restricted.
     pub local_roots: Vec<PathBuf>,
     /// Allow ICS feeds on loopback / private / Tailscale addresses and local
     /// names (`*.lan`, `*.local`…). Off by default: blocks SSRF from the UI.
@@ -99,7 +99,7 @@ impl Default for ServerConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct DatabaseConfig {
-    /// Optional override; defaults to <data_dir>/helix.db
+    /// Optional override; defaults to <data_dir>/helvyx.db
     pub path: Option<PathBuf>,
 }
 
@@ -246,8 +246,8 @@ impl Default for CalendarConfig {
 }
 
 /// Dossiers lus pour enrichir les descriptions de documents et d'événements.
-/// Facultatifs (config.toml ou HELIX_VAULT_PATH / HELIX_SCHOOL_PATH) : sans eux,
-/// Helix reste silencieux.
+/// Facultatifs (config.toml ou HELVYX_VAULT_PATH / HELVYX_SCHOOL_PATH) : sans eux,
+/// Helvyx reste silencieux.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnrichmentConfig {
@@ -257,7 +257,7 @@ pub struct EnrichmentConfig {
 
 impl Config {
     pub fn config_path() -> PathBuf {
-        if let Ok(p) = std::env::var("HELIX_CONFIG") {
+        if let Ok(p) = std::env::var("HELVYX_CONFIG") {
             return PathBuf::from(p);
         }
         dirs::config_dir()
@@ -279,10 +279,10 @@ impl Config {
 
         // Persist the file itself (generated token, new defaults) BEFORE
         // applying environment overrides. Environment is runtime-only: a dev
-        // server started with HELIX_PORT=8790 must never rewrite the real
+        // server started with HELVYX_PORT=8790 must never rewrite the real
         // config and move the systemd service to another port.
         let files = read_secret_files(&Self::secrets_dir());
-        let calendar_elsewhere = secret_value("HELIX_CALENDAR_TOKEN", &files.values).is_some();
+        let calendar_elsewhere = secret_value("HELVYX_CALENDAR_TOKEN", &files.values).is_some();
         let mut needs_save = !exists;
         // A secrets file that exists but cannot be read is not "no token": the token may
         // be in it. Generating one here would give the calendar a second, unknown URL.
@@ -308,10 +308,10 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Directory of the secret files (`ntfy.env`, `calendar.env`): `HELIX_SECRETS_DIR`,
-    /// else `secrets/` next to config.toml (`/srv/helix/secrets` on the server).
+    /// Directory of the secret files (`ntfy.env`, `calendar.env`): `HELVYX_SECRETS_DIR`,
+    /// else `secrets/` next to config.toml (`/srv/helvyx/secrets` on the server).
     pub fn secrets_dir() -> PathBuf {
-        if let Ok(p) = std::env::var("HELIX_SECRETS_DIR") {
+        if let Ok(p) = std::env::var("HELVYX_SECRETS_DIR") {
             return PathBuf::from(p);
         }
         Self::config_path()
@@ -342,11 +342,11 @@ impl Config {
         }
         self.secret_sources = SecretSources {
             ntfy_token: pick(
-                "HELIX_NTFY_TOKEN",
+                "HELVYX_NTFY_TOKEN",
                 files,
                 &mut self.notifications.ntfy_token,
             ),
-            calendar_token: pick("HELIX_CALENDAR_TOKEN", files, &mut self.calendar.token),
+            calendar_token: pick("HELVYX_CALENDAR_TOKEN", files, &mut self.calendar.token),
         };
     }
 
@@ -377,34 +377,34 @@ impl Config {
     }
 
     fn apply_env(&mut self) {
-        if let Ok(v) = std::env::var("HELIX_BIND") {
+        if let Ok(v) = std::env::var("HELVYX_BIND") {
             self.server.bind = v;
         }
-        if let Some(v) = std::env::var("HELIX_PORT")
+        if let Some(v) = std::env::var("HELVYX_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
         {
             self.server.port = v;
         }
-        if let Ok(v) = std::env::var("HELIX_BASE_URL") {
+        if let Ok(v) = std::env::var("HELVYX_BASE_URL") {
             self.server.base_url = v;
         }
-        if let Ok(v) = std::env::var("HELIX_DATA_DIR") {
+        if let Ok(v) = std::env::var("HELVYX_DATA_DIR") {
             self.paths.data_dir = PathBuf::from(v);
         }
-        if let Ok(v) = std::env::var("HELIX_NTFY_URL") {
+        if let Ok(v) = std::env::var("HELVYX_NTFY_URL") {
             self.notifications.ntfy_url = v;
         }
-        if let Ok(v) = std::env::var("HELIX_NTFY_TOPIC") {
+        if let Ok(v) = std::env::var("HELVYX_NTFY_TOPIC") {
             self.notifications.ntfy_topic = v;
         }
-        if let Ok(v) = std::env::var("HELIX_SECURE_COOKIES") {
+        if let Ok(v) = std::env::var("HELVYX_SECURE_COOKIES") {
             self.server.secure_cookies = matches!(v.as_str(), "1" | "true" | "yes");
         }
-        if let Ok(v) = std::env::var("HELIX_VAULT_PATH") {
+        if let Ok(v) = std::env::var("HELVYX_VAULT_PATH") {
             self.enrichment.vault_path = (!v.is_empty()).then(|| PathBuf::from(v));
         }
-        if let Ok(v) = std::env::var("HELIX_SCHOOL_PATH") {
+        if let Ok(v) = std::env::var("HELVYX_SCHOOL_PATH") {
             self.enrichment.school_path = (!v.is_empty()).then(|| PathBuf::from(v));
         }
     }
@@ -421,7 +421,7 @@ impl Config {
         self.database
             .path
             .clone()
-            .unwrap_or_else(|| self.paths.data_dir.join("helix.db"))
+            .unwrap_or_else(|| self.paths.data_dir.join("helvyx.db"))
     }
 
     pub fn documents_dir(&self) -> PathBuf {
@@ -610,7 +610,7 @@ struct SecretFiles {
     broken: Vec<&'static str>,
 }
 
-/// Names of the secret files that exist but cannot be used (for `helix doctor`).
+/// Names of the secret files that exist but cannot be used (for `helvyx doctor`).
 pub fn broken_secret_files() -> Vec<&'static str> {
     read_secret_files(&Config::secrets_dir()).broken
 }
@@ -621,8 +621,8 @@ pub fn broken_secret_files() -> Vec<&'static str> {
 fn read_secret_files(dir: &Path) -> SecretFiles {
     // Each file must give a non-empty value for its own variable; otherwise it is broken.
     const EXPECTED: [(&str, &str); 2] = [
-        ("ntfy.env", "HELIX_NTFY_TOKEN"),
-        ("calendar.env", "HELIX_CALENDAR_TOKEN"),
+        ("ntfy.env", "HELVYX_NTFY_TOKEN"),
+        ("calendar.env", "HELVYX_CALENDAR_TOKEN"),
     ];
     let mut out = SecretFiles::default();
     for (name, expected) in EXPECTED {
@@ -640,7 +640,7 @@ fn read_secret_files(dir: &Path) -> SecretFiles {
                 continue;
             };
             let key = key.trim();
-            if !matches!(key, "HELIX_NTFY_TOKEN" | "HELIX_CALENDAR_TOKEN") {
+            if !matches!(key, "HELVYX_NTFY_TOKEN" | "HELVYX_CALENDAR_TOKEN") {
                 continue;
             }
             let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
@@ -736,16 +736,16 @@ mod tests {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("helix-secrets-{name}-{}", random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("helvyx-secrets-{name}-{}", random_hex(4)));
         fs::create_dir_all(dir.join("secrets")).unwrap();
         dir
     }
 
     fn clear_env() {
         for k in [
-            "HELIX_NTFY_TOKEN",
-            "HELIX_CALENDAR_TOKEN",
-            "HELIX_SECRETS_DIR",
+            "HELVYX_NTFY_TOKEN",
+            "HELVYX_CALENDAR_TOKEN",
+            "HELVYX_SECRETS_DIR",
         ] {
             unsafe { std::env::remove_var(k) };
         }
@@ -758,7 +758,7 @@ mod tests {
         let dir = scratch("per-file");
         let secrets = dir.join("secrets");
         // Empty value for the expected key: broken. Other files are judged separately.
-        fs::write(secrets.join("ntfy.env"), "HELIX_NTFY_TOKEN=\n").unwrap();
+        fs::write(secrets.join("ntfy.env"), "HELVYX_NTFY_TOKEN=\n").unwrap();
         assert_eq!(read_secret_files(&secrets).broken, vec!["ntfy.env"]);
         fs::write(secrets.join("calendar.env"), "# rien d'utile\n").unwrap();
         assert_eq!(
@@ -767,12 +767,12 @@ mod tests {
         );
         fs::write(
             secrets.join("calendar.env"),
-            "HELIX_CALENDAR_TOKEN=cal_ok\n",
+            "HELVYX_CALENDAR_TOKEN=cal_ok\n",
         )
         .unwrap();
         let files = read_secret_files(&secrets);
         assert_eq!(files.broken, vec!["ntfy.env"]);
-        assert_eq!(files.values.get("HELIX_CALENDAR_TOKEN").unwrap(), "cal_ok");
+        assert_eq!(files.values.get("HELVYX_CALENDAR_TOKEN").unwrap(), "cal_ok");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -782,15 +782,15 @@ mod tests {
         clear_env();
         let dir = scratch("ntfy-only");
         let conf = dir.join("config.toml");
-        fs::write(dir.join("secrets/ntfy.env"), "HELIX_NTFY_TOKEN=\n").unwrap();
-        unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+        fs::write(dir.join("secrets/ntfy.env"), "HELVYX_NTFY_TOKEN=\n").unwrap();
+        unsafe { std::env::set_var("HELVYX_CONFIG", &conf) };
         let cfg = Config::load().unwrap();
         assert_eq!(
             cfg.calendar.token.len(),
             48,
             "calendar token still generated"
         );
-        unsafe { std::env::remove_var("HELIX_CONFIG") };
+        unsafe { std::env::remove_var("HELVYX_CONFIG") };
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -810,7 +810,7 @@ mod tests {
                 // A directory cannot be read as text: the file is there but unreadable.
                 _ => fs::create_dir(&secret).unwrap(),
             }
-            unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+            unsafe { std::env::set_var("HELVYX_CONFIG", &conf) };
             let cfg = Config::load().unwrap();
             assert!(cfg.calendar.token.is_empty(), "{case}: no token generated");
             assert_eq!(
@@ -820,7 +820,7 @@ mod tests {
             );
             let _ = fs::remove_dir_all(dir);
         }
-        unsafe { std::env::remove_var("HELIX_CONFIG") };
+        unsafe { std::env::remove_var("HELVYX_CONFIG") };
     }
 
     #[test]
@@ -829,7 +829,7 @@ mod tests {
         clear_env();
         let dir = scratch("load");
         let conf = dir.join("config.toml");
-        unsafe { std::env::set_var("HELIX_CONFIG", &conf) };
+        unsafe { std::env::set_var("HELVYX_CONFIG", &conf) };
 
         // Legacy: tokens still in config.toml are used, and reported without their value.
         fs::write(
@@ -850,10 +850,10 @@ mod tests {
         );
 
         // A secrets file wins over config.toml; the config file keeps no copy of it.
-        fs::write(dir.join("secrets/ntfy.env"), "HELIX_NTFY_TOKEN=tk_file\n").unwrap();
+        fs::write(dir.join("secrets/ntfy.env"), "HELVYX_NTFY_TOKEN=tk_file\n").unwrap();
         fs::write(
             dir.join("secrets/calendar.env"),
-            "HELIX_CALENDAR_TOKEN=\"cal_file\"\n",
+            "HELVYX_CALENDAR_TOKEN=\"cal_file\"\n",
         )
         .unwrap();
         let cfg = Config::load().unwrap();
@@ -868,7 +868,7 @@ mod tests {
         assert!(cfg.secret_warnings().is_empty());
 
         // The environment wins over the file.
-        unsafe { std::env::set_var("HELIX_NTFY_TOKEN", "tk_env") };
+        unsafe { std::env::set_var("HELVYX_NTFY_TOKEN", "tk_env") };
         let cfg = Config::load().unwrap();
         assert_eq!(cfg.notifications.ntfy_token, "tk_env");
         assert_eq!(cfg.secret_sources.ntfy_token, SecretSource::Env);
@@ -884,7 +884,7 @@ mod tests {
         // Nothing configured: a calendar token is generated into config.toml; with a
         // secrets file present none is generated and none is written.
         let fresh = scratch("fresh");
-        unsafe { std::env::set_var("HELIX_CONFIG", fresh.join("config.toml")) };
+        unsafe { std::env::set_var("HELVYX_CONFIG", fresh.join("config.toml")) };
         let cfg = Config::load().unwrap();
         assert_eq!(cfg.calendar.token.len(), 48);
         assert!(
@@ -895,10 +895,10 @@ mod tests {
         let outside = scratch("outside");
         fs::write(
             outside.join("secrets/calendar.env"),
-            "HELIX_CALENDAR_TOKEN=cal_only_in_file\n",
+            "HELVYX_CALENDAR_TOKEN=cal_only_in_file\n",
         )
         .unwrap();
-        unsafe { std::env::set_var("HELIX_CONFIG", outside.join("config.toml")) };
+        unsafe { std::env::set_var("HELVYX_CONFIG", outside.join("config.toml")) };
         let cfg = Config::load().unwrap();
         assert_eq!(cfg.calendar.token, "cal_only_in_file");
         assert!(
@@ -906,7 +906,7 @@ mod tests {
                 .unwrap()
                 .contains("cal_only_in_file")
         );
-        unsafe { std::env::remove_var("HELIX_CONFIG") };
+        unsafe { std::env::remove_var("HELVYX_CONFIG") };
         for d in [dir, fresh, outside] {
             let _ = fs::remove_dir_all(d);
         }

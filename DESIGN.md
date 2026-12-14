@@ -1,5 +1,5 @@
 ---
-name: Helix
+name: Helvyx
 description: Self-hosted personal hub, a dark red/black Today-first PWA for desktop and Android.
 colors:
   ink-black: "#0e0a0c"
@@ -127,13 +127,13 @@ components:
 
 <!-- Documented in scan mode from crates/server/assets/dashboard.css. The user was not interviewed for the North Star or the color names, as the team lead instructed; those names are proposals to confirm. -->
 
-# Design System: Helix
+# Design System: Helvyx
 
 ## Overview
 
 **Creative North Star: "The Night Desk"**
 
-Helix is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
+Helvyx is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
 
 The mood is calm, private and direct. Its blacks are tinted toward wine rather than neutral grey, so the red belongs to the room rather than sitting on top of it. Depth comes from tonal steps between surfaces and hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
 
@@ -253,7 +253,7 @@ Soft rectangles: 6px on buttons, inputs and task cards, 8px on panels, 20px on d
 - A 44×26px track. When on, the track is Signal Red with a white knob. When off, the track is Surface Raised with a Muted knob.
 
 ### Toast
-- Bottom-right on desktop, above the tab bar on phone. A task decision (Terminée, Garder en retard, Retirer de Helix) shows the toast with an "Annuler" button for 5 seconds before it is sent.
+- Bottom-right on desktop, above the tab bar on phone. A task decision (Terminée, Garder en retard, Retirer de Helvyx) shows the toast with an "Annuler" button for 5 seconds before it is sent.
 
 ### Disclosure
 - Secondary detail (passed checks, older reminders, technical diagnostics) sits behind a full-width disclosure row with a chevron, under a hairline.
