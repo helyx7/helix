@@ -3391,7 +3391,7 @@
     } else if (kind === "xlsx" || kind === "csv") {
       const sheets = view.sheets || [];
       if (!sheets.length) return void (body.innerHTML = fallback);
-      body.innerHTML = `${note}<div class="doc-sheet-tabs" role="tablist"></div><div class="doc-sheet-wrap"></div>`;
+      body.innerHTML = `${note}<div class="doc-sheet-tabs"></div><div class="doc-sheet-wrap"></div>`;
       const tabs = body.querySelector(".doc-sheet-tabs");
       const wrap = body.querySelector(".doc-sheet-wrap");
       const show = (index) => {
@@ -3403,13 +3403,12 @@
           info.textContent = `Affichage limité à ${sheet.rows.length} lignes. Télécharge le fichier pour tout voir.`;
           wrap.appendChild(info);
         }
-        tabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
+        tabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
       };
       sheets.forEach((sheet, index) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "doc-sheet-tab";
-        button.setAttribute("role", "tab");
         button.textContent = sheet.name;
         button.addEventListener("click", () => show(index));
         tabs.appendChild(button);

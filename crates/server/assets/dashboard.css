@@ -761,7 +761,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-toc-h2, .doc-toc-h3 { padding-inline-start: 6px; }
 .doc-sheet-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .doc-sheet-tab { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: var(--fs-2xs); cursor: pointer; }
-.doc-sheet-tab[aria-selected="true"] { border-color: #713340; background: #391a22; color: #ffe5e8; }
+.doc-sheet-tab[aria-pressed="true"] { border-color: #713340; background: #391a22; color: #ffe5e8; }
 .doc-sheet-wrap { overflow: auto; max-width: 100%; }
 .doc-code { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--code-bg); color: var(--tok-text); font: var(--fs-2xs)/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (min-width: 1100px) {
