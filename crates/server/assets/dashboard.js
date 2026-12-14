@@ -3363,6 +3363,7 @@
   // Document viewer: a side panel on wide screens, full screen on phones.
   // Previews come from /api/documents/{id}/view (sanitized on the server).
   let docViewerKeys = null;
+  let docViewerOpener = null; // the element that opened the viewer: focus goes back there on close
 
   function closeDocument() {
     const panel = document.querySelector(".doc-viewer");
@@ -3371,11 +3372,16 @@
     const hadFocus = panel.contains(document.activeElement);
     panel.remove();
     if (hadFocus) {
-      const main = document.querySelector(".app-main");
-      if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+      const opener = docViewerOpener;
+      if (opener?.isConnected) { opener.focus({ preventScroll: true }); }
+      else {
+        const main = document.querySelector(".app-main");
+        if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+      }
     }
     if (docViewerKeys) document.removeEventListener("keydown", docViewerKeys);
     docViewerKeys = null;
+    docViewerOpener = null;
   }
 
   function docSheet(sheet) {
@@ -3491,7 +3497,10 @@
     const kind = documentKind(doc);
     const meta = DOCUMENT_KINDS[kind];
     const fileUrl = `/api/documents/${Number(doc.id)}/file`;
+    // Remember the opener from the first open; switching between documents keeps the same opener.
+    const opener = document.querySelector(".doc-viewer") ? docViewerOpener : document.activeElement;
     closeDocument();
+    docViewerOpener = opener;
     const panel = document.createElement("aside");
     panel.className = "doc-viewer";
     panel.setAttribute("role", "dialog");
