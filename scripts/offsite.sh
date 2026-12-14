@@ -15,6 +15,11 @@ EXTRA="${HELIX_OFFSITE_EXTRA:-/srv/helix/davmail}"
 # Tokens (ntfy.env, calendar.env). Only root's off-site copy takes them: they are
 # encrypted by restic, and the local backup (backup.sh) never includes them.
 SECRETS="${HELIX_SECRETS_DIR:-/srv/helix/secrets}"
+# The knowledge vault (course notes copied from the PC) and uploaded documents
+# live under /srv/helix too. The local backup does not take them; the off-site
+# copy is the only encrypted copy, so it must.
+VAULT="${HELIX_OFFSITE_VAULT:-/srv/helix/vault}"
+DOCUMENTS="${HELIX_OFFSITE_DOCUMENTS:-/srv/helix/data/documents}"
 
 . "$(dirname "$0")/restic-env.sh"
 rc=0
@@ -28,6 +33,17 @@ if ! restic_env_complete; then
   echo "!! $RESTIC_ENV incomplet (RESTIC_REPOSITORY ou mot de passe manquant) : rien n'est envoyé" >&2
   exit 1
 fi
+
+# Refuse to write the "off-site" copy onto this CT's own disk: if the target is the USB
+# key, it must be mounted (otherwise /mnt/usb is an empty directory on the CT).
+case "$RESTIC_REPOSITORY" in
+  /mnt/usb|/mnt/usb/*)
+    if ! mountpoint -q /mnt/usb; then
+      echo "!! clé USB non montée sur /mnt/usb : copie hors site annulée" >&2
+      exit 1
+    fi
+    ;;
+esac
 
 echo "==> copie hors site (restic)"
 # Each path must resolve to itself: a symlink anywhere in it would make root back up
@@ -46,6 +62,8 @@ add_path "$DATA/backups"
 if [ -e "$CONF" ] || [ -L "$CONF" ]; then add_path "$CONF"; fi
 if [ -e "$EXTRA" ] || [ -L "$EXTRA" ]; then add_path "$EXTRA"; fi
 if [ -e "$SECRETS" ] || [ -L "$SECRETS" ]; then add_path "$SECRETS"; fi
+if [ -e "$VAULT" ] || [ -L "$VAULT" ]; then add_path "$VAULT"; fi
+if [ -e "$DOCUMENTS" ] || [ -L "$DOCUMENTS" ]; then add_path "$DOCUMENTS"; fi
 restic backup "${paths[@]}"
 # Retention deletes snapshots. With an append-only target (recommended, see
 # docs/SERVER.md) the writer cannot delete: set HELIX_OFFSITE_PRUNE=no in restic.env
