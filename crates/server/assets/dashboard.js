@@ -426,9 +426,7 @@
 
   // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
   function badgeHtml(name) {
-    // "overdue" is the Tâches tab pill: Danger text on the soft surface, named "3 en retard".
-    const danger = name === "overdue";
-    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}" role="img" hidden></span>`;
+    return `<span class="nav-badge" data-badge="${name}" role="img" hidden></span>`;
   }
 
   function setBadge(name, count) {
@@ -2966,10 +2964,11 @@
       const dayEvents = weekEvents.filter((event) => eventOnDay(event, day));
       const dayTasks = weekTasks.filter((task) => sameDay(task.due_at, day));
       const isToday = day.getTime() === today;
-      const label = new Intl.DateTimeFormat("fr-CH", { weekday: mode === "week" ? "short" : "long", day: "numeric", month: mode === "week" ? undefined : "long" }).format(day);
+      const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: mode === "week" ? "short" : "long" }).format(day).replace(".", "");
+      const dayLabel = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: mode === "week" ? undefined : "long" }).format(day);
       if (mode === "list" && !dayEvents.length && !dayTasks.length && !isToday) return "";
-      return `<section class="agenda-day ${isToday ? "is-today" : ""}" aria-label="${esc(formatDay(day))}">
-        <h2 class="agenda-day-head"><span>${esc(capitalize(label))}</span>${isToday ? '<span class="tag is-label">Aujourd’hui</span>' : ""}</h2>
+      return `<section class="agenda-day ${isToday ? "is-today" : ""}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
+        <h2 class="agenda-day-head"><span class="agenda-day-name">${esc(capitalize(weekday))}</span><span class="agenda-day-num">${esc(dayLabel)}</span>${isToday ? '<span class="tag is-label">Aujourd’hui</span>' : ""}</h2>
         <div class="agenda-day-items">
           ${dayEvents.map((event) => eventCard(event, linkedItems)).join("")}
           ${dayTasks.length ? `<div class="agenda-tasks"><span class="agenda-tasks-label">Échéances</span>${dayTasks.map(agendaTaskChip).join("")}</div>` : ""}
@@ -2985,6 +2984,11 @@
       </div>
       ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     const body = days.map(dayHtml).join("");
+    const chips = `<nav class="agenda-chips" aria-label="Jours de la semaine">${days.map((day, index) => {
+      const isToday = day.getTime() === today;
+      const name = new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(day).replace(".", "");
+      return `<button type="button" class="agenda-chip ${isToday ? "is-today" : ""}" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="document.getElementById('agenda-day-${day.getDay() || 7}')?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span>${esc(name)}</span><strong>${day.getDate()}</strong></button>`;
+    }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -2999,6 +3003,7 @@
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelvyxUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       ${calendarFilterBar(calendarFilters(events))}
+      ${chips}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     bindAgendaSwipe(page);
     if (state.focusEvent) {
