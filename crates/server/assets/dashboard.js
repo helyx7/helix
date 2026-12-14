@@ -1019,6 +1019,7 @@
         <div class="page-actions">
           <button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
           <button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
+          <button class="btn btn-quiet" type="button" onclick="HelixUI.openShutdown()">${icons.check}<span>Clore la journée</span></button>
         </div>
       </header>
       <nav class="overview-strip ${decideTotal + dueToday.length + todayEvents.length === 0 ? "is-empty" : ""}" aria-label="Résumé du jour">
@@ -4775,7 +4776,9 @@
       ${navButton("stats", "Statistiques", "stats")}
       ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
+      <button class="nav-link" type="button" data-shutdown>${icons.check}<span>Clore la journée</span></button>
       <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`;
+    dialog.querySelector("[data-shutdown]").addEventListener("click", () => { dialog.close(); openShutdown(); });
     dialog.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {
         dialog.close();
@@ -5168,6 +5171,7 @@
       const actions = [
         { group: "Actions", label: typed ? `Nouvelle tâche : « ${typed} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) },
         { group: "Actions", label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
+        { group: "Actions", label: "Clore la journée", hint: "Action", icon: "check", run: () => openShutdown() },
         { group: "Actions", label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
       ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
       items = [...recents, ...found, ...views, ...actions];
@@ -5234,6 +5238,103 @@
     dialog.querySelector("[data-close]").focus();
   }
 
+  // ---------- Fin de journée: what got done, what moves to tomorrow, then a short close ----------
+  // Tomorrow keeps the task's clock time (09:00 for all-day tasks). Uses the existing reschedule action.
+  function tomorrowDueAt(task, now) {
+    const due = task.due_at && !task.due_all_day ? new Date(task.due_at) : null;
+    const when = addDays(now, 1);
+    when.setHours(due ? due.getHours() : 9, due ? due.getMinutes() : 0, 0, 0);
+    return when.toISOString();
+  }
+
+  function moveToTomorrow(task) {
+    return api(`/api/tasks/${task.id}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action: "reschedule", due_at: tomorrowDueAt(task, new Date()) }),
+    });
+  }
+
+  async function openShutdown() {
+    if (document.querySelector("dialog.shutdown-sheet")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "shutdown-sheet";
+    dialog.setAttribute("aria-labelledby", "shutdownTitle");
+    dialog.innerHTML = '<div class="dialog-panel"><p class="visually-hidden" role="status">Chargement de la fin de journée…</p></div>';
+    document.body.appendChild(dialog);
+    let moved = false;
+    let busy = false;
+    dialog.addEventListener("close", () => { dialog.remove(); if (moved) refresh({ quiet: true }); }, { once: true });
+    dialog.showModal();
+
+    let tasks;
+    try { tasks = await recentTasks(); } catch (failure) { dialog.close(); toast(failure.message); return; }
+    const now = new Date();
+    const done = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now));
+    // Open today by due date, overdue ones included: they are still open today, so they can move to tomorrow too.
+    let open = tasks.filter((task) => (task.status === "open" || task.status === "late") && task.due_at && sameDay(task.due_at, now));
+
+    const paint = () => {
+      const closing = open.length
+        ? `${plural(open.length, "tâche reste", "tâches restent")} ouvertes pour demain. Bonne soirée.`
+        : done.length
+          ? `Journée close : ${plural(done.length, "tâche faite", "tâches faites")}. Bonne soirée.`
+          : "Rien d’ouvert pour aujourd’hui. Bonne soirée.";
+      dialog.innerHTML = `<div class="dialog-panel">
+        <header class="dialog-head"><div><h2 id="shutdownTitle">Fin de journée</h2><p>${esc(capitalize(formatDay(now)))}</p></div><button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
+        <div class="dialog-body shutdown-body">
+          <section class="shutdown-group" aria-labelledby="shutdownDoneHeading">
+            <h3 id="shutdownDoneHeading">Faites aujourd’hui <span class="panel-count">${done.length}</span></h3>
+            ${done.length
+              ? `<ul class="shutdown-list">${done.map((task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><time class="shutdown-meta" datetime="${esc(task.done_at)}">${timeLabel(task.done_at)}</time></li>`).join("")}</ul>`
+              : '<p class="shutdown-empty">Rien de coché aujourd’hui pour l’instant.</p>'}
+          </section>
+          <section class="shutdown-group" aria-labelledby="shutdownOpenHeading">
+            <h3 id="shutdownOpenHeading">Encore ouvertes <span class="panel-count">${open.length}</span></h3>
+            ${open.length
+              ? `<ul class="shutdown-list">${open.map((task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><span class="shutdown-meta">${task.due_all_day ? "Toute la journée" : timeLabel(task.due_at)}</span><button class="btn btn-small" type="button" data-tomorrow="${Number(task.id)}" aria-label="Reporter « ${esc(task.title)} » à demain">→ demain</button></li>`).join("")}</ul>
+                <button class="btn" type="button" data-all-tomorrow>Tout reporter à demain</button>`
+              : '<p class="shutdown-empty">Aucune tâche ouverte pour aujourd’hui.</p>'}
+          </section>
+          <p class="shutdown-close" role="status">${closing}</p>
+        </div>
+      </div>`;
+    };
+
+    const moveOne = async (task) => {
+      await moveToTomorrow(task);
+      moved = true;
+      open = open.filter((entry) => entry.id !== task.id);
+    };
+    dialog.addEventListener("click", async (event) => {
+      if (event.target === dialog || event.target.closest("[data-close]")) { dialog.close(); return; }
+      if (busy) return;
+      const one = event.target.closest("[data-tomorrow]");
+      const all = event.target.closest("[data-all-tomorrow]");
+      if (!one && !all) return;
+      busy = true;
+      try {
+        if (one) {
+          const task = open.find((entry) => String(entry.id) === one.dataset.tomorrow);
+          if (task) await moveOne(task);
+        } else {
+          const batch = open.length;
+          const failures = [];
+          for (const task of [...open]) {
+            try { await moveOne(task); } catch (failure) { failures.push(failure.message); }
+          }
+          if (failures.length) toast(`${plural(failures.length, "tâche n’a", "tâches n’ont")} pas pu être reportée : ${failures[0]}`);
+          else toast(`${plural(batch, "tâche reportée", "tâches reportées")} à demain.`);
+        }
+      } catch (failure) {
+        toast(failure.message);
+      } finally {
+        busy = false;
+        paint();
+      }
+    });
+    paint();
+  }
+
   function bindShortcuts() {
     document.addEventListener("keydown", (event) => {
       if (!state.user) return;
@@ -5269,6 +5370,7 @@
   }
 
   window.HelixUI = {
+    openShutdown,
     openSettings,
     showSettingsSection,
     addNote,

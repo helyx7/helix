@@ -4,7 +4,7 @@
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes.
 
-const CACHE = 'helix-shell-v30';
+const CACHE = 'helix-shell-v31';
 const SHELL = [
   '/',
   '/app.css',
