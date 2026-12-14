@@ -1144,6 +1144,8 @@
             ${decideTotal ? "" : `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}
           </section>
 
+          ${towerPanel([...needsDecision, ...[...dueToday].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)), ...doneToday], now)}
+
           ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
 
           <section class="panel" aria-labelledby="weekHeading">
@@ -1327,6 +1329,41 @@
     const minutes = Math.round((new Date(occStart(event)) - now) / 60000);
     if (minutes < 0) return null;
     return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  }
+
+  // One ranked row of the tower (shared with Tâches). Late rows get a red bar, done rows a check and strike-through.
+  function towerRow(task, rank, now) {
+    const done = task.status === "done";
+    const late = !done && isOverdue(task);
+    const leader = rank === 1 && !done && !late;
+    const tag = done ? "" : late ? "En retard" : sameDay(task.due_at, now) ? "Aujourd’hui" : dueChipLabel(task, now);
+    const time = task.due_all_day || !task.due_at ? "" : timeLabel(task.due_at);
+    const cls = ["tower-row", done ? "is-done" : "", late ? "is-late" : "", leader ? "is-leader" : ""].filter(Boolean).join(" ");
+    return `<div class="${cls}" data-task-id="${Number(task.id)}">
+      <span class="tower-rank" aria-hidden="true">${done ? icons.check : String(rank).padStart(2, "0")}</span>
+      <button class="tower-name" type="button" onclick="HelvyxUI.openTask(${Number(task.id)})">${esc(task.title)}</button>
+      <span class="tower-course">${esc(task.category || "Sans catégorie")}</span>
+      <span class="tower-time">${esc(time)}</span>
+      <span class="tower-tag ${late ? "is-late" : ""}">${esc(tag)}</span>
+    </div>`;
+  }
+
+  // Ranked list of the day's tasks above the timeline. Empty rows are not shown.
+  function towerPanel(tasks, now) {
+    const rows = tasks.filter((task, index, all) => all.findIndex((t) => t.id === task.id) === index);
+    const open = rows.filter((task) => task.status !== "done").length;
+    return `<section class="panel tower-panel" aria-labelledby="towerHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="towerHeading">Aujourd’hui</h2><p class="panel-description">Tâches du jour, dans l’ordre.</p></div><span class="panel-count">${open}</span></header>
+      <div class="tower">${rows.map((task, i) => towerRow(task, i + 1, now)).join("") || '<div class="empty-state"><strong>Rien de prévu aujourd’hui.</strong></div>'}</div>
+    </section>`;
+  }
+
+  // Short French label for a future due date (weekday, or day and month).
+  function dueChipLabel(task, now) {
+    if (!task.due_at) return "";
+    if (sameDay(task.due_at, addDays(now, 1))) return "Demain";
+    const days = Math.round((startOfLocalDay(new Date(task.due_at)) - startOfLocalDay(now)) / 86400000);
+    return days <= 7 ? "Cette semaine" : "Plus tard";
   }
 
   // LED digits when numerals.js is loaded, plain text otherwise.
