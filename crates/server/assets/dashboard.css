@@ -2050,3 +2050,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
   .skeleton-grid.is-today { grid-template-columns: minmax(0, 1fr); }
 }
 .empty-state .empty-action { min-height: var(--tap); margin-top: var(--space-2); }
+/* Phone: the toast sits above the red add button (bottom 78px, 56px tall, plus a 12px gap), not on top of it. */
+@media (max-width: 800px) {
+  .toast { bottom: calc(146px + var(--safe-bottom)); }
+}
