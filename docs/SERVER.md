@@ -141,6 +141,17 @@ Un commit sur `main` ne suffit plus : sans tag signé par une clé de
 `/etc/helix/allowed_signers`, rien n'est compilé ni exécuté.
 Journal : `journalctl -u helix-update`.
 
+La compilation ne tourne pas en root : elle part d'une copie du tag, sous le
+compte `helix-build` (sans droits, dossier `/var/lib/helix-build`, créé par
+`install.sh system`). Une fois, sur CT 101, installer la toolchain Rust de ce
+compte :
+
+```bash
+runuser -u helix-build -- env HOME=/var/lib/helix-build CARGO_HOME=/var/lib/helix-build/cargo RUSTUP_HOME=/var/lib/helix-build/rustup sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
+```
+
+Root vérifie la signature du tag, copie le binaire compilé et le installe.
+
 Mise en place, une fois :
 
 ```bash
