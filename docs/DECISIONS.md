@@ -275,3 +275,11 @@ Raisons, vérifiées en lisant le source icalendar 0.17.17 :
 Le crate reste une option future pour l'expansion RRULE seulement (`recurrence`), si nos
 cas limites le justifient. Aucune dépendance n'est ajoutée.
 
+
+## ADR-014 — Licence AGPL-3.0-or-later, nom et logo réservés
+
+**Date :** 2026-12-14. **Décision :** passer de MIT à AGPL-3.0-or-later ; le nom Helvyx et
+le logo sont réservés (`TRADEMARKS.md`).
+**Pourquoi :** Helvyx est un service web ; l'AGPL oblige quiconque le modifie et l'héberge
+pour d'autres à publier ses changements. Seul auteur du code : le relicenciement est possible.
+**Écarté :** MIT (permet une reprise fermée), GPL-3.0 (ne couvre pas l'usage en réseau).
