@@ -1,18 +1,18 @@
 use anyhow::{Context, Result, bail};
 
 use clap::{Parser, Subcommand};
-use helix_core::config::Config;
-use helix_core::db;
-use helix_core::models::Source;
-use helix_ingest::Engine;
-use helix_ingest::manage::{self, SourceError};
-use helix_notify::Notifier;
+use helvyx_core::config::Config;
+use helvyx_core::db;
+use helvyx_core::models::Source;
+use helvyx_ingest::Engine;
+use helvyx_ingest::manage::{self, SourceError};
+use helvyx_notify::Notifier;
 use std::io::IsTerminal;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
 #[derive(Parser)]
-#[command(name = "helix", version, about = "Helix — hub personnel (Rust)")]
+#[command(name = "helvyx", version = helvyx_core::app_version(), about = "Helvyx — hub personnel (Rust)")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -127,7 +127,7 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "helix=info,tower_http=warn".into()),
+                .unwrap_or_else(|_| "helvyx=info,tower_http=warn".into()),
         )
         .init();
 
@@ -157,11 +157,11 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         tracing::warn!("{warning}");
     }
     let addr = cfg.bind_addr();
-    let state = helix_server::build_state(cfg.clone()).await?;
+    let state = helvyx_server::build_state(cfg.clone()).await?;
 
     // Automatic sync: schedule from the UI (settings key `sync`), checked
     // every 30 s; a first run shortly after boot when run_on_start is set.
-    tokio::spawn(helix_ingest::scheduler::run(
+    tokio::spawn(helvyx_ingest::scheduler::run(
         state.engine.clone(),
         cfg.sync.run_on_start,
     ));
@@ -177,7 +177,7 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            match helix_ingest::run_cycle(
+            match helvyx_ingest::run_cycle(
                 &worker_pool,
                 &worker_notifier,
                 &worker_cfg.server.base_url,
@@ -194,11 +194,11 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
     });
 
     let stopper = state.clone();
-    let app = helix_server::router(state);
+    let app = helvyx_server::router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .with_context(|| format!("binding {addr}"))?;
-    tracing::info!("helix listening on http://{addr}");
+    tracing::info!("helvyx listening on http://{addr}");
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
@@ -249,7 +249,7 @@ async fn user(cmd: UserCmd) -> Result<()> {
                 if std::io::stdin().is_terminal() {
                     bail!(
                         "--password-stdin lit le mot de passe dans un tube, pas dans un terminal : \
-                         printf '%s\\n' MOT_DE_PASSE | helix user add {username} --password-stdin"
+                         printf '%s\\n' MOT_DE_PASSE | helvyx user add {username} --password-stdin"
                     );
                 }
                 read_password_line(std::io::stdin().lock())?
@@ -261,7 +261,7 @@ async fn user(cmd: UserCmd) -> Result<()> {
                 }
                 first
             };
-            let user = helix_core::auth::create_user(&pool, &username, &password).await?;
+            let user = helvyx_core::auth::create_user(&pool, &username, &password).await?;
             println!("utilisateur créé : {} (id {})", user.username, user.id);
         }
         UserCmd::List => {
@@ -341,11 +341,11 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             Ok((name, items)) => {
                 println!("source supprimée : {name} (#{id}) et ses {items} élément(s) importé(s)")
             }
-            Err(SourceError::NotFound) => bail!("source {id} introuvable (helix source list)"),
+            Err(SourceError::NotFound) => bail!("source {id} introuvable (helvyx source list)"),
             Err(e) => bail!("{e}"),
         },
         SourceCmd::Kinds => {
-            for (kind, description) in helix_ingest::KINDS {
+            for (kind, description) in helvyx_ingest::KINDS {
                 println!("{kind:<10} {description}");
             }
         }
@@ -369,7 +369,7 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
         vec![(s.name.clone(), engine.sync_source(&s).await)]
     } else {
         // A manual full sync counts for the schedule like an automatic one.
-        let _ = helix_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;
+        let _ = helvyx_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;
         engine.sync_all().await
     };
 
@@ -396,7 +396,7 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
 /// Notifier with the runtime settings saved from the UI applied.
 async fn notifier_for(cfg: &Config, pool: &sqlx::SqlitePool) -> Notifier {
     let notifier = Notifier::from_config(cfg);
-    match helix_core::notifications::load_settings(pool, &cfg.notifications).await {
+    match helvyx_core::notifications::load_settings(pool, &cfg.notifications).await {
         Ok(s) => notifier.apply_settings(&s),
         Err(e) => tracing::warn!("loading notification settings failed: {e}"),
     }
@@ -408,14 +408,14 @@ async fn agent(cmd: AgentCmd) -> Result<()> {
     let pool = db::connect(&cfg).await?;
     match cmd {
         AgentCmd::Token => {
-            let token = helix_core::auth::create_agent_token(&pool).await?;
+            let token = helvyx_core::auth::create_agent_token(&pool).await?;
             println!("{token}");
             eprintln!(
                 "Jeton agent (lecture seule). Copie-le maintenant : il ne sera plus affiché."
             );
         }
         AgentCmd::Revoke => {
-            let n = helix_core::auth::revoke_agent_tokens(&pool).await?;
+            let n = helvyx_core::auth::revoke_agent_tokens(&pool).await?;
             println!("{n} jeton(s) agent révoqué(s).");
         }
     }
@@ -435,8 +435,8 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
                     Config::config_path().display()
                 );
             }
-            let notice = helix_ingest::test_notice(&base);
-            let (id, delivery) = helix_ingest::send_now(&pool, &notifier, "test", &notice).await?;
+            let notice = helvyx_ingest::test_notice(&base);
+            let (id, delivery) = helvyx_ingest::send_now(&pool, &notifier, "test", &notice).await?;
             println!(
                 "✓ notification #{id} envoyée via : {}",
                 delivery.channels.join(", ")
@@ -457,10 +457,11 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
             }
         }
         NotifyCmd::Send { title, body } => {
-            let notice = helix_notify::Notice::new(title, body)
+            let notice = helvyx_notify::Notice::new(title, body)
                 .priority(4)
                 .tag("warning");
-            let (id, delivery) = helix_ingest::send_now(&pool, &notifier, "alert", &notice).await?;
+            let (id, delivery) =
+                helvyx_ingest::send_now(&pool, &notifier, "alert", &notice).await?;
             if delivery.channels.is_empty() {
                 bail!(
                     "notification #{id} non envoyée : {}",
@@ -472,7 +473,7 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
                 delivery.channels.join(", ")
             );
         }
-        NotifyCmd::Digest => match helix_ingest::send_digest_now(&pool, &notifier, &base).await? {
+        NotifyCmd::Digest => match helvyx_ingest::send_digest_now(&pool, &notifier, &base).await? {
             Some((id, delivery)) => {
                 println!(
                     "✓ résumé #{id} envoyé via : {}",
@@ -510,8 +511,8 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
 async fn doctor(json: bool) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
-    let report = helix_core::readiness::check(&cfg, &pool).await;
-    let health = helix_core::health::report(&cfg, &pool, chrono::Utc::now()).await;
+    let report = helvyx_core::readiness::check(&cfg, &pool).await;
+    let health = helvyx_core::health::report(&cfg, &pool, chrono::Utc::now()).await;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&health)?);
@@ -519,8 +520,8 @@ async fn doctor(json: bool) -> Result<()> {
     }
 
     println!(
-        "helix {} — état\n  config {}  |  données {}\n",
-        env!("CARGO_PKG_VERSION"),
+        "helvyx {} — état\n  config {}  |  données {}\n",
+        helvyx_core::app_version(),
         Config::config_path().display(),
         cfg.paths.data_dir.display()
     );
@@ -528,8 +529,8 @@ async fn doctor(json: bool) -> Result<()> {
     println!("État : {}", health.summary);
     for problem in &health.problems {
         let mark = match problem.level {
-            helix_core::health::Level::Error => '✗',
-            helix_core::health::Level::Warning => '!',
+            helvyx_core::health::Level::Error => '✗',
+            helvyx_core::health::Level::Warning => '!',
         };
         println!("  {mark} {}", problem.title);
         println!("      {} → {}", problem.detail, problem.action);
@@ -538,9 +539,9 @@ async fn doctor(json: bool) -> Result<()> {
 
     for check in &report.checks {
         let mark = match check.status {
-            helix_core::readiness::Status::Ok => '✓',
-            helix_core::readiness::Status::Warn => '!',
-            helix_core::readiness::Status::Missing => '✗',
+            helvyx_core::readiness::Status::Ok => '✓',
+            helvyx_core::readiness::Status::Warn => '!',
+            helvyx_core::readiness::Status::Missing => '✗',
         };
         println!("  {mark} {:<20} {}", check.label, check.detail);
         if let Some(action) = &check.action {
@@ -553,7 +554,7 @@ async fn doctor(json: bool) -> Result<()> {
         report.ok, report.warnings, report.missing
     );
     if report.android_ready {
-        println!("Téléphone : prêt — lance `helix connect` pour le lien et le QR code.");
+        println!("Téléphone : prêt — lance `helvyx connect` pour le lien et le QR code.");
     } else {
         println!("Téléphone : pas encore prêt — voir docs/ANDROID.md.");
     }
@@ -569,7 +570,7 @@ async fn connect() -> Result<()> {
     let ntfy = cfg.notifications.ntfy_url.trim_end_matches('/');
     let topic = cfg.notifications.ntfy_topic.trim();
 
-    println!("Helix — connecter un téléphone\n");
+    println!("Helvyx — connecter un téléphone\n");
 
     println!("PARTIE 1 — SUR L'ORDINATEUR (une seule fois)");
     if https {
@@ -585,12 +586,12 @@ async fn connect() -> Result<()> {
         println!("         [server]");
         println!("         base_url = \"https://….ts.net\"");
         println!("         secure_cookies = true");
-        println!("    c) redémarre : systemctl --user restart helix");
-        println!("       (sur le Pi : sudo systemctl restart helix)\n");
+        println!("    c) redémarre : systemctl --user restart helvyx");
+        println!("       (sur le Pi : sudo systemctl restart helvyx)\n");
     }
 
     if topic.is_empty() {
-        let suggestion = format!("helix-{}", random_hex(12));
+        let suggestion = format!("helvyx-{}", random_hex(12));
         println!("  ✗ Aucun sujet ntfy : le téléphone ne recevra rien.\n");
         println!("    a) génère un sujet long et imprévisible :");
         println!("         openssl rand -hex 12     (exemple : {suggestion})");
@@ -599,7 +600,7 @@ async fn connect() -> Result<()> {
         println!("         ntfy_url = \"https://ntfy.sh\"");
         println!("         ntfy_topic = \"{suggestion}\"");
         println!("    c) redémarre le service, puis teste :");
-        println!("         curl -d \"test helix\" {ntfy}/{suggestion}\n");
+        println!("         curl -d \"test helvyx\" {ntfy}/{suggestion}\n");
     } else {
         println!("  ✓ ntfy prêt : sujet « {topic} »");
         println!("    {ntfy}/{topic}\n");
@@ -636,8 +637,8 @@ async fn connect() -> Result<()> {
     }
     println!("  4. Calendrier : app Calendrier → « Ajouter un calendrier →");
     println!("     Depuis une URL » → colle :");
-    println!("     {base}/cal/{}/helix.ics", cfg.calendar.token);
-    println!("  5. Teste : Réglages → « Envoyer un test » dans Helix, puis coupe");
+    println!("     {base}/cal/{}/helvyx.ics", cfg.calendar.token);
+    println!("  5. Teste : Réglages → « Envoyer un test » dans Helvyx, puis coupe");
     println!("     le Wi-Fi et rouvre l'app (la coquille s'ouvre hors ligne).\n");
 
     println!("PARTIE 3 — TERMUX (optionnel, pour le terminal)");

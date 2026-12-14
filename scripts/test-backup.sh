@@ -2,7 +2,7 @@
 # Checks the backup split (#38) in a sandbox: fake sqlite3 and restic on PATH, no real
 # repository, no real secrets.
 #   - backup.sh: local copy only. It never runs restic and never reads restic.env.
-#   - offsite.sh: run by helix-offsite.service (root). The env file is loaded the way
+#   - offsite.sh: run by helvyx-offsite.service (root). The env file is loaded the way
 #     systemd loads it (EnvironmentFile), then offsite.sh runs.
 #   - backup-status.sh: one result file per kind (local, offsite).
 #   - unit files: the local unit never references restic.
@@ -15,7 +15,7 @@ repo_root=$(cd "$src/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/stub" "$t/data" "$t/extra/davmail" "$t/extra/vault" "$t/extra/documents" "$t/state"
 echo 'model = 1' > "$t/config.toml"
-printf 'db' > "$t/data/helix.db"
+printf 'db' > "$t/data/helvyx.db"
 cat > "$t/stub/sqlite3" <<'STUB'
 #!/bin/sh
 f=$(printf '%s' "$2" | cut -d"'" -f2)
@@ -58,7 +58,7 @@ clean() { rm -f "$t/restic.log" "$t/env-sourced" "$t/out"; }
 # Runs backup.sh with an empty environment: no RESTIC_* variables, no env file loaded.
 local_backup() {
   env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
-    HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" \
+    HELVYX_DATA_DIR="$t/data" HELVYX_CONFIG="$t/config.toml" \
     bash "$src/backup.sh" >"$t/out" 2>&1
 }
 
@@ -67,16 +67,16 @@ local_backup() {
 offsite() {
   local envfile="$1"; shift
   env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
-    HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" HELIX_OFFSITE_EXTRA="$t/extra/davmail" \
-    HELIX_OFFSITE_VAULT="$t/extra/vault" HELIX_OFFSITE_DOCUMENTS="$t/extra/documents" \
-    HELIX_RESTIC_ENV="$envfile" "$@" bash "$src/offsite.sh" >"$t/out" 2>&1
+    HELVYX_DATA_DIR="$t/data" HELVYX_CONFIG="$t/config.toml" HELVYX_OFFSITE_EXTRA="$t/extra/davmail" \
+    HELVYX_OFFSITE_VAULT="$t/extra/vault" HELVYX_OFFSITE_DOCUMENTS="$t/extra/documents" \
+    HELVYX_RESTIC_ENV="$envfile" "$@" bash "$src/offsite.sh" >"$t/out" 2>&1
 }
 
 # --- backup.sh: local only -------------------------------------------------------
 # 1. Local copy is made; restic is never run.
 clean
 local_backup || fail "local: should exit 0"
-ls "$t/data/backups"/helix-*.db >/dev/null || fail "local: local copy missing"
+ls "$t/data/backups"/helvyx-*.db >/dev/null || fail "local: local copy missing"
 [ ! -e "$t/restic.log" ] || fail "local: restic must not run from backup.sh"
 grep -q 'restic' "$src/backup.sh" && fail "local: backup.sh must not mention restic"
 ok "backup.sh: local copy only, no restic"
@@ -84,7 +84,7 @@ ok "backup.sh: local copy only, no restic"
 # 2. restic.env present next to the data: backup.sh must not source it or print it.
 clean
 env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/fail" \
-  HELIX_DATA_DIR="$t/data" HELIX_CONFIG="$t/config.toml" HELIX_RESTIC_ENV="$t/restic.env" \
+  HELVYX_DATA_DIR="$t/data" HELVYX_CONFIG="$t/config.toml" HELVYX_RESTIC_ENV="$t/restic.env" \
   bash "$src/backup.sh" >"$t/out" 2>&1 || fail "local+env: should exit 0"
 [ ! -e "$t/env-sourced" ] || fail "local+env: backup.sh sourced restic.env"
 [ ! -e "$t/restic.log" ] || fail "local+env: restic must not run"
@@ -119,12 +119,12 @@ grep -q "^restic backup $t/data/backups $t/config.toml$" "$t/restic.log" || fail
 mkdir "$t/extra/davmail" "$t/extra/vault" "$t/extra/documents"
 ok "offsite.sh: davmail, vault and documents included only when present"
 
-# 6. Append-only target: HELIX_OFFSITE_PRUNE=no skips forget entirely.
+# 6. Append-only target: HELVYX_OFFSITE_PRUNE=no skips forget entirely.
 clean
-offsite "$t/restic.env" HELIX_OFFSITE_PRUNE=no || fail "offsite no-prune: should exit 0"
+offsite "$t/restic.env" HELVYX_OFFSITE_PRUNE=no || fail "offsite no-prune: should exit 0"
 grep -q "^restic backup " "$t/restic.log" || fail "offsite no-prune: backup missing"
 grep -q "restic forget" "$t/restic.log" && fail "offsite no-prune: forget must not run"
-ok "offsite.sh: HELIX_OFFSITE_PRUNE=no keeps the append-only writer from deleting"
+ok "offsite.sh: HELVYX_OFFSITE_PRUNE=no keeps the append-only writer from deleting"
 
 # 6b. Credentials file refused: wrong owner, group/other-writable, symlink. restic never runs.
 clean
@@ -139,7 +139,7 @@ done
 [ ! -e "$t/restic.log" ] || fail "offsite mode: restic must not run for 644/640/group"
 offsite "$t/restic.env" FAKESTAT="0 0 400" || fail "offsite mode: 400 owned by root must be accepted"
 clean
-# Directory of the file (/etc/helix in production): root-owned, not group/other-writable.
+# Directory of the file (/etc/helvyx in production): root-owned, not group/other-writable.
 if offsite "$t/restic.env" FAKEDIRSTAT="0 0 777"; then fail "offsite dir: world-writable dir must be refused"; fi
 if offsite "$t/restic.env" FAKEDIRSTAT="0 0 775"; then fail "offsite dir: group-writable dir must be refused"; fi
 if offsite "$t/restic.env" FAKEDIRSTAT="1000 0 755"; then fail "offsite dir: non-root dir must be refused"; fi
@@ -178,7 +178,7 @@ ok "offsite.sh: USB target refused when /mnt/usb is not mounted"
 # 6e. Symlinked DATA dir: refused before restic runs (realpath must equal the path).
 clean
 ln -sfn "$t/data" "$t/data-link"
-if offsite "$t/restic.env" HELIX_DATA_DIR="$t/data-link"; then fail "offsite symlink data: must be refused"; fi
+if offsite "$t/restic.env" HELVYX_DATA_DIR="$t/data-link"; then fail "offsite symlink data: must be refused"; fi
 grep -q "lien symbolique" "$t/out" || fail "offsite symlink data: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite symlink data: restic must not run"
 rm -f "$t/data-link"
@@ -187,7 +187,7 @@ ok "offsite.sh: symlinked data dir refused"
 # 6d. Symlinked config (or data, or davmail folder): refused, never followed.
 clean
 ln -sfn "$t/config.toml" "$t/conf-link.toml"
-if offsite "$t/restic.env" HELIX_CONFIG="$t/conf-link.toml"; then fail "offsite symlink config: must be refused"; fi
+if offsite "$t/restic.env" HELVYX_CONFIG="$t/conf-link.toml"; then fail "offsite symlink config: must be refused"; fi
 grep -q "lien symbolique" "$t/out" || fail "offsite symlink config: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite symlink config: restic must not run"
 rm -f "$t/conf-link.toml"
@@ -211,9 +211,9 @@ rm -f "$t/fail"; ok "offsite.sh: restic failure, non-zero exit"
 # --- backup-status.sh: one file per kind ----------------------------------------------
 # 8. Local and offsite results go to separate files and do not overwrite each other.
 rm -f "$t/state"/*.json
-PATH="$t/stub:$PATH" HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/restic.env" SERVICE_RESULT=success EXIT_STATUS=0 \
+PATH="$t/stub:$PATH" HELVYX_BACKUP_STATE="$t/state" HELVYX_RESTIC_ENV="$t/restic.env" SERVICE_RESULT=success EXIT_STATUS=0 \
   bash "$src/backup-status.sh" local
-PATH="$t/stub:$PATH" HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/absent.env" SERVICE_RESULT=exit-code EXIT_STATUS=1 \
+PATH="$t/stub:$PATH" HELVYX_BACKUP_STATE="$t/state" HELVYX_RESTIC_ENV="$t/absent.env" SERVICE_RESULT=exit-code EXIT_STATUS=1 \
   bash "$src/backup-status.sh" offsite
 [ -f "$t/state/status.json" ] || fail "status: local file missing"
 [ -f "$t/state/offsite.json" ] || fail "status: offsite file missing"
@@ -226,14 +226,14 @@ grep -q '"offsite_configured":false' "$t/state/offsite.json" || fail "status: of
 nothing_secret || fail "status: secret written"
 # offsite_configured must use the same test: an incomplete file counts as not configured.
 rm -f "$t/state"/*.json
-PATH="$t/stub:$PATH" HELIX_BACKUP_STATE="$t/state" HELIX_RESTIC_ENV="$t/partial.env" SERVICE_RESULT=success EXIT_STATUS=0 \
+PATH="$t/stub:$PATH" HELVYX_BACKUP_STATE="$t/state" HELVYX_RESTIC_ENV="$t/partial.env" SERVICE_RESULT=success EXIT_STATUS=0 \
   bash "$src/backup-status.sh" offsite
 grep -q '"offsite_configured":false' "$t/state/offsite.json" || fail "status: incomplete file must say offsite false"
 ok "backup-status.sh: local and offsite results kept apart, no secret, no temp file"
 
 # 9. Unknown kind is refused and writes nothing.
 rm -f "$t/state"/*.json
-if HELIX_BACKUP_STATE="$t/state" bash "$src/backup-status.sh" both 2>/dev/null; then
+if HELVYX_BACKUP_STATE="$t/state" bash "$src/backup-status.sh" both 2>/dev/null; then
   fail "status: unknown kind must fail"
 fi
 [ -z "$(ls -A "$t/state")" ] || fail "status: unknown kind wrote a file"
@@ -241,40 +241,40 @@ ok "backup-status.sh: unknown kind refused"
 
 # --- units: only the root unit may see the restic credentials -------------------------
 d="$repo_root/deploy"
-grep -q '^OnSuccess=helix-offsite.service$' "$d/helix-backup.service" || fail "units: local unit must start offsite on success"
-# %N (name without suffix) gives helix-alert@helix-backup.service; %n would give a double ".service".
-for u in helix-backup helix-offsite helix-update; do
-  grep -q "^OnFailure=helix-alert@%N.service$" "$d/$u.service" || fail "units: $u needs OnFailure=helix-alert@%N.service"
+grep -q '^OnSuccess=helvyx-offsite.service$' "$d/helvyx-backup.service" || fail "units: local unit must start offsite on success"
+# %N (name without suffix) gives helvyx-alert@helvyx-backup.service; %n would give a double ".service".
+for u in helvyx-backup helvyx-offsite helvyx-update; do
+  grep -q "^OnFailure=helvyx-alert@%N.service$" "$d/$u.service" || fail "units: $u needs OnFailure=helvyx-alert@%N.service"
 done
-grep -q 'journalctl -u %i.service' "$d/helix-alert@.service" || fail "units: alert template must point at %i.service"
-grep -q '^User=root$' "$d/helix-offsite.service" || fail "units: offsite unit must run as root"
-grep -q '/etc/helix/restic.env' "$repo_root/scripts/offsite.sh" || fail "units: offsite.sh must read /etc/helix/restic.env"
-grep -q '^ExecStart=/bin/bash /usr/local/lib/helix/offsite.sh$' "$d/helix-offsite.service" || fail "units: offsite ExecStart wrong"
-grep -q '^User=helix$' "$d/helix-backup.service" || fail "units: local unit must run as helix"
-grep -q 'restic' "$d/helix-backup.service" && fail "units: local unit must not mention restic"
-! grep -q 'restic' "$d"/helix-backup.service || fail "units: local unit must not reference restic at all"
-! grep -q 'EnvironmentFile' "$d"/helix-offsite.service || fail "units: offsite unit must not load an env file (offsite.sh checks it)"
-grep -q 'install -d -o root -g root -m 755 "$DATA"' "$repo_root/scripts/install.sh" || fail "install: /srv/helix must be root-owned 755"
-grep -q 'install -d -o helix -g helix -m 750 "$DATA/data"' "$repo_root/scripts/install.sh" || fail "install: only data/ is helix-owned"
-grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
-dropin="$d/helix-offsite.service.d/usb-readwrite.conf"
+grep -q 'journalctl -u %i.service' "$d/helvyx-alert@.service" || fail "units: alert template must point at %i.service"
+grep -q '^User=root$' "$d/helvyx-offsite.service" || fail "units: offsite unit must run as root"
+grep -q '/etc/helvyx/restic.env' "$repo_root/scripts/offsite.sh" || fail "units: offsite.sh must read /etc/helvyx/restic.env"
+grep -q '^ExecStart=/bin/bash /usr/local/lib/helvyx/offsite.sh$' "$d/helvyx-offsite.service" || fail "units: offsite ExecStart wrong"
+grep -q '^User=helvyx$' "$d/helvyx-backup.service" || fail "units: local unit must run as helvyx"
+grep -q 'restic' "$d/helvyx-backup.service" && fail "units: local unit must not mention restic"
+! grep -q 'restic' "$d"/helvyx-backup.service || fail "units: local unit must not reference restic at all"
+! grep -q 'EnvironmentFile' "$d"/helvyx-offsite.service || fail "units: offsite unit must not load an env file (offsite.sh checks it)"
+grep -q 'install -d -o root -g root -m 755 "$DATA"' "$repo_root/scripts/install.sh" || fail "install: /srv/helvyx must be root-owned 755"
+grep -q 'install -d -o helvyx -g helvyx -m 750 "$DATA/data"' "$repo_root/scripts/install.sh" || fail "install: only data/ is helvyx-owned"
+grep -q 'helvyx-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
+dropin="$d/helvyx-offsite.service.d/usb-readwrite.conf"
 [ -f "$dropin" ] || fail "units: USB drop-in missing"
 grep -q '^ReadWritePaths=-/mnt/usb$' "$dropin" || fail "units: drop-in must use ReadWritePaths=-/mnt/usb (optional path)"
-grep -q 'helix-offsite.service.d' "$repo_root/scripts/install.sh" || fail "install: drop-in directory not installed"
+grep -q 'helvyx-offsite.service.d' "$repo_root/scripts/install.sh" || fail "install: drop-in directory not installed"
 grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
-ok "units: local unit runs as helix, starts offsite on success; credentials read by offsite.sh only"
+ok "units: local unit runs as helvyx, starts offsite on success; credentials read by offsite.sh only"
 
-# systemd-analyze verify on the units, when systemd is here. The helix binary is
+# systemd-analyze verify on the units, when systemd is here. The helvyx binary is
 # installed by install.sh, not in this sandbox: that one message is expected, anything else fails.
 if command -v systemd-analyze >/dev/null 2>&1; then
   ud="$t/units"; mkdir "$ud"
-  cp "$d"/helix-backup.service "$d"/helix-backup.timer "$d"/helix-offsite.service \
-    "$d"/helix-update.service "$d"/helix-update.timer "$d/helix-alert@.service" "$ud/"
-  out=$(cd "$ud" && systemd-analyze verify helix-backup.service helix-backup.timer helix-offsite.service \
-    helix-update.service helix-update.timer 'helix-alert@.service' 2>&1 || true)
-  bad=$(printf '%s\n' "$out" | grep -v '^$' | grep -v '/usr/local/bin/helix is not executable: No such file or directory' || true)
+  cp "$d"/helvyx-backup.service "$d"/helvyx-backup.timer "$d"/helvyx-offsite.service \
+    "$d"/helvyx-update.service "$d"/helvyx-update.timer "$d/helvyx-alert@.service" "$ud/"
+  out=$(cd "$ud" && systemd-analyze verify helvyx-backup.service helvyx-backup.timer helvyx-offsite.service \
+    helvyx-update.service helvyx-update.timer 'helvyx-alert@.service' 2>&1 || true)
+  bad=$(printf '%s\n' "$out" | grep -v '^$' | grep -v '/usr/local/bin/helvyx is not executable: No such file or directory' || true)
   [ -z "$bad" ] || fail "systemd-analyze verify: $bad"
-  ok "systemd-analyze verify: units parse (helix binary not in sandbox)"
+  ok "systemd-analyze verify: units parse (helvyx binary not in sandbox)"
 else
   ok "systemd-analyze not installed: unit verify skipped"
 fi

@@ -6,7 +6,7 @@
 # Le mot de passe n'est jamais un argument : curl le demande lui-même.
 set -euo pipefail
 
-LOG="/srv/helix/davmail/davmail.log"
+LOG="/srv/helvyx/davmail/davmail.log"
 
 if [[ $# -ne 1 || "$1" != *@* ]]; then
   echo "Usage : davmail-check.sh <adresse école>" >&2

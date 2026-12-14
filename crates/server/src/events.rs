@@ -8,8 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
-use helix_core::models::Event;
-use helix_core::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
+use helvyx_core::models::Event;
+use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -152,7 +152,7 @@ pub fn expand(
             .collect(),
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
-            helix_core::recurrence::warn_unsupported_once(e.id, &err);
+            helvyx_core::recurrence::warn_unsupported_once(e.id, &err);
             if in_range(start) && !deleted(start) {
                 vec![view(e, start, end, true)]
             } else {
@@ -426,7 +426,7 @@ pub async fn create(
     let title = clean_title(&req.title)?;
     let (start, end, all_day) =
         resolve_span(&req.start_at, req.end_at.as_deref(), req.all_day, tz)?;
-    let uid = format!("manual-{}@helix", helix_core::config::random_hex(12));
+    let uid = format!("manual-{}@helvyx", helvyx_core::config::random_hex(12));
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO events
          (uid, title, start_at, end_at, all_day, location, description, category, color, rrule,
@@ -577,7 +577,7 @@ pub async fn update(
     qb.build().execute(&state.pool).await?;
     // Times, rule, reminder or visibility may have changed: the worker
     // re-creates the right pending reminders on its next tick.
-    helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
+    helvyx_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(series_view(&fetch(&state.pool, id).await?)))
 }
@@ -603,7 +603,7 @@ pub async fn delete(
 ) -> Result<Json<Value>, AppError> {
     fetch(&state.pool, id).await?;
     for id in with_moved(&state.pool, id).await? {
-        helix_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
+        helvyx_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
         sqlx::query(
             "UPDATE events SET trashed_at = coalesce(trashed_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ? AND purged = 0",
         )
@@ -629,8 +629,8 @@ pub async fn past(
 ) -> Result<Json<Vec<EventView>>, AppError> {
     let days = q
         .days
-        .unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS)
-        .clamp(1, helix_core::trash::INBOX_MAX_DAYS);
+        .unwrap_or(helvyx_core::trash::INBOX_DEFAULT_DAYS)
+        .clamp(1, helvyx_core::trash::INBOX_MAX_DAYS);
     let rows = inbox_rows(&state.pool, days).await?;
     let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
     enrich(&state, &mut out);
@@ -641,7 +641,7 @@ async fn inbox_rows(pool: &SqlitePool, days: i64) -> Result<Vec<Event>, sqlx::Er
     let now = Utc::now();
     sqlx::query_as(&format!(
         "{EVENT_SELECT} AS e WHERE {} ORDER BY julianday(e.start_at) DESC, e.id DESC LIMIT 500",
-        helix_core::trash::PAST_EVENT_FILTER
+        helvyx_core::trash::PAST_EVENT_FILTER
     ))
     .bind(now.to_rfc3339())
     .bind((now - Duration::days(days)).to_rfc3339())
@@ -723,7 +723,7 @@ pub async fn decide(
         }
         "trash" => {
             for id in with_moved(pool, id).await? {
-                helix_ingest::reminders::cancel_event_reminders(pool, id).await?;
+                helvyx_ingest::reminders::cancel_event_reminders(pool, id).await?;
                 sqlx::query(&format!(
                     "UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?"
                 ))
@@ -761,8 +761,8 @@ pub async fn decide_all(
     let ids: Vec<i64> = inbox_rows(
         &state.pool,
         req.days
-            .unwrap_or(helix_core::trash::INBOX_DEFAULT_DAYS)
-            .clamp(1, helix_core::trash::INBOX_MAX_DAYS),
+            .unwrap_or(helvyx_core::trash::INBOX_DEFAULT_DAYS)
+            .clamp(1, helvyx_core::trash::INBOX_MAX_DAYS),
     )
     .await?
     .into_iter()

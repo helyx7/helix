@@ -1,0 +1,28 @@
+[Unit]
+OnFailure=helvyx-alert@%N.service
+Description=Helvyx : copie hors site chiffrée (restic), lancée après la sauvegarde locale
+Documentation=https://github.com/helyx7/helvyx
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Root, on purpose: restic credentials are readable only by root. The hub
+# (User=helvyx) never sees them, so it cannot delete off-site snapshots.
+User=root
+Group=root
+Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
+Environment=HELVYX_DATA_DIR=/srv/helvyx/data
+# /etc/helvyx/restic.env is loaded by offsite.sh itself, after an owner and mode check.
+Environment=RESTIC_CACHE_DIR=/var/cache/helvyx-offsite
+CacheDirectory=helvyx-offsite
+ExecStart=/bin/bash /usr/local/lib/helvyx/offsite.sh
+ExecStopPost=+/bin/bash /usr/local/lib/helvyx/backup-status.sh offsite
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+# Read-only view of the hub data and config: this unit can read the backups but
+# cannot change them.
+ReadOnlyPaths=/srv/helvyx
+ReadWritePaths=-/var/lib/helvyx-backup
+PrivateTmp=true

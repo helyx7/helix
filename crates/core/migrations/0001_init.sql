@@ -1,4 +1,4 @@
--- helix schema, v1
+-- helvyx schema, v1
 
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,

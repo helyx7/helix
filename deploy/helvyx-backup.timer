@@ -1,10 +1,10 @@
 [Unit]
-Description=Helix : sauvegarde quotidienne
+Description=Helvyx : sauvegarde quotidienne
 
 [Timer]
 OnCalendar=daily
 Persistent=true
-Unit=helix-backup.service
+Unit=helvyx-backup.service
 
 [Install]
 WantedBy=timers.target

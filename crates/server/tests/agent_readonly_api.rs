@@ -2,8 +2,8 @@
 
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode, header};
-use helix_core::{auth, config::Config};
-use helix_server::{build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{build_state, router};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -15,7 +15,8 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
         let n = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("helix-agent-api-{}-{n}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("helvyx-agent-api-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create isolated test directory");
         Self(path)
     }

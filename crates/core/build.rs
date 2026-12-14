@@ -18,5 +18,5 @@ fn main() {
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "inconnue".into());
-    println!("cargo:rustc-env=HELIX_BUILD_VERSION={version}");
+    println!("cargo:rustc-env=HELVYX_BUILD_VERSION={version}");
 }

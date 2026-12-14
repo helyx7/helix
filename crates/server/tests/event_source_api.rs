@@ -1,7 +1,7 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
-use helix_core::{auth, config::Config};
-use helix_server::{AppState, build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +15,7 @@ impl TestDir {
     fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("helix-event-source-{}-{n}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-event-source-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -165,7 +165,7 @@ async fn feed_puts_a_moved_slot_on_the_series_time() {
     let r = app
         .oneshot(
             Request::builder()
-                .uri("/cal/feed-token/helix.ics")
+                .uri("/cal/feed-token/helvyx.ics")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -201,7 +201,7 @@ async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
         let r = app
             .oneshot(
                 Request::builder()
-                    .uri("/cal/feed-token/helix.ics")
+                    .uri("/cal/feed-token/helvyx.ics")
                     .body(Body::empty())
                     .unwrap(),
             )

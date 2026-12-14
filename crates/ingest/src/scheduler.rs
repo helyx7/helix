@@ -4,7 +4,7 @@
 use crate::Engine;
 use chrono::Utc;
 use chrono_tz::Tz;
-use helix_core::schedule;
+use helvyx_core::schedule;
 use std::sync::Arc;
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
@@ -67,24 +67,24 @@ async fn health_alerts(engine: &Engine) {
 /// undecided past events are archived. Both use the saved cleanup settings.
 pub async fn cleanup_pass(engine: &Engine) {
     let now = Utc::now();
-    let settings = match helix_core::cleanup::load(&engine.pool, &engine.cfg.cleanup).await {
+    let settings = match helvyx_core::cleanup::load(&engine.pool, &engine.cfg.cleanup).await {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!("cleanup settings: {e}");
             return;
         }
     };
-    if let Err(e) = helix_core::trash::purge_expired_after(&engine.pool, settings.trash_days).await
+    if let Err(e) = helvyx_core::trash::purge_expired_after(&engine.pool, settings.trash_days).await
     {
         tracing::warn!("trash purge failed: {e}");
     }
-    match helix_core::trash::archive_past_events(&engine.pool, now, settings.past_event_days).await
+    match helvyx_core::trash::archive_past_events(&engine.pool, now, settings.past_event_days).await
     {
         Ok(0) => {}
         Ok(n) => tracing::info!("{n} événement(s) passé(s) archivé(s)"),
         Err(e) => tracing::warn!("archive past events failed: {e}"),
     }
-    match helix_core::inbox::archive_read(&engine.pool, now, settings.read_item_days).await {
+    match helvyx_core::inbox::archive_read(&engine.pool, now, settings.read_item_days).await {
         Ok(0) => {}
         Ok(n) => tracing::info!("{n} élément(s) lu(s) archivé(s)"),
         Err(e) => tracing::warn!("archive read items failed: {e}"),

@@ -10,7 +10,7 @@
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
-use helix_core::{config::Config, models::Source};
+use helvyx_core::{config::Config, models::Source};
 
 pub mod ics;
 pub mod local;
@@ -114,7 +114,7 @@ pub trait SourceFetcher: Send + Sync {
     async fn fetch(&self) -> Result<Fetched>;
 }
 
-/// Supported kinds, shown by `helix source kinds`.
+/// Supported kinds, shown by `helvyx source kinds`.
 pub const KINDS: &[(&str, &str)] = &[
     ("local", "Dossier local (Markdown, PDF, images…)"),
     ("ics", "Flux iCalendar (Moodle, Outlook, tout agenda)"),

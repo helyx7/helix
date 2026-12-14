@@ -151,7 +151,7 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
 }
 ```
 
-`helix source kinds` liste automatiquement la nouvelle entrée.
+`helvyx source kinds` liste automatiquement la nouvelle entrée.
 
 ### 3. Une commande CLI (recommandé)
 
@@ -207,13 +207,13 @@ Puis un test manuel contre un faux serveur :
 mkdir -p /tmp/feed && printf '%s' '{"items":[{"id":"1","title":"Test"}]}' > /tmp/feed/feed.json
 (cd /tmp/feed && python3 -m http.server 8800 &)
 
-export HELIX_CONFIG=/tmp/helix-test/config.toml HELIX_DATA_DIR=/tmp/helix-test/data
-cargo run -p helix-cli -- source add-jsonfeed "Feed test" http://127.0.0.1:8800/feed.json
-cargo run -p helix-cli -- sync
-cargo run -p helix-cli -- sync    # doit afficher « inchangés »
+export HELVYX_CONFIG=/tmp/helvyx-test/config.toml HELVYX_DATA_DIR=/tmp/helvyx-test/data
+cargo run -p helvyx-cli -- source add-jsonfeed "Feed test" http://127.0.0.1:8800/feed.json
+cargo run -p helvyx-cli -- sync
+cargo run -p helvyx-cli -- sync    # doit afficher « inchangés »
 ```
 
-Vérifier dans l'UI (`/api/items`) et dans `helix doctor`.
+Vérifier dans l'UI (`/api/items`) et dans `helvyx doctor`.
 
 ### 5. Documenter
 
@@ -268,8 +268,8 @@ Deux options, dans cet ordre :
 
 - [ ] `cargo check --workspace --all-targets` sans avertissement
 - [ ] `cargo test --workspace` vert
-- [ ] `helix source kinds` affiche la nouvelle source
-- [ ] `helix source add-…` puis `helix sync` fonctionne
-- [ ] un second `helix sync` affiche `inchangés`
+- [ ] `helvyx source kinds` affiche la nouvelle source
+- [ ] `helvyx source add-…` puis `helvyx sync` fonctionne
+- [ ] un second `helvyx sync` affiche `inchangés`
 - [ ] aucune donnée sensible dans les logs ni dans le dépôt
 - [ ] docs mises à jour si nécessaire

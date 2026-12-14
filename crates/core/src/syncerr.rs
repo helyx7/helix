@@ -68,7 +68,7 @@ pub fn explain(raw: &str) -> Friendly {
     if has(&["adresse locale ou privée refusée", "allow_private_ics"]) {
         return make(
             "private_address",
-            "Cette adresse pointe vers un réseau privé : Helix la refuse par sécurité.",
+            "Cette adresse pointe vers un réseau privé : Helvyx la refuse par sécurité.",
             "Utilise le lien public du calendrier, ou autorise les adresses privées avec allow_private_ics = true dans config.toml.",
             raw,
         );
@@ -99,13 +99,13 @@ pub fn explain(raw: &str) -> Friendly {
             429 => make(
                 "http_busy",
                 "Le service du calendrier demande d’attendre (trop de requêtes).",
-                "Rien à faire : Helix réessaie à la prochaine synchro. Espace les synchros si ça revient.",
+                "Rien à faire : Helvyx réessaie à la prochaine synchro. Espace les synchros si ça revient.",
                 raw,
             ),
             500..=599 => make(
                 "http_server",
                 &format!("Le service du calendrier a un problème (HTTP {status})."),
-                "Ce n’est pas chez toi : Helix réessaie à la prochaine synchro.",
+                "Ce n’est pas chez toi : Helvyx réessaie à la prochaine synchro.",
                 raw,
             ),
             _ => make(
@@ -128,14 +128,14 @@ pub fn explain(raw: &str) -> Friendly {
         return make(
             "timeout",
             "Le calendrier ne répond pas assez vite.",
-            "Vérifie la connexion du serveur ; Helix réessaie à la prochaine synchro.",
+            "Vérifie la connexion du serveur ; Helvyx réessaie à la prochaine synchro.",
             raw,
         );
     }
     if has(&["redirection refusée", "too many redirects"]) {
         return make(
             "redirect",
-            "Le calendrier renvoie vers un autre site : Helix refuse par sécurité.",
+            "Le calendrier renvoie vers un autre site : Helvyx refuse par sécurité.",
             "Utilise le lien final du calendrier, sans redirection vers un autre domaine.",
             raw,
         );
@@ -179,7 +179,7 @@ pub fn explain(raw: &str) -> Friendly {
         return make(
             "folder_outside",
             "Ce dossier est en dehors des emplacements autorisés.",
-            "Ajoute son dossier parent dans [sources] local_roots de config.toml, puis redémarre Helix.",
+            "Ajoute son dossier parent dans [sources] local_roots de config.toml, puis redémarre Helvyx.",
             raw,
         );
     }
@@ -190,8 +190,8 @@ pub fn explain(raw: &str) -> Friendly {
     ]) {
         return make(
             "folder_denied",
-            "Helix n’a pas le droit de lire ce dossier.",
-            "Donne à l’utilisateur « helix » un accès en lecture au dossier.",
+            "Helvyx n’a pas le droit de lire ce dossier.",
+            "Donne à l’utilisateur « helvyx » un accès en lecture au dossier.",
             raw,
         );
     }

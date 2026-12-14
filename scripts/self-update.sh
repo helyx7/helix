@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
-# Mise à jour automatique du serveur (root, CT 101) : installe le dernier tag v*
-# signé par une clé de /etc/helix/allowed_signers, et revient à l'ancienne
+# Mise à jour automatique du serveur (root, CT 101) : installe le dernier tag vX.Y.Z.W (quatre nombres, docs/VERSIONS.md)
+# signé par une clé de /etc/helvyx/allowed_signers, et revient à l'ancienne
 # version si le service ne répond plus. Rien n'est compilé ni exécuté avant que
 # la signature soit vérifiée. La compilation se fait sans droits (compte
-# helix-build) ; root ne fait que vérifier, copier et installer. Installé hors du
-# dépôt (/usr/local/lib/helix/).
+# helvyx-build) ; root ne fait que vérifier, copier et installer. Installé hors du
+# dépôt (/usr/local/lib/helvyx/).
 set -euo pipefail
 # Every file this script creates is root-only unless it says otherwise.
 umask 077
 
-repo=/root/helix
-bin=/usr/local/bin/helix
-db=/srv/helix/data/helix.db
-state=/var/lib/helix-update
-unit=/etc/systemd/system/helix.service
-signers=/etc/helix/allowed_signers
+repo=/root/helvyx
+bin=/usr/local/bin/helvyx
+db=/srv/helvyx/data/helvyx.db
+state=/var/lib/helvyx-update
+unit=/etc/systemd/system/helvyx.service
+signers=/etc/helvyx/allowed_signers
 # Compte sans droits qui compile le tag (dépendances et build.rs exécutent du code).
 # Son dossier : toolchain Rust (rustup), cache cargo, dossier de build, copie du tag.
-build_home=/var/lib/helix-build
+build_home=/var/lib/helvyx-build
 build_path=$build_home/cargo/bin:/usr/bin:/bin
-builder=(runuser -u helix-build --)
-# Lu par le hub (« Mise à jour automatique » dans helix doctor et /api/health).
+builder=(runuser -u helvyx-build --)
+# Lu par le hub (« Mise à jour automatique » dans helvyx doctor et /api/health).
 # Dans le dossier root de l'état, jamais dans le dossier des données (écrit par
-# le compte helix : un lien symbolique posé là ferait écrire root n'importe où).
+# le compte helvyx : un lien symbolique posé là ferait écrire root n'importe où).
 status="$state/status.json"
 
 # Résultat de cette exécution : ok, uptodate, no_tag, refused ou failed.
@@ -51,7 +51,7 @@ cd "$repo"
   echo "!! $signers absent : aucune mise à jour sans clé de confiance" >&2; exit 1
 }
 git fetch -q --force --tags origin
-tag=$(git tag -l 'v*' --sort=-v:refname | head -1)
+tag=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
 [ -n "$tag" ] || { outcome=no_tag; message="aucun tag v* publié"; echo "aucun tag v* : rien à installer" >&2; exit 0; }
 version=$tag
 # L'objet du tag est lu une fois, vérifié, puis c'est lui qui donne le commit : le nom
@@ -69,8 +69,8 @@ head=$(git rev-parse "$tag_obj^{commit}")
 
 git checkout -q --detach "$head"
 # Compiler avant de toucher au service : un échec ici ne change rien. La compilation
-# part d'une copie du tag (git archive) et tourne sous helix-build : jamais dans le
-# dépôt root, et ce compte n'écrit ni dans /usr/local, ni dans /srv/helix.
+# part d'une copie du tag (git archive) et tourne sous helvyx-build : jamais dans le
+# dépôt root, et ce compte n'écrit ni dans /usr/local, ni dans /srv/helvyx.
 # Hardlinks: without protected_hardlinks, the build account could link a file it can
 # read into its own tree, then have root act on it. Warn when it is off.
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || echo 0)" = 1 ] \
@@ -87,16 +87,16 @@ rm -f "$arch"
 chmod -R go+rX "$src"
 "${builder[@]}" env -i HOME="$build_home" PATH="$build_path" \
   CARGO_HOME="$build_home/cargo" RUSTUP_HOME="$build_home/rustup" CARGO_TARGET_DIR="$build_home/target" \
-  sh -c 'cd "$1" && cargo build --release --locked -p helix-cli' sh "$src"
+  sh -c 'cd "$1" && cargo build --release --locked -p helvyx-cli' sh "$src"
 # Un build.rs peut laisser un processus en arrière-plan qui réécrit le binaire : on le
 # tue avant de lire le résultat.
-pkill -KILL -u helix-build 2>/dev/null || true
-built="$build_home/target/release/helix"
+pkill -KILL -u helvyx-build 2>/dev/null || true
+built="$build_home/target/release/helvyx"
 # Root copies this file: refuse anything that is not a plain file at that exact path.
 [ -f "$built" ] && [ "$(realpath -e -- "$built")" = "$built" ] \
   || { echo "!! binaire introuvable ou lien symbolique après compilation" >&2; exit 1; }
 # Copie dans le dossier root de l'état : c'est cette copie, vérifiée, qui est installée.
-staged="$state/helix.build"
+staged="$state/helvyx.build"
 rm -f "$staged"
 cp --no-dereference -- "$built" "$staged"
 [ -f "$staged" ] && [ ! -L "$staged" ] \
@@ -105,11 +105,11 @@ cp --no-dereference -- "$built" "$staged"
 # 711: the hub can open status.json by name, nobody can list the DB copies inside.
 mkdir -p -m 711 "$state"
 chmod 711 "$state"
-cp -p "$bin" "$state/helix.previous"
-cp -p "$unit" "$state/helix.service.previous"
-systemctl stop helix
-rm -f "$state/helix.db"
-sqlite3 "$db" ".backup '$state/helix.db'" || { systemctl start helix; exit 1; }
+cp -p "$bin" "$state/helvyx.previous"
+cp -p "$unit" "$state/helvyx.service.previous"
+systemctl stop helvyx
+rm -f "$state/helvyx.db"
+sqlite3 "$db" ".backup '$state/helvyx.db'" || { systemctl start helvyx; exit 1; }
 
 healthy() {
   for _ in $(seq 30); do
@@ -119,25 +119,25 @@ healthy() {
   return 1
 }
 
-if HELIX_PREBUILT_BIN="$staged" ./scripts/install.sh system && healthy; then
+if HELVYX_PREBUILT_BIN="$staged" ./scripts/install.sh system && healthy; then
   echo "$head" > "$state/deployed"
   outcome=ok; message="mise à jour installée"
-  echo "helix mis à jour : $tag ($head)"
+  echo "helvyx mis à jour : $tag ($head)"
   exit 0
 fi
 
 outcome=failed; message="$tag en échec, retour à la version précédente"
 echo "!! mise à jour $head en échec, retour à la version précédente" >&2
 echo "$head" > "$state/failed"
-systemctl stop helix
-install -m755 "$state/helix.previous" "$bin"
-install -m644 "$state/helix.service.previous" "$unit"
+systemctl stop helvyx
+install -m755 "$state/helvyx.previous" "$bin"
+install -m644 "$state/helvyx.service.previous" "$unit"
 systemctl daemon-reload
 # Garder la base en échec : elle peut contenir des saisies faites entre-temps.
-cp -p "$db" "$state/helix.failed.db"
-[ -f "$db-wal" ] && cp -p "$db-wal" "$state/helix.failed.db-wal"
+cp -p "$db" "$state/helvyx.failed.db"
+[ -f "$db-wal" ] && cp -p "$db-wal" "$state/helvyx.failed.db-wal"
 # La base revient aussi : l'ancien binaire refuse une migration qu'il ne connaît pas.
 rm -f "$db-wal" "$db-shm"
-install -o helix -g helix -m 600 "$state/helix.db" "$db"
-systemctl start helix
+install -o helvyx -g helvyx -m 600 "$state/helvyx.db" "$db"
+systemctl start helvyx
 exit 1

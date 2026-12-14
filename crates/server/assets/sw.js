@@ -1,10 +1,10 @@
-// Helix service worker.
+// Helvyx service worker.
 //
 // Goal: the app shell opens offline and from the home screen. API responses
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes.
 
-const CACHE = 'helix-shell-v31';
+const CACHE = 'helvyx-shell-v1';
 const SHELL = [
   '/',
   '/app.css',

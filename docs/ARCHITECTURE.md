@@ -23,7 +23,7 @@ Contraintes qui expliquent la plupart des choix :
                                         └──> crates/notify (ntfy, bureau)
 ```
 
-Le serveur et le planificateur tournent dans le même processus (`helix serve`).
+Le serveur et le planificateur tournent dans le même processus (`helvyx serve`).
 La synchro tourne toutes les `sync.interval_minutes` (15 min par défaut, toujours
 ramenée entre 15 et 30 min) ; le réglage `sync_interval_minutes` (`PUT /api/settings`)
 la remplace à chaud, sans redémarrage. Déclenchement manuel par source depuis l'UI ou la CLI.
@@ -32,11 +32,11 @@ la remplace à chaud, sans redémarrage. Déclenchement manuel par source depuis
 
 | Crate | Responsabilité | Ne fait pas |
 |---|---|---|
-| `helix-core` | config, chemins, pool SQLite, migrations, modèles, auth, ICS | aucune I/O réseau |
-| `helix-ingest` | fetchers, normalisation, dédup, blobs, catégories, runs | aucune route HTTP |
-| `helix-notify` | envoi ntfy et bureau, heures calmes | ne décide pas *quand* notifier |
-| `helix-server` | routes axum, sessions, SSE, export ICS, shell PWA | aucune synchro directe |
-| `helix-cli` | binaire `helix`, commandes, boucle de fond | aucune logique métier propre |
+| `helvyx-core` | config, chemins, pool SQLite, migrations, modèles, auth, ICS | aucune I/O réseau |
+| `helvyx-ingest` | fetchers, normalisation, dédup, blobs, catégories, runs | aucune route HTTP |
+| `helvyx-notify` | envoi ntfy et bureau, heures calmes | ne décide pas *quand* notifier |
+| `helvyx-server` | routes axum, sessions, SSE, export ICS, shell PWA | aucune synchro directe |
+| `helvyx-cli` | binaire `helvyx`, commandes, boucle de fond | aucune logique métier propre |
 
 Règle de dépendance : `cli → server → ingest → notify → core`. Aucun retour en
 arrière.
@@ -103,7 +103,7 @@ par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
 - `late` : l'utilisateur a choisi « Garder en retard ». Elle reste active,
   mais ne redemande pas la même décision à chaque ouverture.
 - `done` : terminée, avec `done_at`.
-- `dismissed` : retirée de la liste Helix. L'élément importé, le document et la
+- `dismissed` : retirée de la liste Helvyx. L'élément importé, le document et la
   source externe restent intacts.
 
 Reporter une tâche exige une date future, remet son statut à `open` et annule
@@ -122,9 +122,9 @@ Publiques :
 | `GET /` | UI (HTML embarqué) |
 | `GET /app.css`, `GET /app.js` | styles et interface PWA embarqués |
 | `GET /healthz` | sonde de vie |
-| `POST /api/login` | session cookie `helix_session` |
+| `POST /api/login` | session cookie `helvyx_session` |
 | `POST /api/notifications/action` | boutons ntfy (jeton à usage unique, 30 req/min) |
-| `GET /cal/{token}/helix.ics` | abonnement calendrier en lecture seule |
+| `GET /cal/{token}/helvyx.ics` | abonnement calendrier en lecture seule |
 
 Authentifiées (cookie) :
 
@@ -165,7 +165,7 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 
 ## Notifications
 
-`helix-notify` expose `Notice` et `Notifier` :
+`helvyx-notify` expose `Notice` et `Notifier` :
 
 - **ntfy** : POST sur `{ntfy_url}/{topic}` avec `Title`, `Priority`, `Tags`,
   `Click`, `Actions` ; supporte un token bearer et un serveur auto-hébergé.
@@ -174,8 +174,8 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
   traverser minuit ; **rien** ne part pendant la fenêtre, tout part à la fin.
   Seul le test manuel passe outre.
 
-Le worker (`helix_ingest::reminders::run_cycle`) tourne chaque minute dans
-`helix serve` :
+Le worker (`helvyx_ingest::reminders::run_cycle`) tourne chaque minute dans
+`helvyx serve` :
 
 1. rappels `lead_days` (7/3/1 par défaut) + le jour même, et une notification
    urgente (priorité 5) à la première échéance dépassée ;
@@ -213,8 +213,8 @@ document garde le viewport fixe et laisse défiler uniquement la zone de contenu
 
 ## Checklist de préparation
 
-`helix_core::readiness` produit une liste de contrôles indépendants, utilisée
-par `helix doctor`, `helix connect` et l'écran Réglages de l'UI. Trois états :
+`helvyx_core::readiness` produit une liste de contrôles indépendants, utilisée
+par `helvyx doctor`, `helvyx connect` et l'écran Réglages de l'UI. Trois états :
 
 - **Missing** (✗) : une action est nécessaire pour que la promesse soit tenue
   (compte absent, aucune source, pas de HTTPS, pas de ntfy, pas de sauvegarde).
@@ -232,7 +232,7 @@ systemd et préparation du téléphone.
 
 - Un compte, mot de passe argon2id, session en cookie `HttpOnly`, `SameSite=Lax`,
   `Secure` quand `server.secure_cookies = true`. Le mot de passe n'est saisi que
-  par `helix user add` (invite cachée, ou `--password-stdin`) ; aucune variable
+  par `helvyx user add` (invite cachée, ou `--password-stdin`) ; aucune variable
   d'environnement ne le porte. Le hash est vérifié par test (`$argon2id$`).
 - `/api/login` : le corps de la requête n'est pas journalisé (le `TraceLayer`
   ne log que méthode, chemin et statut).
@@ -248,8 +248,8 @@ systemd et préparation du téléphone.
 
 ## Déploiement
 
-- `deploy/helix.service` : service système durci (`ProtectSystem=strict`,
-  `ReadWritePaths=/srv/helix`).
+- `deploy/helvyx.service` : service système durci (`ProtectSystem=strict`,
+  `ReadWritePaths=/srv/helvyx`).
 - `deploy/Caddyfile` : HTTPS public optionnel.
 - `deploy/wg0.conf.example` : modèle WireGuard.
 - `docs/REMOTE-ACCESS.md` : procédure complète, y compris `tailscale serve`

@@ -174,7 +174,7 @@ mod tests {
     async fn concurrent_buttons_of_one_task_redeem_only_once() {
         // File database with several connections, so the two redeems really
         // run on separate connections (an in-memory pool has only one).
-        let path = std::env::temp_dir().join(format!("helix-redeem-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("helvyx-redeem-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let opts = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(&path)

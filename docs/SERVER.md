@@ -1,15 +1,15 @@
-# Helix — serveur unique (Proxmox CT 101)
+# Helvyx — serveur unique (Proxmox CT 101)
 
-Helix tourne **uniquement** sur le conteneur LXC 101 `helix` du serveur Proxmox
+Helvyx tourne **uniquement** sur le conteneur LXC 101 `helvyx` du serveur Proxmox
 (`192.0.2.x`, repo `helyx7/proxmox-homelab`). Le PC portable ne fait **plus**
-tourner Helix : pas de service, pas de synchro, pas de base locale active.
+tourner Helvyx : pas de service, pas de synchro, pas de base locale active.
 
 ## Qui fait quoi
 
 | Élément | Où | Rôle |
 |---|---|---|
-| Base SQLite, blobs, config | CT 101 : `/srv/helix` | source de vérité |
-| Service `helix.service` | CT 101 (système) | serveur web, synchro, rappels |
+| Base SQLite, blobs, config | CT 101 : `/srv/helvyx` | source de vérité |
+| Service `helvyx.service` | CT 101 (système) | serveur web, synchro, rappels |
 | Synchro ICS (Outlook, Moodle) | CT 101 | tourne sur le serveur, jamais sur le PC |
 | Notifications ntfy | CT 101 → ntfy.sh → téléphone | voir [NTFY.md](NTFY.md) |
 | Accès HTTPS | `tailscale serve` sur l'hôte `pve` → `192.0.2.x:8787` | URL unique : `https://pve.<tailnet>.ts.net` |
@@ -22,48 +22,48 @@ allumé et connecté à Tailscale.
 ## Ce qui a été arrêté sur le PC portable
 
 ```bash
-systemctl --user disable --now helix.service   # fait le 2026-12-01
+systemctl --user disable --now helvyx.service   # fait le 2026-12-01
 ```
 
-L'ancienne base locale reste dans `~/.local/share/helix` (non supprimée).
+L'ancienne base locale reste dans `~/.local/share/helvyx` (non supprimée).
 Ne la lance plus : elle est périmée et deux synchros divergeraient.
 
-## Droits sur /srv/helix
+## Droits sur /srv/helvyx
 
-`/srv/helix` appartient à **root** (755). Le hub (`helix`) ne peut écrire que dans
-`/srv/helix/data` (base, blobs, sauvegardes) et dans `/srv/helix/config.toml`, qui
+`/srv/helvyx` appartient à **root** (755). Le hub (`helvyx`) ne peut écrire que dans
+`/srv/helvyx/data` (base, blobs, sauvegardes) et dans `/srv/helvyx/config.toml`, qui
 reste à son nom parce qu'il le réécrit. Il ne peut donc pas remplacer les autres
 fichiers ou dossiers du CT (`secrets/`, `davmail/`) ni y mettre un lien. Les
-identifiants restic sont dans `/etc/helix` (root), pas ici.
+identifiants restic sont dans `/etc/helvyx` (root), pas ici.
 
 `scripts/install.sh system` applique ces droits, y compris sur une installation
-existante : il remet le propriétaire de `/srv/helix` à root et laisse le contenu en
-place. Si `config.toml` manque, il le crée à `helix`, pour que le premier lancement
+existante : il remet le propriétaire de `/srv/helvyx` à root et laisse le contenu en
+place. Si `config.toml` manque, il le crée à `helvyx`, pour que le premier lancement
 puisse l'écrire.
 
 ## Déplacer les jetons hors de config.toml (#33)
 
 Deux secrets ne doivent plus vivre dans `config.toml` : le jeton ntfy
-(`notifications.ntfy_token`) et le jeton de l'URL ICS (`calendar.token`). Helix lit
+(`notifications.ntfy_token`) et le jeton de l'URL ICS (`calendar.token`). Helvyx lit
 chacun, par ordre de priorité : variable d'environnement, fichier de
-`/srv/helix/secrets/`, puis (ancien mode, toujours accepté) `config.toml`. Tant qu'un
-jeton reste dans `config.toml`, Helix l'utilise et écrit un avertissement dans le
-journal, sans jamais afficher la valeur ; `helix doctor` montre « Jetons hors de
+`/srv/helvyx/secrets/`, puis (ancien mode, toujours accepté) `config.toml`. Tant qu'un
+jeton reste dans `config.toml`, Helvyx l'utilise et écrit un avertissement dans le
+journal, sans jamais afficher la valeur ; `helvyx doctor` montre « Jetons hors de
 config.toml : non ».
 
-| Secret | Fichier (root:helix, 640) | Variable | Script |
+| Secret | Fichier (root:helvyx, 640) | Variable | Script |
 |---|---|---|---|
-| jeton ntfy | `/srv/helix/secrets/ntfy.env` | `HELIX_NTFY_TOKEN` | `scripts/ntfy-token.sh` |
-| jeton ICS | `/srv/helix/secrets/calendar.env` | `HELIX_CALENDAR_TOKEN` | `scripts/calendar-token.sh` |
+| jeton ntfy | `/srv/helvyx/secrets/ntfy.env` | `HELVYX_NTFY_TOKEN` | `scripts/ntfy-token.sh` |
+| jeton ICS | `/srv/helvyx/secrets/calendar.env` | `HELVYX_CALENDAR_TOKEN` | `scripts/calendar-token.sh` |
 
 Le service charge les deux fichiers (`EnvironmentFile`), et les commandes lancées à la
-main (`helix doctor`, `helix connect`) les lisent aussi. Le service ne les écrit jamais :
+main (`helvyx doctor`, `helvyx connect`) les lisent aussi. Le service ne les écrit jamais :
 seuls les scripts, lancés en root, le font. Aucune valeur n'est affichée.
 
 À faire une fois, dans le CT 101 (`pct enter 101` depuis Proxmox), en root :
 
 ```bash
-cd /root/helix               # le dépôt cloné sur le CT
+cd /root/helvyx               # le dépôt cloné sur le CT
 git pull --ff-only
 ./scripts/update.sh          # (ou ./scripts/install.sh system) remet les droits (config.toml 640, data/ 750, secrets/ 750)
 ./scripts/calendar-token.sh status
@@ -77,22 +77,22 @@ Si le jeton ntfy n'est pas encore dans `config.toml` (installation neuve), utili
 Aucun éditeur à la main sur `config.toml`. Vérifie :
 
 ```bash
-runuser -u helix -- env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data helix doctor
+runuser -u helvyx -- env HELVYX_CONFIG=/srv/helvyx/config.toml HELVYX_DATA_DIR=/srv/helvyx/data helvyx doctor
 # attendu : « Jetons hors de config.toml : oui »
-stat -c '%U:%G %a %n' /srv/helix/config.toml /srv/helix/data /srv/helix/secrets /srv/helix/secrets/*
-# attendu : helix:helix 640 config.toml, helix:helix 750 data, root:helix 750 secrets, root:helix 640 *.env
+stat -c '%U:%G %a %n' /srv/helvyx/config.toml /srv/helvyx/data /srv/helvyx/secrets /srv/helvyx/secrets/*
+# attendu : helvyx:helvyx 640 config.toml, helvyx:helvyx 750 data, root:helvyx 750 secrets, root:helvyx 640 *.env
 ```
 
 **Révoquer l'URL ICS** (le lien fuit, ou tu changes d'appareil) :
-`./scripts/calendar-token.sh rotate`, puis lis la nouvelle adresse avec `helix connect`
+`./scripts/calendar-token.sh rotate`, puis lis la nouvelle adresse avec `helvyx connect`
 et réabonne les calendriers. L'ancienne adresse répond 404 aussitôt.
 
-L'URL ICS (avec le jeton) n'est affichée que par `helix connect` et par Réglages › Agenda,
+L'URL ICS (avec le jeton) n'est affichée que par `helvyx connect` et par Réglages › Agenda,
 pour le propriétaire connecté. Elle n'est jamais écrite dans les journaux : le chemin
-`/cal/<jeton>/…` y est masqué (`/cal/***/…`), dans le journal de Helix comme dans
+`/cal/<jeton>/…` y est masqué (`/cal/***/…`), dans le journal de Helvyx comme dans
 le journal d'accès Caddy (`deploy/Caddyfile`).
 
-Si un fichier de secrets existe mais est illisible ou vide, Helix journalise une erreur
+Si un fichier de secrets existe mais est illisible ou vide, Helvyx journalise une erreur
 (sans valeur) et **ne génère aucun jeton** : `config.toml` reste inchangé. Corrige les
 droits ou le contenu du fichier, puis relance `update.sh`.
 
@@ -100,7 +100,7 @@ Les sauvegardes locales (`backup.sh`) copient `config.toml` mais pas `secrets/`.
 hors site (`offsite.sh`, root, chiffrée par restic) inclut `secrets/`. Garde quand même une
 copie des deux fichiers `.env` dans ton gestionnaire de mots de passe.
 
-## Configuration attendue sur CT 101 (`/srv/helix/config.toml`)
+## Configuration attendue sur CT 101 (`/srv/helvyx/config.toml`)
 
 ```toml
 [server]
@@ -118,15 +118,15 @@ source_timeout_secs = 180
 desktop = false             # pas de bureau sur un serveur
 
 [enrichment]                # facultatif : descriptions tirées des notes et cours
-# vault_path = "/srv/helix/vault/knowledge/vault"
-# school_path = "/srv/helix/vault/knowledge/<dossier cours>"
+# vault_path = "/srv/helvyx/vault/knowledge/vault"
+# school_path = "/srv/helvyx/vault/knowledge/<dossier cours>"
 ```
 
-Plus de chemin par défaut : sans ces clés (ou `HELIX_VAULT_PATH` /
-`HELIX_SCHOOL_PATH`), les descriptions enrichies sont simplement absentes.
+Plus de chemin par défaut : sans ces clés (ou `HELVYX_VAULT_PATH` /
+`HELVYX_SCHOOL_PATH`), les descriptions enrichies sont simplement absentes.
 L'ancienne clé du dossier école s'appelle maintenant `school_path` : la renommer
 dans `config.toml` avant la mise à jour. La variable d'environnement du dossier
-école est maintenant `HELIX_SCHOOL_PATH` : l'ancienne n'est plus lue.
+école est maintenant `HELVYX_SCHOOL_PATH` : l'ancienne n'est plus lue.
 La synchro tourne toutes les 15 à 30 min. L'ancienne clé `interval_hours` est
 ignorée (elle ne casse pas le chargement). Le réglage se change à chaud depuis
 Réglages, ou par `PUT /api/settings {"sync_interval_minutes": 20}`. Changement à
@@ -134,25 +134,25 @@ faire **sur le serveur**.
 
 ## Mise à jour (depuis le serveur, pas le PC)
 
-Automatique : chaque nuit à 04:00, `helix-update.timer` installe le dernier
-tag `v*` **signé** (`/usr/local/lib/helix/self-update.sh`, copie de
+Automatique : chaque nuit à 04:00, `helvyx-update.timer` installe le dernier
+tag `v*` **signé** (`/usr/local/lib/helvyx/self-update.sh`, copie de
 `scripts/self-update.sh`), avec retour en arrière si le service ne répond plus.
 Un commit sur `main` ne suffit plus : sans tag signé par une clé de
-`/etc/helix/allowed_signers`, rien n'est compilé ni exécuté.
-Journal : `journalctl -u helix-update`.
+`/etc/helvyx/allowed_signers`, rien n'est compilé ni exécuté.
+Journal : `journalctl -u helvyx-update`.
 
 La compilation ne tourne pas en root : elle part d'une copie du tag, sous le
-compte `helix-build` (sans droits, dossier `/var/lib/helix-build`, créé par
+compte `helvyx-build` (sans droits, dossier `/var/lib/helvyx-build`, créé par
 `install.sh system`). Une fois, dans le conteneur, installer la toolchain Rust de ce
 compte :
 
 ```bash
-runuser -u helix-build -- env HOME=/var/lib/helix-build CARGO_HOME=/var/lib/helix-build/cargo RUSTUP_HOME=/var/lib/helix-build/rustup sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
+runuser -u helvyx-build -- env HOME=/var/lib/helvyx-build CARGO_HOME=/var/lib/helvyx-build/cargo RUSTUP_HOME=/var/lib/helvyx-build/rustup sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
 ```
 
 Root vérifie la signature du tag, copie le binaire compilé et le installe.
 Prérequis sur CT 101 : `fs.protected_hardlinks = 1` (sysctl, par exemple dans
-`/etc/sysctl.d/90-helix.conf`). Sans lui, le compte de build pourrait lier un
+`/etc/sysctl.d/90-helvyx.conf`). Sans lui, le compte de build pourrait lier un
 fichier lisible par root dans son dossier ; le script avertit si la valeur est 0.
 
 Mise en place, une fois :
@@ -162,13 +162,13 @@ Mise en place, une fois :
 git config --global gpg.format ssh
 git config --global user.signingkey ~/.ssh/id_ed25519.pub
 # PC : copier la clé publique sur CT 101 (jamais la privée)
-scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/root/helix_deploy.pub
+scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/root/helvyx_deploy.pub
 # CT 101 (root) : la clé publique autorisée, hors du dépôt
-install -d -m755 /etc/helix
-echo "helix-deploy $(cat /root/helix_deploy.pub)" > /etc/helix/allowed_signers
-rm /root/helix_deploy.pub
+install -d -m755 /etc/helvyx
+echo "helvyx-deploy $(cat /root/helvyx_deploy.pub)" > /etc/helvyx/allowed_signers
+rm /root/helvyx_deploy.pub
 # puis réinstaller une fois pour copier le script et la nouvelle unité
-cd /root/helix && ./scripts/install.sh system
+cd /root/helvyx && ./scripts/install.sh system
 ```
 
 Ordre : `allowed_signers` doit être en place. Le premier tag `v*` signé peut être
@@ -180,39 +180,39 @@ après la réécriture : elle fait perdre les signatures des tags.
 Publier une version (PC) : `git tag -s v0.4.0 -m v0.4.0 origin/main && git push origin v0.4.0`.
 
 Sauvegarde
-quotidienne : `helix-backup.timer` lance `helix-backup.service` (copie locale, même
+quotidienne : `helvyx-backup.timer` lance `helvyx-backup.service` (copie locale, même
 disque : ne protège pas d'une panne). Si elle réussit, elle lance
-`helix-offsite.service` : copie chiffrée hors site par restic (voir « Sauvegarde hors site »).
+`helvyx-offsite.service` : copie chiffrée hors site par restic (voir « Sauvegarde hors site »).
 Les paquets Debian restent à mettre à jour à la main. Mise à jour manuelle :
 
 ```bash
 pct enter 101                                  # sur l'hôte pve
 pct snapshot 101 avant-maj                     # toujours avant une mise à jour
-cd /root/helix && git pull && ./scripts/install.sh system
-systemctl restart helix
-helix doctor
+cd /root/helvyx && git pull && ./scripts/install.sh system
+systemctl restart helvyx
+helvyx doctor
 ```
 
 ## Sauvegarde hors site (restic)
 
 Deux services, pour que le hub ne puisse pas effacer la copie hors site :
 
-- `helix-backup.service` (utilisateur `helix`, celui du hub) fait la copie locale
+- `helvyx-backup.service` (utilisateur `helvyx`, celui du hub) fait la copie locale
   (`scripts/backup.sh`). Il ne voit jamais les identifiants restic.
-- `helix-offsite.service` (root) part seulement si la copie locale a réussi
-  (`OnSuccess=`). Il est le seul à lire `/etc/helix/restic.env` et lance
-  `scripts/offsite.sh`. Cette copie inclut `/srv/helix/secrets` (les jetons, chiffrés
-  par restic) ; la copie locale `backup.sh` ne les inclut pas. Le hub (`helix`) ne peut donc ni lire le mot de passe
+- `helvyx-offsite.service` (root) part seulement si la copie locale a réussi
+  (`OnSuccess=`). Il est le seul à lire `/etc/helvyx/restic.env` et lance
+  `scripts/offsite.sh`. Cette copie inclut `/srv/helvyx/secrets` (les jetons, chiffrés
+  par restic) ; la copie locale `backup.sh` ne les inclut pas. Le hub (`helvyx`) ne peut donc ni lire le mot de passe
   restic ni supprimer les snapshots.
 
-Sans configuration, `helix-offsite.service` garde la copie locale et le dit dans
+Sans configuration, `helvyx-offsite.service` garde la copie locale et le dit dans
 le journal (il ne tombe pas en échec).
 
 ### Cibles possibles
 
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
-| kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
+| kDrive (WebDAV) | `rclone:kdrive:helvyx` | rclone configuré dans `/etc/helvyx/rclone.conf` |
 | Disque USB branché sur l'hôte Proxmox | `/mnt/usb/restic` | à monter dans le conteneur (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
@@ -220,7 +220,7 @@ le journal (il ne tombe pas en échec).
 que créer des snapshots limite les dégâts si le CT est compromis : personne ne peut
 effacer l'historique depuis le CT. Exemple avec `rest-server --append-only` (cible
 `rest:https://…`). Dans ce cas la rétention ne peut pas tourner depuis le CT :
-mettre `HELIX_OFFSITE_PRUNE=no` dans `restic.env`, puis faire `restic forget --prune`
+mettre `HELVYX_OFFSITE_PRUNE=no` dans `restic.env`, puis faire `restic forget --prune`
 depuis une autre machine, avec des identifiants séparés et qui ne sont pas sur le CT.
 Sans cette séparation, la rétention `forget --prune` du CT peut effacer les snapshots.
 
@@ -229,48 +229,48 @@ Sans cette séparation, la rétention `forget --prune` du CT peut effacer les sn
 Si la cible est le disque USB branché sur l'hôte Proxmox : le monter dans le CT
 (point de montage `mp0` sur `/mnt/usb` côté Proxmox), puis donner l'écriture au
 service — `ProtectSystem=strict` le rend lecture seule dans le namespace de
-l'unité. Le drop-in `deploy/helix-offsite.service.d/usb-readwrite.conf`
+l'unité. Le drop-in `deploy/helvyx-offsite.service.d/usb-readwrite.conf`
 (`ReadWritePaths=-/mnt/usb`) est installé par `scripts/install.sh` (mode system) ;
 après une modification, refaire `scripts/install.sh` puis `systemctl daemon-reload`.
 
 ```bash
 apt install restic rclone                       # CT Debian 13
-install -m 600 -o root -g root /dev/null /etc/helix/restic.env
-nano /etc/helix/restic.env              # remplir le modèle ci-dessous
+install -m 600 -o root -g root /dev/null /etc/helvyx/restic.env
+nano /etc/helvyx/restic.env              # remplir le modèle ci-dessous
 ```
 
 Modèle (valeurs à remplir à la main, jamais dans Git ni dans le chat) :
 
 ```bash
-# /etc/helix/restic.env : root 600 (jamais dans /srv/helix : le hub en est propriétaire)
+# /etc/helvyx/restic.env : root 600 (jamais dans /srv/helvyx : le hub en est propriétaire)
 RESTIC_REPOSITORY=<cible, voir le tableau>
 RESTIC_PASSWORD=<mot de passe du dépôt, gardé aussi dans un gestionnaire de mots de passe>
-# RCLONE_CONFIG=/etc/helix/rclone.conf   # seulement pour une cible rclone
-# HELIX_OFFSITE_PRUNE=no                          # dépôt en ajout seul : pas de rétention ici
+# RCLONE_CONFIG=/etc/helvyx/rclone.conf   # seulement pour une cible rclone
+# HELVYX_OFFSITE_PRUNE=no                          # dépôt en ajout seul : pas de rétention ici
 ```
 
 Créer le dépôt une seule fois (sans cela, la première sauvegarde échoue) :
 
 ```bash
-set -a; . /etc/helix/restic.env; set +a
+set -a; . /etc/helvyx/restic.env; set +a
 restic init
-systemctl start helix-backup.service           # sauvegarde locale puis copie hors site
-journalctl -u helix-backup -u helix-offsite -n 40 --no-pager
-cat /var/lib/helix-backup/status.json          # résultat de la sauvegarde locale
-cat /var/lib/helix-backup/offsite.json         # résultat de la copie hors site
+systemctl start helvyx-backup.service           # sauvegarde locale puis copie hors site
+journalctl -u helvyx-backup -u helvyx-offsite -n 40 --no-pager
+cat /var/lib/helvyx-backup/status.json          # résultat de la sauvegarde locale
+cat /var/lib/helvyx-backup/offsite.json         # résultat de la copie hors site
 ```
 
 Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`,
-`/srv/helix/davmail` s'il existe (config et jeton DavMail), `/srv/helix/vault`
-(cours et notes du PC) et `/srv/helix/data/documents` (documents uploadés) s'ils
+`/srv/helvyx/davmail` s'il existe (config et jeton DavMail), `/srv/helvyx/vault`
+(cours et notes du PC) et `/srv/helvyx/data/documents` (documents uploadés) s'ils
 existent — ces deux derniers n'ont pas de copie locale, la copie hors site est la
 seule. Rétention : 7 jours
 quotidiens, 4 semaines hebdomadaires (`restic forget --prune`), sauf avec
-`HELIX_OFFSITE_PRUNE=no` (voir la recommandation ci-dessus). Si restic échoue,
-`helix-offsite.service` échoue et l'alerte ntfy part.
+`HELVYX_OFFSITE_PRUNE=no` (voir la recommandation ci-dessus). Si restic échoue,
+`helvyx-offsite.service` échoue et l'alerte ntfy part.
 
 Lancer la copie hors site seule (après une sauvegarde locale récente) :
-`systemctl start helix-offsite.service`.
+`systemctl start helvyx-offsite.service`.
 
 ### Restauration complète
 
@@ -278,35 +278,35 @@ Lancer la copie hors site seule (après une sauvegarde locale récente) :
 (`restic snapshots`, `restic check`).
 
 ```bash
-systemctl stop helix                                       # 1. arrêter le service
-set -a; . /etc/helix/restic.env; set +a
-mkdir -p /var/tmp/helix-restore
-restic restore latest --target /var/tmp/helix-restore      # 2. récupérer le dernier snapshot
-R=/var/tmp/helix-restore/srv/helix
-ls -1t $R/data/backups/helix-*.db | head -1                # le plus récent
+systemctl stop helvyx                                       # 1. arrêter le service
+set -a; . /etc/helvyx/restic.env; set +a
+mkdir -p /var/tmp/helvyx-restore
+restic restore latest --target /var/tmp/helvyx-restore      # 2. récupérer le dernier snapshot
+R=/var/tmp/helvyx-restore/srv/helvyx
+ls -1t $R/data/backups/helvyx-*.db | head -1                # le plus récent
 
 # 3. remettre la base, les blobs et la config à leur place (garder l'existant)
 # La base tourne en WAL : les fichiers -wal et -shm de l'ancienne base ne doivent
 # pas être rejoués sur la base restaurée. Les mettre de côté avec la base.
-for f in helix.db helix.db-wal helix.db-shm; do
-  mv /srv/helix/data/$f /srv/helix/data/$f.avant-restauration 2>/dev/null || true
+for f in helvyx.db helvyx.db-wal helvyx.db-shm; do
+  mv /srv/helvyx/data/$f /srv/helvyx/data/$f.avant-restauration 2>/dev/null || true
 done
-cp "$(ls -1t $R/data/backups/helix-*.db | head -1)" /srv/helix/data/helix.db
-tar -C /srv/helix/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
-cp $R/config.toml /srv/helix/config.toml
-[ -d $R/davmail ] && cp -a $R/davmail /srv/helix/
-[ -d $R/vault ] && cp -a $R/vault /srv/helix/
-[ -d $R/data/documents ] && cp -a $R/data/documents /srv/helix/data/
+cp "$(ls -1t $R/data/backups/helvyx-*.db | head -1)" /srv/helvyx/data/helvyx.db
+tar -C /srv/helvyx/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
+cp $R/config.toml /srv/helvyx/config.toml
+[ -d $R/davmail ] && cp -a $R/davmail /srv/helvyx/
+[ -d $R/vault ] && cp -a $R/vault /srv/helvyx/
+[ -d $R/data/documents ] && cp -a $R/data/documents /srv/helvyx/data/
 
-chown -R helix:helix /srv/helix/data /srv/helix/vault /srv/helix/config.toml
-chmod 600 /srv/helix/config.toml /srv/helix/data/helix.db
-systemctl start helix                                      # 4. redémarrer
-sudo -u helix env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data \
-  /usr/local/bin/helix doctor                              # 5. vérifier
-rm -rf /var/tmp/helix-restore                              # 6. nettoyer
+chown -R helvyx:helvyx /srv/helvyx/data /srv/helvyx/vault /srv/helvyx/config.toml
+chmod 600 /srv/helvyx/config.toml /srv/helvyx/data/helvyx.db
+systemctl start helvyx                                      # 4. redémarrer
+sudo -u helvyx env HELVYX_CONFIG=/srv/helvyx/config.toml HELVYX_DATA_DIR=/srv/helvyx/data \
+  /usr/local/bin/helvyx doctor                              # 5. vérifier
+rm -rf /var/tmp/helvyx-restore                              # 6. nettoyer
 ```
 
-Contrôle attendu : `helix doctor` sans `!` sur la base et les sources, puis
+Contrôle attendu : `helvyx doctor` sans `!` sur la base et les sources, puis
 `curl -fsS https://pve.<tailnet>.ts.net/healthz`. Après une restauration, les
 sources ICS se resynchronisent d'elles-mêmes ; les tâches saisies depuis la
 dernière sauvegarde sont perdues (la sauvegarde est quotidienne).
@@ -315,9 +315,9 @@ dernière sauvegarde sont perdues (la sauvegarde est quotidienne).
 ## Vérifications
 
 ```bash
-curl -fsS https://pve.<tailnet>.ts.net/healthz      # {"ok":true,"service":"helix"}
-pct exec 101 -- systemctl is-active helix           # active
-pct exec 101 -- /usr/local/bin/helix doctor | tail -20
+curl -fsS https://pve.<tailnet>.ts.net/healthz      # {"ok":true,"service":"helvyx"}
+pct exec 101 -- systemctl is-active helvyx           # active
+pct exec 101 -- /usr/local/bin/helvyx doctor | tail -20
 ```
 
 ## Sources (état attendu)
@@ -331,19 +331,19 @@ pct exec 101 -- /usr/local/bin/helix doctor | tail -20
 ## Accès lecture seule pour un agent IA (#6)
 
 Un agent (Claude Code, un outil d'analyse…) peut lire toutes les données de
-Helix, mais ne peut rien modifier. Il utilise un jeton dédié, pas ton mot de passe.
+Helvyx, mais ne peut rien modifier. Il utilise un jeton dédié, pas ton mot de passe.
 
 1. Sur le serveur, génère le jeton (affiché une seule fois) :
    ```bash
-   helix agent token
+   helvyx agent token
    ```
 2. Donne-le à l'agent sous forme d'en-tête, ou dans une variable d'environnement
    qu'il lit (ne le colle jamais dans Git ni dans une note) :
    ```bash
-   curl -H "Authorization: Bearer $HELIX_AGENT_TOKEN" http://127.0.0.1:8787/api/dashboard
+   curl -H "Authorization: Bearer $HELVYX_AGENT_TOKEN" http://127.0.0.1:8787/api/dashboard
    ```
-3. Pour couper l'accès : `helix agent revoke`. Le jeton renvoie alors 401.
+3. Pour couper l'accès : `helvyx agent revoke`. Le jeton renvoie alors 401.
 
 Règles : GET et HEAD seulement ; toute autre méthode renvoie 403. Un nouveau
-`helix agent token` remplace l'ancien. Seul le hachage SHA-256 est stocké, et le
+`helvyx agent token` remplace l'ancien. Seul le hachage SHA-256 est stocké, et le
 jeton n'est jamais écrit dans les journaux.

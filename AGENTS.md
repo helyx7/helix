@@ -1,11 +1,11 @@
-# AGENTS.md — travailler sur Helix
+# AGENTS.md — travailler sur Helvyx
 
 Ce fichier est le point d'entrée pour toute personne (ou agent IA) qui reprend
 le dépôt. Il dit quoi faire, où le faire, et ce qu'il ne faut pas casser.
 
 ## En 30 secondes
 
-Helix est un hub personnel auto-hébergé : il aspire Outlook, Teams, SharePoint,
+Helvyx est un hub personnel auto-hébergé : il aspire Outlook, Teams, SharePoint,
 Moodle et un vault Obsidian, puis expose un tableau de bord web/PWA, un
 calendrier, des documents annotables, des notes et des notifications.
 
@@ -15,11 +15,11 @@ calendrier, des documents annotables, des notes et des notifications.
   PWA Android/iOS installable ; APK natif pas encore construit.
 - **Cible** : déployé sur Proxmox VE (portable HP ZBook Power G8), conteneur
   LXC CT 101 Debian 13, service système (`./scripts/install.sh system`,
-  `/usr/local/bin/helix`, `helix.service`, `/srv/helix`). HTTPS par
+  `/usr/local/bin/helvyx`, `helvyx.service`, `/srv/helvyx`). HTTPS par
   `tailscale serve` sur l'hôte Proxmox (`https://pve.<tailnet>.ts.net`), pas
   de WireGuard pour l'instant. Le Raspberry Pi 4 reste l'alternative documentée
   (`docs/HARDWARE.md`). Mise à jour : snapshot du CT, `git pull`,
-  `./scripts/install.sh system`, `systemctl restart helix` (voir `MAP.md`).
+  `./scripts/install.sh system`, `systemctl restart helvyx` (voir `MAP.md`).
 - **Design** : `.claude/skills/impeccable/` est un skill de design local,
   exclu de Git (`.git/info/exclude`) ; ne pas le committer.
 - **Langue** : interface et messages d'erreur en français ; code et identifiants
@@ -30,34 +30,34 @@ calendrier, des documents annotables, des notes et des notifications.
 ```bash
 cargo check --workspace --all-targets     # doit rester silencieux
 cargo test --workspace                    # tests unitaires
-cargo run -p helix-cli -- --help
-cargo run -p helix-cli -- serve           # http://127.0.0.1:8787
-cargo run -p helix-cli -- doctor          # checklist prêt / à vérifier / manquant
-cargo run -p helix-cli -- connect         # URL + ntfy + QR code téléphone
-cargo run -p helix-cli -- source kinds    # kinds supportés
-cargo run -p helix-cli -- notify test     # notification de test (ntfy + bureau)
-cargo run -p helix-cli -- notify digest   # envoie le résumé du jour maintenant
-cargo run -p helix-cli -- notify history  # 20 dernières notifications
+cargo run -p helvyx-cli -- --help
+cargo run -p helvyx-cli -- serve           # http://127.0.0.1:8787
+cargo run -p helvyx-cli -- doctor          # checklist prêt / à vérifier / manquant
+cargo run -p helvyx-cli -- connect         # URL + ntfy + QR code téléphone
+cargo run -p helvyx-cli -- source kinds    # kinds supportés
+cargo run -p helvyx-cli -- notify test     # notification de test (ntfy + bureau)
+cargo run -p helvyx-cli -- notify digest   # envoie le résumé du jour maintenant
+cargo run -p helvyx-cli -- notify history  # 20 dernières notifications
 ./scripts/install.sh                      # installe et démarre le service
 ./scripts/update.sh                       # pull + build + réinstalle + restart
 ./scripts/backup.sh                       # snapshot SQLite + blobs
 
 # raccourcis npm (le backend reste Rust, aucune dépendance npm)
-npm run helix                             # dev sur http://helix.localhost:8790
+npm run helvyx                             # dev sur http://helvyx.localhost:8790
 npm start                                 # service installé (port de config.toml)
-npm run open                              # alias helix.localhost dans le navigateur
+npm run open                              # alias helvyx.localhost dans le navigateur
 npm run doctor                            # ce qui manque
 ```
 
 Test manuel de bout en bout (sans toucher aux vraies données) :
 
 ```bash
-export HELIX_CONFIG=/tmp/helix-test/config.toml
-export HELIX_DATA_DIR=/tmp/helix-test/data
-printf '%s\n' smoke-test-1234 | cargo run -p helix-cli -- user add admin --password-stdin
-cargo run -p helix-cli -- source add-local "Notes" /tmp/helix-test/notes
-cargo run -p helix-cli -- sync
-cargo run -p helix-cli -- serve --port 8799
+export HELVYX_CONFIG=/tmp/helvyx-test/config.toml
+export HELVYX_DATA_DIR=/tmp/helvyx-test/data
+printf '%s\n' smoke-test-1234 | cargo run -p helvyx-cli -- user add admin --password-stdin
+cargo run -p helvyx-cli -- source add-local "Notes" /tmp/helvyx-test/notes
+cargo run -p helvyx-cli -- sync
+cargo run -p helvyx-cli -- serve --port 8799
 # puis : /healthz, POST /api/login, /api/dashboard, /api/documents/1/file
 ```
 
@@ -76,7 +76,7 @@ cargo run -p helix-cli -- serve --port 8799
 | `crates/server/src/tasks.rs`, `events.rs` | API tâches et événements |
 | `crates/server` | API axum, auth de session, SSE, export ICS, shell PWA |
 | `crates/server/assets` | CSS, JavaScript, manifeste, service worker et icônes PWA |
-| `crates/cli` | binaire `helix` (serve, user, source, sync, doctor) |
+| `crates/cli` | binaire `helvyx` (serve, user, source, sync, doctor) |
 | `deploy/` | unité systemd, Caddyfile, modèle WireGuard |
 | `docs/` | architecture, ajout de source, décisions, matériel, accès distant |
 | `web/` | réservé à la future PWA SvelteKit |
@@ -99,9 +99,9 @@ cargo run -p helix-cli -- serve --port 8799
    limité à 30 requêtes/min). Ne pas exposer `8787` publiquement.
 7. **Les erreurs utilisateur sont en français**, les erreurs internes sont
    loguées et renvoyées génériquement (`AppError::internal`).
-8. **L'environnement est éphémère** : `HELIX_PORT`, `HELIX_BASE_URL` et
-   `HELIX_DATA_DIR` ne sont jamais réécrits dans `config.toml`. Un serveur de
-   dev (`npm run helix`, port 8790) ne doit pas déplacer le service (8788).
+8. **L'environnement est éphémère** : `HELVYX_PORT`, `HELVYX_BASE_URL` et
+   `HELVYX_DATA_DIR` ne sont jamais réécrits dans `config.toml`. Un serveur de
+   dev (`npm run helvyx`, port 8790) ne doit pas déplacer le service (8788).
 
 ## Ajouter une source
 
@@ -126,14 +126,14 @@ catégories par règles, API complète, export ICS, PWA Today-first
 décider en retard, reporter, terminer, retirer sans effacer la source), ntfy,
 rappel push au verrouillage pour les échéances dépassées, écran hors ligne,
 tests,
-checklist de préparation (`helix doctor`, `/api/readiness`), scripts
+checklist de préparation (`helvyx doctor`, `/api/readiness`), scripts
 install/update/backup/first-run, guide Android, PWA installable (manifeste,
 icônes, service worker), rappels 7/3/1 avec heures calmes, notifications
 ntfy enrichies (JSON, priorité 3→5 selon l'urgence, tags, lien `?task=<id>`,
 boutons « Terminer / +1 h / Demain 8h » à jeton unique), jeton
 ntfy optionnel, digest quotidien groupé, dédup qui survit aux redémarrages,
 réessais, historique (`GET /api/notifications`), réglages à chaud
-(`/api/notifications/settings`), `helix notify test|digest|history`.
+(`/api/notifications/settings`), `helvyx notify test|digest|history`.
 
 Sources depuis l'app web : Réglages → Sources (ajouter un calendrier ICS ou
 un dossier, synchroniser, activer/désactiver, retirer avec confirmation) et
@@ -175,7 +175,7 @@ catégorie.
   gérés par le front.
 - Boutons ntfy (`ntfy_actions`, actifs par défaut) : leurs jetons passent par
   le serveur ntfy. Sur `ntfy.sh` public sans `ntfy_token`, quiconque connaît
-  le sujet peut les lire ; `helix doctor` l'affiche en `!`. Le sujet doit rester
+  le sujet peut les lire ; `helvyx doctor` l'affiche en `!`. Le sujet doit rester
   secret et `/api/notifications/action` ne doit jamais être public (tailnet
   Tailscale uniquement, pas de Funnel).
 - Une notification restée `sending` après un crash est marquée `failed`
@@ -191,7 +191,7 @@ catégorie.
 - Le port 8787 peut déjà être pris par un autre projet (un simple
   `python3 -m http.server`). `scripts/install.sh` le détecte et refuse de
   démarrer ; changer `server.port` et `server.base_url` dans `config.toml`.
-- Ajouter un dossier depuis l'app web exige `[sources] local_roots = ["/srv/helix/vault"]`
+- Ajouter un dossier depuis l'app web exige `[sources] local_roots = ["/srv/helvyx/vault"]`
   dans `config.toml` (chemins résolus, liens symboliques compris : impossible
   d'en sortir). Sans cette ligne, seul le CLI peut ajouter un dossier.
 - `source add-ics` refuse maintenant `http://` : seuls `https://` et
@@ -204,7 +204,7 @@ catégorie.
   local : `[sources] allow_private_ics = true`.
 - Une seule synchro à la fois, même entre processus : verrou dans `Engine`
   + verrou fichier `<data_dir>/sync.lock` (libéré par l'OS si le processus
-  meurt). `helix sync` attend la fin de la synchro du service ; l'API répond
+  meurt). `helvyx sync` attend la fin de la synchro du service ; l'API répond
   409 « déjà en cours ». MSRV 1.89 (`File::try_lock`).
 - Tâches : `origin = 'source'` (créées par une source) ne se suppriment pas,
   on les « retire » (dismiss), sinon le moteur les recréerait. Les champs
@@ -219,7 +219,7 @@ catégorie.
   (`overdue_key()`), reprise à l'identique en SQL par la migration 0008.
 - Événements journée entière : l'API reçoit une date de fin **incluse**,
   la base stocke une fin **exclusive** (minuit suivant), comme iCalendar.
-- `helix user add` demande le mot de passe en saisie invisible (deux fois). Il
+- `helvyx user add` demande le mot de passe en saisie invisible (deux fois). Il
   n'existe aucune variable d'environnement pour le mot de passe. Pour un script :
   `--password-stdin` (lit la première ligne de l'entrée standard). Ne jamais le
   passer en argument sur une machine partagée.

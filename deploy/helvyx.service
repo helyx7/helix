@@ -1,34 +1,34 @@
 [Unit]
-Description=Helix personal hub
-Documentation=https://github.com/helyx7/helix
+Description=Helvyx personal hub
+Documentation=https://github.com/helyx7/helvyx
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=helix
-Group=helix
+User=helvyx
+Group=helvyx
 # Le binaire lit sa config ici ; les données (SQLite, blobs) sont sur le disque USB.
-Environment=HELIX_CONFIG=/srv/helix/config.toml
-Environment=HELIX_DATA_DIR=/srv/helix/data
-Environment=RUST_LOG=helix=info,tower_http=warn
-# Jeton ntfy (HELIX_NTFY_TOKEN), géré par scripts/ntfy-token.sh. Le « - » ignore le fichier s'il manque.
-EnvironmentFile=-/srv/helix/secrets/ntfy.env
-# Jeton de l'URL ICS (HELIX_CALENDAR_TOKEN), géré par scripts/calendar-token.sh.
-EnvironmentFile=-/srv/helix/secrets/calendar.env
-ExecStart=/usr/local/bin/helix serve
+Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
+Environment=HELVYX_DATA_DIR=/srv/helvyx/data
+Environment=RUST_LOG=helvyx=info,tower_http=warn
+# Jeton ntfy (HELVYX_NTFY_TOKEN), géré par scripts/ntfy-token.sh. Le « - » ignore le fichier s'il manque.
+EnvironmentFile=-/srv/helvyx/secrets/ntfy.env
+# Jeton de l'URL ICS (HELVYX_CALENDAR_TOKEN), géré par scripts/calendar-token.sh.
+EnvironmentFile=-/srv/helvyx/secrets/calendar.env
+ExecStart=/usr/local/bin/helvyx serve
 Restart=on-failure
 RestartSec=5
 # Open SSE connections (/api/stream) keep graceful shutdown waiting; without
 # this, systemd waits its default 90 s before killing the old process.
 TimeoutStopSec=15
 
-# Durcissement. Le service n'a besoin que de /srv/helix en écriture.
+# Durcissement. Le service n'a besoin que de /srv/helvyx en écriture.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/srv/helix
+ReadWritePaths=/srv/helvyx
 ProtectKernelTunables=true
 ProtectControlGroups=true
 ProtectKernelModules=true
@@ -39,7 +39,7 @@ MemoryDenyWriteExecute=true
 
 # Note : les notifications bureau (notify-send) ne fonctionnent pas depuis un
 # service système, il n'y a pas de bus de session. Sur le Pi, utiliser ntfy.
-# Sur un poste de bureau, lancer helix en service --user à la place.
+# Sur un poste de bureau, lancer helvyx en service --user à la place.
 
 [Install]
 WantedBy=multi-user.target

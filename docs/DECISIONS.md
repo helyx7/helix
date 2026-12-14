@@ -25,7 +25,7 @@ compilation directe sur le Pi.
 **Contexte** : un utilisateur, des milliers d'éléments, des pièces jointes, des
 sauvegardes simples.
 
-**Décision** : une base SQLite (`helix.db`) en WAL sur le disque USB, et des
+**Décision** : une base SQLite (`helvyx.db`) en WAL sur le disque USB, et des
 blobs nommés par leur SHA-256 dans `blobs/`.
 
 **Pourquoi** : un seul fichier à sauvegarder, pas de serveur à administrer,
@@ -154,7 +154,7 @@ octets dont seul le SHA-256 est stocké, cookie `HttpOnly` + `SameSite=Lax` +
 externe, révocation immédiate côté serveur.
 
 **Conséquence** : pas de multi-utilisateur, pas de récupération de mot de passe
-(la CLI `helix user add` recrée un compte).
+(la CLI `helvyx user add` recrée un compte).
 
 ## ADR-011 — Aucun mot de passe dans le chat
 
@@ -236,7 +236,7 @@ La table Windows → IANA (CLDR `windowsZones.xml` : `W. Europe Standard Time` �
 5. `events::expand` applique EXDATE et masquages. Retirer `recurrence_id.is_none()`
    et le `shortcut:` de `crates/ingest/src/sources/ics.rs`.
 6. Supprimer le parseur maison ; vérifier `cargo tree` et la MSRV (icalendar 1.88,
-   Helix 1.89).
+   Helvyx 1.89).
 
 **À vérifier** : MSRV d'ical, numéros RFC 5545 pour
 EXDATE, RDATE et VTIMEZONE, accès à DURATION dans icalendar.
@@ -283,3 +283,13 @@ le logo sont réservés (`TRADEMARKS.md`).
 **Pourquoi :** Helvyx est un service web ; l'AGPL oblige quiconque le modifie et l'héberge
 pour d'autres à publier ses changements. Seul auteur du code : le relicenciement est possible.
 **Écarté :** MIT (permet une reprise fermée), GPL-3.0 (ne couvre pas l'usage en réseau).
+
+## ADR-015 — Renommage Helix → Helvyx et versions à quatre chiffres
+
+**Date :** 2026-12-14. **Décision :** le projet s'appelle Helvyx partout (crates `helvyx-*`,
+binaire `helvyx`, variables `HELVYX_*`, cookie `helvyx_session`, cache `helvyx-shell-v1`,
+unités `helvyx*.service`, chemins `/srv/helvyx`, `/etc/helvyx`, `/var/lib/helvyx-*`, comptes
+`helvyx` et `helvyx-build`, dépôt `helyx7/helvyx`). Aucune compatibilité avec l'ancien nom :
+la migration serveur renomme les fichiers. La version affichée vient du fichier `VERSION`
+(quatre chiffres, voir `docs/VERSIONS.md`) ; `Cargo.toml` reste en `0.0.1`.
+**Pourquoi :** décision du propriétaire du projet.

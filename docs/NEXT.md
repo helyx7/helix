@@ -1,7 +1,7 @@
-# Helix — Next work
+# Helvyx — Next work
 
-Updated: 2026-12-11. Same list as the Obsidian note `Work/Helix/Helix Next.md`.
-Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
+Updated: 2026-12-11. Same list as the Obsidian note `Work/Helvyx/Helvyx Next.md`.
+Open items are GitHub issues: `gh issue list -R helyx7/helvyx --state open`
 
 ## Done in the 2026-12-11 round
 - #24 Inbox triage · #26 Notes editor · #27 Réglages sections
@@ -32,7 +32,7 @@ Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
   then `status`; rotate the ICS token with `calendar-token.sh rotate`
 
 ## Decisions needed
-- Notes: should Helix write notes back to the vault? Risk of a sync loop, so a design first
+- Notes: should Helvyx write notes back to the vault? Risk of a sync loop, so a design first
 - Notification statistics: what to count and show
 - État du hub: show the version from the build or compare with the latest GitHub release
 - #6 Read-only agent endpoint: decide first

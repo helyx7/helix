@@ -1,4 +1,4 @@
-//! Deadlines written in Obsidian notes become Helix tasks.
+//! Deadlines written in Obsidian notes become Helvyx tasks.
 //!
 //! Two shapes are read from every Markdown note of a local source:
 //! - a table under a heading that contains « Échéances » (columns
@@ -29,7 +29,7 @@ pub struct Deadline {
     pub details: Option<String>,
     pub due: DateTime<Utc>,
     pub all_day: bool,
-    /// Ticked in the note (`- [x]`): the task is done in Helix too.
+    /// Ticked in the note (`- [x]`): the task is done in Helvyx too.
     pub done: bool,
 }
 

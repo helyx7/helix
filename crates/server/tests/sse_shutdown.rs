@@ -2,8 +2,8 @@
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, header};
-use helix_core::{auth, config::Config};
-use helix_server::{build_state, router};
+use helvyx_core::{auth, config::Config};
+use helvyx_server::{build_state, router};
 use serde_json::json;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use tower::ServiceExt;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_closes_open_sse_streams_quickly() {
-    let dir = std::env::temp_dir().join(format!("helix-sse-shutdown-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("helvyx-sse-shutdown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = Config::default();
     cfg.paths.data_dir = dir.join("data");

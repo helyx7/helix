@@ -1,0 +1,16 @@
+[Unit]
+Description=Helvyx : alerte ntfy quand %i échoue
+
+[Service]
+Type=oneshot
+User=helvyx
+Group=helvyx
+Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
+Environment=HELVYX_DATA_DIR=/srv/helvyx/data
+EnvironmentFile=-/srv/helvyx/secrets/ntfy.env
+ExecStart=/usr/local/bin/helvyx notify send "Helvyx : %i en échec" "Voir : journalctl -u %i.service"
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/helvyx/data
+PrivateTmp=true

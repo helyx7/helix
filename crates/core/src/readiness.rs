@@ -1,6 +1,6 @@
 //! Readiness checklist: what works, what is missing, what to do next.
 //!
-//! Used by `helix doctor`, `helix connect` and `GET /api/readiness`.
+//! Used by `helvyx doctor`, `helvyx connect` and `GET /api/readiness`.
 //! Every check is cheap, read-only and safe to run on every page load.
 
 use crate::config::Config;
@@ -140,7 +140,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             "Compte",
             Status::Missing,
             "aucun compte : l'interface est inaccessible",
-            Some("helix user add <nom>"),
+            Some("helvyx user add <nom>"),
         ));
     } else {
         checks.push(Check::new(
@@ -164,7 +164,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             "Sources",
             Status::Missing,
             "aucune source configurée : le hub restera vide",
-            Some("Réglages → Sources → « Ajouter une source », ou helix source add-ics …"),
+            Some("Réglages → Sources → « Ajouter une source », ou helvyx source add-ics …"),
         ));
     } else {
         checks.push(Check::new(
@@ -210,7 +210,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             "Dernière synchro",
             Status::Warn,
             "aucune synchro terminée",
-            Some("helix sync"),
+            Some("helvyx sync"),
         )),
         Some((finished, status)) => {
             let age = age_days(&finished);
@@ -231,7 +231,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
                     age.map(human_age).unwrap_or_else(|| finished.clone()),
                     status
                 ),
-                if ok { None } else { Some("helix sync") },
+                if ok { None } else { Some("helvyx sync") },
             ));
         }
     }
@@ -259,7 +259,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if ntfy { Status::Ok } else { Status::Missing },
         if ntfy {
             format!(
-                "{} — sujet configuré, {token} (tester : helix notify test)",
+                "{} — sujet configuré, {token} (tester : helvyx notify test)",
                 cfg.notifications.ntfy_url.trim_end_matches('/')
             )
         } else {
@@ -340,7 +340,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if failed == 0 {
             None
         } else {
-            Some("voir : helix notify history")
+            Some("voir : helvyx notify history")
         },
     ));
 
@@ -371,7 +371,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if has_moodle {
             None
         } else {
-            Some("moodle.example.ch > Calendrier > Exporter > Obtenir l'URL, puis helix source add-ics")
+            Some("moodle.example.ch > Calendrier > Exporter > Obtenir l'URL, puis helvyx source add-ics")
         },
     ));
 
@@ -415,7 +415,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if has_local {
             None
         } else {
-            Some("helix source add-local \"Obsidian\" ~/chemin/du/vault")
+            Some("helvyx source add-local \"Obsidian\" ~/chemin/du/vault")
         },
     ));
 
@@ -444,14 +444,14 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         &restic_env_path(),
     ));
 
-    let service = cmd_ok("systemctl", &["--user", "is-active", "--quiet", "helix"])
-        || cmd_ok("systemctl", &["is-active", "--quiet", "helix"]);
+    let service = cmd_ok("systemctl", &["--user", "is-active", "--quiet", "helvyx"])
+        || cmd_ok("systemctl", &["is-active", "--quiet", "helvyx"]);
     checks.push(Check::new(
         "service",
         "Service",
         if service { Status::Ok } else { Status::Warn },
         if service {
-            "helix tourne comme service systemd".to_string()
+            "helvyx tourne comme service systemd".to_string()
         } else {
             "pas de service actif : le hub s'arrête à la fermeture du terminal".to_string()
         },
@@ -531,7 +531,7 @@ fn secret_files_check(broken: &[&str]) -> Check {
             "Fichiers de secrets",
             Status::Warn,
             format!("fichier de secrets illisible : {}", broken.join(", ")),
-            Some("corrige le contenu ou les droits (root:helix 640), voir docs/SERVER.md"),
+            Some("corrige le contenu ou les droits (root:helvyx 640), voir docs/SERVER.md"),
         )
     }
 }
@@ -680,7 +680,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             Status::Missing,
             "adresse en http:// : la PWA ne peut pas s'installer",
             Some(if ts_up {
-                "tailscale serve --bg <port Helix>, puis server.base_url = \"https://<machine>.ts.net\""
+                "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\""
             } else {
                 "tailscale serve (gratuit) ou Caddy + domaine, puis server.base_url en https — docs/REMOTE-ACCESS.md"
             }),
@@ -717,7 +717,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             Status::Warn,
             "connecté, mais server.base_url n'est pas en https : pas encore de HTTPS mobile",
             Some(
-                "tailscale serve --bg <port Helix>, puis server.base_url = \"https://<machine>.ts.net\"",
+                "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\"",
             ),
         )
     } else {
@@ -731,7 +731,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
                 "non installé ici et server.base_url n'est pas en https : pas de solution HTTPS immédiate"
             },
             Some(
-                "tailscale up && tailscale serve --bg <port Helix> (ici ou sur l'hôte Proxmox), \
+                "tailscale up && tailscale serve --bg <port Helvyx> (ici ou sur l'hôte Proxmox), \
                  puis server.base_url = \"https://<machine>.ts.net\"",
             ),
         )
@@ -840,19 +840,19 @@ pub(crate) fn free_gb(path: &Path) -> Option<u64> {
 
 /// Where scripts/backup-status.sh writes its results (root-owned, outside the data dir).
 fn backup_state_dir() -> std::path::PathBuf {
-    std::env::var_os("HELIX_BACKUP_STATE")
+    std::env::var_os("HELVYX_BACKUP_STATE")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/helix-backup"))
+        .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/helvyx-backup"))
 }
 
 /// Where the restic credentials file is expected (root-owned, see scripts/restic-env.sh).
 fn restic_env_path() -> std::path::PathBuf {
-    std::env::var_os("HELIX_RESTIC_ENV")
+    std::env::var_os("HELVYX_RESTIC_ENV")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/etc/helix/restic.env"))
+        .unwrap_or_else(|| std::path::PathBuf::from("/etc/helvyx/restic.env"))
 }
 
-/// Off-site copy health, from `offsite.json` written by helix-offsite.service.
+/// Off-site copy health, from `offsite.json` written by helvyx-offsite.service.
 fn offsite_backup_check(state_dir: &Path, env_file: &Path) -> Check {
     let status = std::fs::read_to_string(state_dir.join("offsite.json"))
         .ok()
@@ -863,8 +863,8 @@ fn offsite_backup_check(state_dir: &Path, env_file: &Path) -> Check {
 /// A copy older than this many days is a warning: the timer runs every day.
 const OFFSITE_MAX_AGE_DAYS: f64 = 8.0;
 const OFFSITE_SETUP: &str =
-    "sudo nano /etc/helix/restic.env (voir docs/SERVER.md, « Sauvegarde hors site »)";
-const OFFSITE_LOGS: &str = "journalctl -u helix-offsite -n 40 --no-pager";
+    "sudo nano /etc/helvyx/restic.env (voir docs/SERVER.md, « Sauvegarde hors site »)";
+const OFFSITE_LOGS: &str = "journalctl -u helvyx-offsite -n 40 --no-pager";
 
 /// `env_file_present`: the credentials file exists. With no status yet, that means the
 /// copy is set up but has not run, not that it was never configured.
@@ -885,7 +885,7 @@ fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool
                 "Copie hors site",
                 Status::Warn,
                 "copie hors site configurée, pas encore lancée",
-                Some("systemctl start helix-offsite.service"),
+                Some("systemctl start helvyx-offsite.service"),
             )
         } else {
             not_configured()
@@ -1000,7 +1000,7 @@ mod tests {
         assert!(!c.detail.contains("non configurée"));
         assert_eq!(
             c.action.as_deref(),
-            Some("systemctl start helix-offsite.service")
+            Some("systemctl start helvyx-offsite.service")
         );
     }
 
@@ -1041,7 +1041,7 @@ mod tests {
 
     #[test]
     fn offsite_check_reads_file_in_state_dir() {
-        let dir = std::env::temp_dir().join(format!("helix-offsite-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("helvyx-offsite-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("offsite.json"),
@@ -1058,13 +1058,13 @@ mod tests {
     #[test]
     fn url_host_strips_scheme_port_path() {
         assert_eq!(
-            url_host("https://Pve-Helix.tail1234.ts.net/"),
-            "pve-helix.tail1234.ts.net"
+            url_host("https://Pve-Helvyx.tail1234.ts.net/"),
+            "pve-helvyx.tail1234.ts.net"
         );
         assert_eq!(url_host("http://127.0.0.1:8787"), "127.0.0.1");
         assert_eq!(
-            url_host("https://u@helix.example.ch:8443/x"),
-            "helix.example.ch"
+            url_host("https://u@helvyx.example.ch:8443/x"),
+            "helvyx.example.ch"
         );
         assert_eq!(url_host("https://[::1]:8443"), "::1");
     }
@@ -1072,7 +1072,7 @@ mod tests {
     #[test]
     fn ts_net_base_url_is_ready_even_without_local_tailscale() {
         // Real deployment: tailscale serve runs on the Proxmox host, not in the CT.
-        let r = remote_checks("https://helix.tail1234.ts.net", false, false, false);
+        let r = remote_checks("https://helvyx.tail1234.ts.net", false, false, false);
         assert!(r.https_ok);
         assert_eq!(statuses(&r), [Status::Ok; 4]);
         assert!(r.tailscale.detail.contains("hôte"));
@@ -1080,7 +1080,7 @@ mod tests {
         assert!(
             r.remote
                 .detail
-                .contains("Tailscale (helix.tail1234.ts.net)")
+                .contains("Tailscale (helvyx.tail1234.ts.net)")
         );
     }
 
@@ -1099,10 +1099,10 @@ mod tests {
 
     #[test]
     fn other_https_host_makes_tailscale_and_wireguard_optional() {
-        let r = remote_checks("https://helix.example.ch", false, false, false);
+        let r = remote_checks("https://helvyx.example.ch", false, false, false);
         assert_eq!(statuses(&r), [Status::Ok; 4]);
         assert!(r.tailscale.detail.starts_with("optionnel"));
-        assert!(r.remote.detail.contains("HTTPS (helix.example.ch)"));
+        assert!(r.remote.detail.contains("HTTPS (helvyx.example.ch)"));
     }
 
     #[test]
@@ -1136,7 +1136,7 @@ mod tests {
     fn private_lan_addresses_are_local_only() {
         for url in [
             "https://10.0.0.51",
-            "https://helix.home.lan",
+            "https://helvyx.home.lan",
             "https://10.0.0.5:8443",
             "https://[fd00::5]",
         ] {
@@ -1159,8 +1159,8 @@ mod tests {
         for host in [
             "172.32.0.1",
             "8.8.8.8",
-            "helix.example.ch",
-            "helix.tail1234.ts.net",
+            "helvyx.example.ch",
+            "helvyx.tail1234.ts.net",
             "2001:db8::1",
         ] {
             assert!(!is_local_host(host), "{host}");

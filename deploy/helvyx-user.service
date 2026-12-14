@@ -1,15 +1,15 @@
 [Unit]
-Description=Helix personal hub (user)
-Documentation=https://github.com/helyx7/helix
+Description=Helvyx personal hub (user)
+Documentation=https://github.com/helyx7/helvyx
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=HELIX_CONFIG=@HOME@/.config/helix/config.toml
-Environment=HELIX_DATA_DIR=@HOME@/.local/share/helix
-Environment=RUST_LOG=helix=info,tower_http=warn
-ExecStart=@HOME@/.local/bin/helix serve
+Environment=HELVYX_CONFIG=@HOME@/.config/helvyx/config.toml
+Environment=HELVYX_DATA_DIR=@HOME@/.local/share/helvyx
+Environment=RUST_LOG=helvyx=info,tower_http=warn
+ExecStart=@HOME@/.local/bin/helvyx serve
 Restart=on-failure
 RestartSec=5
 # Stop fast: never wait systemd's default 90 s for a stuck shutdown.

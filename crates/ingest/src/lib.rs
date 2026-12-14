@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use helix_core::{config::Config, models::Source};
-use helix_notify::Notifier;
+use helvyx_core::{config::Config, models::Source};
+use helvyx_notify::Notifier;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ pub struct Engine {
     /// the web routes all take it, so two runs never upsert concurrently.
     sync_lock: Arc<tokio::sync::Mutex<()>>,
     /// Last health report and when it was built (see [`Engine::health_report`]).
-    health_cache: std::sync::Mutex<Option<(std::time::Instant, helix_core::health::Health)>>,
+    health_cache: std::sync::Mutex<Option<(std::time::Instant, helvyx_core::health::Health)>>,
 }
 
 /// Readiness spawns tailscale and systemctl and runs a SQLite check: the report
@@ -46,7 +46,7 @@ pub struct Engine {
 const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Proof that the caller holds the sync lock: the in-process mutex plus an
-/// OS file lock on `<data_dir>/sync.lock`, so a separate `helix sync` and
+/// OS file lock on `<data_dir>/sync.lock`, so a separate `helvyx sync` and
 /// the service never overlap. The OS releases the file lock if the process
 /// dies, so there is no stale lock to clean up.
 pub struct SyncGuard {
@@ -81,23 +81,23 @@ impl Engine {
     }
 
     /// The health report, reused for [`HEALTH_TTL`] and dropped after each sync.
-    pub async fn health_report(&self) -> helix_core::health::Health {
+    pub async fn health_report(&self) -> helvyx_core::health::Health {
         self.cached_health(false).await
     }
 
     /// Build a fresh report now (ignoring the cache) and store it for the next callers.
-    pub async fn health_report_refresh(&self) -> helix_core::health::Health {
+    pub async fn health_report_refresh(&self) -> helvyx_core::health::Health {
         self.cached_health(true).await
     }
 
-    async fn cached_health(&self, force: bool) -> helix_core::health::Health {
+    async fn cached_health(&self, force: bool) -> helvyx_core::health::Health {
         if !force
             && let Some((at, report)) = self.health_cache.lock().ok().and_then(|c| c.clone())
             && at.elapsed() < HEALTH_TTL
         {
             return report;
         }
-        let report = helix_core::health::report(&self.cfg, &self.pool, Utc::now()).await;
+        let report = helvyx_core::health::report(&self.cfg, &self.pool, Utc::now()).await;
         if let Ok(mut cache) = self.health_cache.lock() {
             *cache = Some((std::time::Instant::now(), report.clone()));
         }
@@ -610,7 +610,7 @@ impl Engine {
                 .execute(&self.pool)
                 .await?;
                 // A ticked line (`- [x]`) finishes the task it made. Only when the
-                // item changed (or is new), so a task reopened in Helix stays open.
+                // item changed (or is new), so a task reopened in Helvyx stays open.
                 let open_task: Option<(i64,)> = sqlx::query_as(
                     "SELECT id FROM tasks
                      WHERE item_id = ? AND managed_by_source = 1 AND status IN ('open', 'late')
@@ -757,7 +757,7 @@ fn content_hash(item: &IncomingItem) -> String {
 }
 
 pub fn default_lead_days(cfg: &Config) -> Vec<i64> {
-    helix_core::config::parse_lead_days(&cfg.notifications.lead_days)
+    helvyx_core::config::parse_lead_days(&cfg.notifications.lead_days)
 }
 
 pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
@@ -770,7 +770,7 @@ mod lock_tests {
 
     #[tokio::test]
     async fn sync_lock_is_shared_across_engines_on_the_same_data_dir() {
-        let dir = std::env::temp_dir().join(format!("helix-lock-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("helvyx-lock-{}", std::process::id()));
         let mut cfg = Config::default();
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;
@@ -805,7 +805,7 @@ mod trash_sync_tests {
     async fn engine() -> (Engine, Source) {
         let mut cfg = Config::default();
         cfg.paths.data_dir =
-            std::env::temp_dir().join(format!("helix-trash-sync-{}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-trash-sync-{}", std::process::id()));
         cfg.notifications.desktop = false;
         let cfg = Arc::new(cfg);
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -893,7 +893,7 @@ mod trash_sync_tests {
         };
         assert_eq!(status(engine.pool.clone()).await, "done");
 
-        // The user reopens it in Helix: the same ticked line does not undo that.
+        // The user reopens it in Helvyx: the same ticked line does not undo that.
         sqlx::query("UPDATE tasks SET status = 'open', done_at = NULL")
             .execute(&engine.pool)
             .await
@@ -1080,7 +1080,7 @@ mod trash_sync_tests {
         let now = Utc::now();
         let today = now.with_timezone(&tz).date_naive();
         let series_day = today - chrono::Duration::weeks(13);
-        let start = helix_notify::local_to_utc(tz, series_day.and_hms_opt(0, 0, 0).unwrap())
+        let start = helvyx_notify::local_to_utc(tz, series_day.and_hms_opt(0, 0, 0).unwrap())
             .expect("local midnight exists");
         let mut item = event("Congé");
         item.all_day = true;
@@ -1182,12 +1182,12 @@ mod trash_sync_tests {
             .await
             .unwrap();
         assert!(
-            helix_core::trash::delete_event_for_good(pool, event_id)
+            helvyx_core::trash::delete_event_for_good(pool, event_id)
                 .await
                 .unwrap()
         );
         assert!(
-            helix_core::trash::delete_task_for_good(pool, task_id)
+            helvyx_core::trash::delete_task_for_good(pool, task_id)
                 .await
                 .unwrap()
         );
@@ -1309,7 +1309,7 @@ mod http_cache_tests {
         let port = body_server(body.clone());
         let mut cfg = Config::default();
         cfg.paths.data_dir =
-            std::env::temp_dir().join(format!("helix-incomplete-{}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-incomplete-{}", std::process::id()));
         cfg.notifications.desktop = false;
         cfg.sources.allow_private_ics = true;
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -1418,7 +1418,7 @@ mod http_cache_tests {
     async fn feed_engine(port: u16) -> (Engine, SqlitePool) {
         let mut cfg = Config::default();
         cfg.paths.data_dir =
-            std::env::temp_dir().join(format!("helix-validators-{}-{port}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-validators-{}-{port}", std::process::id()));
         cfg.notifications.desktop = false;
         cfg.sources.allow_private_ics = true;
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -1590,7 +1590,7 @@ mod http_cache_tests {
         let (port, requests) = feed_server();
         let mut cfg = Config::default();
         cfg.paths.data_dir =
-            std::env::temp_dir().join(format!("helix-http-cache-{}", std::process::id()));
+            std::env::temp_dir().join(format!("helvyx-http-cache-{}", std::process::id()));
         cfg.notifications.desktop = false;
         cfg.sources.allow_private_ics = true;
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -1746,7 +1746,7 @@ mod health_cache_tests {
 
     #[tokio::test]
     async fn a_sync_clears_the_cached_health_report() {
-        let dir = std::env::temp_dir().join(format!("helix-health-sync-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("helvyx-health-sync-{}", std::process::id()));
         let mut cfg = Config::default();
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;
@@ -1784,7 +1784,7 @@ mod health_cache_tests {
 
     #[tokio::test]
     async fn health_report_is_served_from_cache_until_it_expires() {
-        let dir = std::env::temp_dir().join(format!("helix-health-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("helvyx-health-{}", std::process::id()));
         let mut cfg = Config::default();
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;

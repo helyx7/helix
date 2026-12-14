@@ -13,21 +13,21 @@ web
 
 ## Users
 
-- One owner: a student who self-hosts Helix for personal use. The user is named `admin` in the docs. *(inferred: single user, student. Moodle école, "cours", the training file and the school's Microsoft tenant all point to vocational/college study.)*
-- Daily situation: opens Helix at the start of the day and between classes to see what's due, what's late and what arrived. Then decides what to do with each item and gets back to work. *(inferred from the Today-first layout and the overdue-decision flow)*
-- Devices: a CachyOS desktop (Zen browser, screens up to 4K) and an Android phone with Helix installed as a PWA, reached over Tailscale. *(inferred: desktop browser and 4K usage come from the team-lead brief; Android PWA over Tailscale comes from docs/ANDROID.md)*
-- Server: Helix itself runs on Debian (a Proxmox container; a Raspberry Pi 4 is the documented target). Server-side instructions such as `apt` are correct; only the browser runs on CachyOS. (Confirmed by the team lead.)
+- One owner: a student who self-hosts Helvyx for personal use. The user is named `admin` in the docs. *(inferred: single user, student. Moodle école, "cours", the training file and the school's Microsoft tenant all point to vocational/college study.)*
+- Daily situation: opens Helvyx at the start of the day and between classes to see what's due, what's late and what arrived. Then decides what to do with each item and gets back to work. *(inferred from the Today-first layout and the overdue-decision flow)*
+- Devices: a CachyOS desktop (Zen browser, screens up to 4K) and an Android phone with Helvyx installed as a PWA, reached over Tailscale. *(inferred: desktop browser and 4K usage come from the team-lead brief; Android PWA over Tailscale comes from docs/ANDROID.md)*
+- Server: Helvyx itself runs on Debian (a Proxmox container; a Raspberry Pi 4 is the documented target). Server-side instructions such as `apt` are correct; only the browser runs on CachyOS. (Confirmed by the team lead.)
 
 ## Product Purpose
 
-Helix collects school and personal information that is scattered across Outlook, Teams, SharePoint, Moodle and an Obsidian vault. It turns it into one hub the owner controls: a Today view, tasks with explicit decisions, a calendar, annotatable documents, notes, and push reminders.
+Helvyx collects school and personal information that is scattered across Outlook, Teams, SharePoint, Moodle and an Obsidian vault. It turns it into one hub the owner controls: a Today view, tasks with explicit decisions, a calendar, annotatable documents, notes, and push reminders.
 
-Success means the owner never misses a deadline because it was hidden in another app, and never loses data to a third party. Each day starts in Helix, not in five separate inboxes. *(inferred)*
+Success means the owner never misses a deadline because it was hidden in another app, and never loses data to a third party. Each day starts in Helvyx, not in five separate inboxes. *(inferred)*
 
 ## Positioning
 
 - Self-hosted on the owner's own hardware (a Raspberry Pi 4 or a desktop). The data stays at home. Remote access goes through Tailscale/WireGuard, not a cloud service.
-- When a date passes, Helix asks explicitly what to do: finish, keep as late, postpone, or remove from Helix without touching the source. A missed deadline never disappears silently.
+- When a date passes, Helvyx asks explicitly what to do: finish, keep as late, postpone, or remove from Helvyx without touching the source. A missed deadline never disappears silently.
 - One Rust binary with the web UI embedded. No npm dependencies and no external CDNs or fonts.
 
 ## Operating Context
@@ -53,7 +53,7 @@ Success means the owner never misses a deadline because it was hidden in another
 
 ## Brand Commitments
 
-- Name: Helix. The mark is an "H" built from two red/orange uprights and a pale crossbar (`crates/server/assets/icon.svg`).
+- Name: Helvyx. The mark is an "H" built from two red/orange uprights and a pale crossbar (`crates/server/assets/icon.svg`).
 - Identity: red/black, with a dark theme only. The team lead and AGENTS.md describe this as binding.
 - Voice: informal French, addressing the user as "tu". The tone is calm and reassuring about data safety ("rien n'est supprimé", "la source reste intacte").
 - Layout commitments: Today-first, and a fixed app shell where only the content area scrolls.
