@@ -193,6 +193,25 @@
     return box;
   }
 
+  // String-template variant of emptyState: the handler waits in a bounded map and a delegated click runs it.
+  const emptyActions = new Map();
+  function emptyHtml(title, hint, actionLabel = "", onAction = null, icon = "", extraClass = "") {
+    let key = "";
+    if (actionLabel && onAction) {
+      key = `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      emptyActions.set(key, onAction);
+      if (emptyActions.size > 50) emptyActions.delete(emptyActions.keys().next().value);
+    }
+    return `<div class="empty-state${extraClass ? ` ${extraClass}` : ""}">${icon}<strong>${esc(title)}</strong><p>${esc(hint)}</p>${key ? `<button class="btn btn-primary btn-small empty-action" type="button" data-empty-action="${key}">${esc(actionLabel)}</button>` : ""}</div>`;
+  }
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-empty-action]");
+    if (!button) return;
+    const run = emptyActions.get(button.dataset.emptyAction);
+    emptyActions.delete(button.dataset.emptyAction);
+    run?.();
+  });
+
   // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
   function plural(count, singular, pluralForm = `${singular}s`) {
     const n = Number(count) || 0;
@@ -1130,7 +1149,7 @@
 
           <section class="panel" aria-labelledby="recentHeading">
             <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
-            <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || '<p class="activity-empty">Aucun élément pour le moment.</p>'}</div>
+            <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml("Rien de reçu pour l’instant.", "Les éléments de tes sources arrivent ici après une synchro.", "Voir les sources", () => navigate("settings"))}</div>
             <div class="stats-line"><span><strong>${Number(dashboard.totals.documents) || 0}</strong> ${Number(dashboard.totals.documents) > 1 ? "documents" : "document"}</span><span><strong>${Number(dashboard.totals.unread) || 0}</strong> ${Number(dashboard.totals.unread) > 1 ? "non lus" : "non lu"}</span></div>
           </section>
         </aside>
@@ -1336,7 +1355,7 @@
       ${timedEvents.length || timedTasks.length
         ? `<div class="tl-grid" style="height:${(last - first) * HOUR_PX + 8}px">${hours.join("")}<div class="tl-track">${eventBlocks}${taskMarks}${nowLine}</div></div>
           <div class="tl-list list">${list}</div>`
-        : `<div class="empty-inline"><span>La journée est dégagée.<span class="visually-hidden"> Ajoute une tâche ou un événement pour la remplir.</span></span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
+        : emptyHtml("La journée est dégagée.", "Ajoute une tâche ou un événement pour la remplir.", "Ajouter une tâche", () => openTaskComposer())}
     </section>`;
   }
 
@@ -1751,16 +1770,13 @@
     if (!target) return;
     const tasks = (state.allTasks || []).filter((task) => taskMatchesFilter(task, state.taskFilter) && taskPassesFilters(task));
     if (!tasks.length) {
-      const emptyText = state.taskFilter === "today"
-        ? ["Rien d’autre prévu aujourd’hui.", "Les tâches avec une échéance aujourd’hui apparaissent ici."]
-        : state.taskFilter === "review"
-          ? ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture."]
-          : state.taskFilter === "done"
-            ? ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille."]
-            : state.taskFilter === "dismissed"
-              ? ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte."]
-              : ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète."];
-      target.innerHTML = `<div class="empty-state"><strong>${emptyText[0]}</strong><p>${emptyText[1]}</p>${state.taskFilter === "active" ? `<button class="btn btn-primary empty-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Créer une tâche</span></button>` : ""}</div>`;
+      const [title, hint, label, action] = {
+        today: ["Rien d’autre prévu aujourd’hui.", "Les tâches avec une échéance aujourd’hui apparaissent ici.", "Voir toutes les tâches", () => setTaskFilter("active")],
+        review: ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture.", "Voir les tâches actives", () => setTaskFilter("active")],
+        done: ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille.", "Ouvrir la Corbeille", () => navigate("trash")],
+        dismissed: ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte.", "Ouvrir la Corbeille", () => navigate("trash")],
+      }[state.taskFilter] || ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète.", "Créer une tâche", () => openTaskComposer()];
+      target.replaceChildren(emptyState(title, hint, label, action));
       return;
     }
     target.innerHTML = tasks.map((task) => taskRow(task)).join("");
@@ -2740,7 +2756,7 @@
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       ${calendarFilterBar(calendarFilters(events))}
-      <div class="agenda agenda-${mode}">${allCalendarsHidden ? '<section class="panel"><div class="empty-state"><strong>Tous les agendas sont masqués.</strong><p>Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.</p><button class="btn btn-small" type="button" onclick="HelixUI.showAllCalendars()">Tout afficher</button></div></section>' : body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
+      <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     bindAgendaSwipe(page);
     if (state.focusEvent) {
       const id = state.focusEvent;
@@ -3056,9 +3072,9 @@
       </div>
       <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="reopen">Rouvrir</button></div>
     </article>`;
-    const section = (id, title, description, count, body, empty) => `<section class="panel" aria-labelledby="${id}">
+    const section = (id, title, description, count, body, empty, action) => `<section class="panel" aria-labelledby="${id}">
       <header class="panel-header"><div><h2 class="panel-title" id="${id}">${title}</h2><p class="panel-description">${description}</p></div><span class="panel-count">${count}</span></header>
-      ${count ? `<div class="list">${body}</div>` : `<div class="empty-state"><strong>${empty[0]}</strong><p>${empty[1]}</p></div>`}
+      ${count ? `<div class="list">${body}</div>` : emptyHtml(empty[0], empty[1], action[0], action[1])}
     </section>`;
     const actions = deleted.length
       ? '<button class="btn btn-quiet source-remove" type="button" data-trash-empty>Vider la corbeille</button>'
@@ -3068,13 +3084,13 @@
       <div class="trash-sections">
         ${section("trashDeletedHeading", "Supprimés", "Restaure-les, ou supprime-les pour de bon.", deleted.length,
           deleted.map(trashRow).join(""),
-          ["Rien dans la corbeille.", "Les tâches et événements que tu supprimes arrivent ici."])}
+          ["Rien dans la corbeille.", "Les tâches et événements que tu supprimes arrivent ici."], ["Voir les tâches", () => navigate("tasks")])}
         ${section("trashArchivedHeading", "Événements archivés", "Passés et mis de côté. Ils ne sont plus dans l’agenda.", archived.length,
           archived.map(archivedRow).join(""),
-          ["Aucun événement archivé.", "Un événement passé que tu archives reste ici."])}
+          ["Aucun événement archivé.", "Un événement passé que tu archives reste ici."], ["Ouvrir l’agenda", () => navigate("calendar")])}
         ${section("trashDoneHeading", "Terminées", "Tâches terminées il y a plus de 24 h.", done.length,
           done.map(doneRow).join(""),
-          ["Aucune tâche terminée ici.", "Une tâche terminée disparaît des listes après 24 h et reste visible ici."])}
+          ["Aucune tâche terminée ici.", "Une tâche terminée disparaît des listes après 24 h et reste visible ici."], ["Voir les tâches", () => navigate("tasks")])}
       </div>`;
     page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
       const row = button.closest("[data-trash-id]");
@@ -3244,7 +3260,7 @@
       : "Rien à trier.";
     if (!data.counts.total) {
       page.innerHTML = `${pageHeader("Boîte de réception", sub)}
-        <section class="panel"><div class="empty-state inbox-zero">${icons.check}<strong>Tout est trié</strong><p>Ce qui arrive de tes sources apparaîtra ici.</p></div></section>`;
+        <section class="panel">${emptyHtml("Tout est trié", "Ce qui arrive de tes sources apparaîtra ici.", "Voir les sources", () => navigate("settings"), icons.check, "inbox-zero")}</section>`;
       return;
     }
     const groups = data.sources.map((src) => ({ src, rows: inbox.items.filter((i) => (i.source_id ?? null) === src.id) })).filter((g) => g.rows.length);
@@ -3458,7 +3474,7 @@
         button.setAttribute("aria-pressed", String(button.dataset.docFilter === state.documentKind));
       });
       document.getElementById("documentList").innerHTML = found.map(documentCard).join("")
-        || `<div class="empty-state docs-empty"><strong>Aucun document ne correspond.</strong><p>Essaie un autre mot ou retire le filtre de type.</p><button class="btn" type="button" onclick="document.getElementById('documentSearch').value='';HelixUI.setDocumentFilter('all')">Tout afficher</button></div>`;
+        || emptyHtml("Aucun document ne correspond.", "Essaie un autre mot ou retire le filtre de type.", "Tout afficher", () => { document.getElementById("documentSearch").value = ""; setDocumentFilter("all"); }, "", "docs-empty");
     };
 
     document.getElementById("documentSearch").addEventListener("input", render);
@@ -3830,8 +3846,8 @@
   function noteListHtml() {
     if (!notesUI.notes.length) {
       return notesUI.q || notesUI.tag
-        ? '<div class="empty-state"><strong>Aucune note trouvée.</strong><p>Essaie un autre mot ou retire le filtre.</p></div>'
-        : '<div class="empty-state"><strong>Pas encore de notes.</strong><p>Crée une note pour garder une décision ou une idée importante.</p></div>';
+        ? emptyHtml("Aucune note trouvée.", "Essaie un autre mot ou retire le filtre.", "Nouvelle note", () => document.getElementById("noteNew")?.click())
+        : emptyHtml("Pas encore de notes.", "Crée une note pour garder une décision ou une idée importante.", "Nouvelle note", () => document.getElementById("noteNew")?.click());
     }
     return notesUI.notes.map((note) => {
       const excerpt = noteExcerpt(note.body_md);
@@ -3844,7 +3860,7 @@
   }
 
   function noteEditorHtml(note) {
-    if (!note) return '<div class="empty-state note-empty"><strong>Choisis une note</strong><p>Ou crée-en une avec « Nouvelle note ».</p></div>';
+    if (!note) return emptyHtml("Choisis une note", "Ou crée-en une avec « Nouvelle note ».", "Nouvelle note", () => document.getElementById("noteNew")?.click(), "", "note-empty");
     return `<div class="note-editor" data-id="${Number(note.id)}">
       <div class="note-editor-bar">
         <button class="btn btn-quiet note-back" type="button" id="noteBack">← Notes</button>
