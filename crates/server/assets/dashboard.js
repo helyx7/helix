@@ -338,7 +338,7 @@
   function badgeHtml(name) {
     // "overdue" is the Tâches tab pill: Danger text on the soft surface, named "3 en retard".
     const danger = name === "overdue";
-    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}"${danger ? ' role="img"' : ""} hidden></span>`;
+    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}" role="img" hidden></span>`;
   }
 
   function setBadge(name, count) {
@@ -894,6 +894,7 @@
   // Phrase de synchro pour Aujourd'hui : du texte, en plus de la couleur (PRODUCT: statut honnête).
   function relativeAgo(value) {
     const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+    if (!Number.isFinite(minutes)) return "";
     if (!(minutes >= 1)) return "à l’instant";
     if (minutes < 60) return `il y a ${minutes} min`;
     const hours = Math.round(minutes / 60);
