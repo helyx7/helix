@@ -13,7 +13,7 @@ use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc, Weekday,
 };
 use chrono_tz::Tz;
-use helix_core::recurrence::{Freq, RecurFrom, Recurrence, to_utc};
+use helix_core::recurrence::{Freq, RRule, RecurFrom, Recurrence, to_utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -115,8 +115,17 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     }
 
     let title = kept.join(" ");
-    let day = day.or(repeat_start);
+    // A repeat without a date starts on its first occurrence (next matching day), or today.
+    let explicit_day = day.is_some();
+    let day = day
+        .or(repeat_start)
+        .or_else(|| repeat.as_ref().map(|_| today));
     let date = match (day, start) {
+        // A repeat whose first occurrence is today but whose time has passed starts at the next one.
+        (Some(d), Some(s)) if !explicit_day && d.and_time(s) < local_now => match &repeat {
+            Some(rule) => repeat_step(rule, d),
+            None => d + Duration::days(1),
+        },
         (Some(d), _) => d,
         // A bare time that has already passed means the next occurrence.
         (None, Some(s)) if today.and_time(s) < local_now => today + Duration::days(1),
@@ -134,8 +143,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             }),
             tags,
             priority,
-            // Events have no repeat here (they use RRULE, not the task rule): dropped.
-            recurrence: None,
+            recurrence: repeat.clone(),
         },
         (Some(s), None) => Quick {
             kind: Kind::Task,
@@ -144,7 +152,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             end: None,
             tags,
             priority,
-            recurrence: repeat,
+            recurrence: repeat.clone(),
         },
         (None, _) => Quick {
             kind: Kind::Task,
@@ -156,6 +164,50 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             recurrence: repeat,
         },
     }
+}
+
+/// The next occurrence after `from` (used when today's time has already passed).
+fn repeat_step(rule: &Recurrence, from: NaiveDate) -> NaiveDate {
+    let n = i64::from(rule.interval.max(1));
+    match rule.freq {
+        Freq::Daily => from + Duration::days(n),
+        Freq::Weekly if rule.weekdays.is_empty() => from + Duration::weeks(n),
+        Freq::Weekly => (1..=7)
+            .map(|k| from + Duration::days(k))
+            .find(|d| {
+                rule.weekdays
+                    .contains(&(d.weekday().number_from_monday() as u8))
+            })
+            .unwrap_or(from + Duration::days(7)),
+        Freq::Monthly => rule
+            .month_day
+            .and_then(|md| day_of_month(u32::from(md), from + Duration::days(1)))
+            .unwrap_or(from + Duration::days(1)),
+    }
+}
+
+/// An event's RRULE from a repeat. Refuses what the calendar cannot expand, in French.
+fn event_rrule(rule: &Recurrence, start: NaiveDate) -> Result<String, String> {
+    let start_iso = start.weekday().number_from_monday() as u8;
+    if !rule.weekdays.is_empty() && !rule.weekdays.contains(&start_iso) {
+        return Err(
+            "la répétition ne tombe pas le premier jour : choisis une date d'un des jours répétés"
+                .into(),
+        );
+    }
+    if let Some(md) = rule.month_day.filter(|md| start.day() != u32::from(*md)) {
+        return Err(format!(
+            "répétition mensuelle : la date doit être le {md} du mois"
+        ));
+    }
+    let rrule = RRule {
+        freq: rule.freq,
+        interval: rule.interval,
+        byday: rule.weekdays.iter().map(|d| weekday_from_iso(*d)).collect(),
+        count: None,
+        until: None,
+    };
+    Ok(rrule.to_rrule_string())
 }
 
 /// Lowercase, accents folded, trailing sentence punctuation dropped.
@@ -307,7 +359,7 @@ fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     };
     let x = w(lead)?;
     // "tous les 2 mois", "toutes les 2 semaines".
-    if let (2, Some(n)) = (lead, num(x).filter(|n| (1..=365).contains(n))) {
+    if let Some(n) = num(x).filter(|n| (1..=365).contains(n)) {
         let freq = unit_freq(w(lead + 1)?)?;
         return Some((lead + 2, Piece::Repeat(rule(freq, n, vec![], None), None)));
     }
@@ -566,10 +618,15 @@ pub async fn create(
             let Some(When::At(start)) = parsed.when else {
                 return Err(AppError::bad("heure de début manquante"));
             };
+            let rrule = match &parsed.recurrence {
+                Some(rule) => Some(event_rrule(rule, start.date()).map_err(AppError::bad)?),
+                None => None,
+            };
             let body: EventCreate = serde_json::from_value(json!({
                 "title": parsed.title,
                 "start_at": local_rfc3339(tz, start)?,
                 "end_at": parsed.end.map(|e| local_rfc3339(tz, e)).transpose()?,
+                "rrule": rrule,
             }))
             .map_err(|_| AppError::bad("texte invalide"))?;
             let (status, Json(event)) =
@@ -711,15 +768,15 @@ mod tests {
             ),
             (
                 "Lire chaque jour",
-                "task | Lire | - rep[Daily x1 [] md None]",
+                "task | Lire | 2026-12-14 rep[Daily x1 [] md None]",
             ),
             (
                 "Courses toutes les 2 semaines",
-                "task | Courses | - rep[Weekly x2 [] md None]",
+                "task | Courses | 2026-12-14 rep[Weekly x2 [] md None]",
             ),
             (
-                "Revue tous les 3 mois",
-                "task | Revue | - rep[Monthly x3 [] md None]",
+                "Revue chaque 3 mois",
+                "task | Revue | 2026-12-14 rep[Monthly x3 [] md None]",
             ),
             (
                 "Payer le 1er du mois",
@@ -738,8 +795,8 @@ mod tests {
                 "task | Cours | 2026-12-14 rep[Weekly x1 [1, 2, 3, 4, 5] md None]",
             ),
             (
-                "Sport tous les lundis 9h-10h",
-                "event | Sport | 2026-12-14 09:00 -> 10:00",
+                "Sport tous les lundis 14h-15h",
+                "event | Sport | 2026-12-14 14:00 -> 15:00 rep[Weekly x1 [1] md None]",
             ),
             (
                 "Note toutes les 0 semaines",
@@ -756,6 +813,49 @@ mod tests {
             assert_eq!(&got, expected, "input: {input}");
         }
         assert!(cases.len() >= 20);
+    }
+
+    #[test]
+    fn repeat_default_start_and_passed_time() {
+        // Mon 14 Dec, 10:00: "lundi 8h" is past today, so the next Monday.
+        let q = parse_quick_add("Sport tous les lundis 8h", now(), TZ);
+        assert_eq!(
+            show(&q),
+            "task | Sport | 2026-12-21 08:00 rep[Weekly x1 [1] md None]"
+        );
+        // Daily at 8h, already past: tomorrow.
+        let q = parse_quick_add("Lire chaque jour 8h", now(), TZ);
+        assert_eq!(
+            show(&q),
+            "task | Lire | 2026-12-15 08:00 rep[Daily x1 [] md None]"
+        );
+    }
+
+    #[test]
+    fn event_repeats_map_to_rrule_or_refuse() {
+        let rule = |json: &str| -> Recurrence { serde_json::from_str(json).unwrap() };
+        let mon = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let ok = |r: &str, d: NaiveDate| event_rrule(&rule(r), d);
+        assert_eq!(
+            ok(r#"{"freq":"weekly","weekdays":[1]}"#, mon).unwrap(),
+            "FREQ=WEEKLY;BYDAY=MO"
+        );
+        assert_eq!(
+            ok(
+                r#"{"freq":"weekly","interval":2,"weekdays":[1,2,3,4,5]}"#,
+                mon
+            )
+            .unwrap(),
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR"
+        );
+        assert_eq!(ok(r#"{"freq":"daily"}"#, mon).unwrap(), "FREQ=DAILY");
+        assert_eq!(
+            ok(r#"{"freq":"monthly","month_day":14}"#, mon).unwrap(),
+            "FREQ=MONTHLY"
+        );
+        // Refused: start day outside the repeated days, or monthly day not the start date.
+        assert!(ok(r#"{"freq":"weekly","weekdays":[2]}"#, mon).is_err());
+        assert!(ok(r#"{"freq":"monthly","month_day":31}"#, mon).is_err());
     }
 
     #[test]
