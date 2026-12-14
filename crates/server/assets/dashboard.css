@@ -4,24 +4,22 @@
   color-scheme: dark;
 
   /* Colour */
-  --bg: #0e0a0c;
-  --bg-glow-1: rgba(172, 25, 54, .26);
-  --bg-glow-2: rgba(91, 17, 37, .18);
-  --surface: #181115;
-  --surface-raised: #21171b;
-  --surface-soft: #140e11;
-  --surface-sunken: #0b0709;
-  --surface-hover: #2a1b21;
-  --surface-active: #3a1a22;
-  --line: #3d2a30;
-  --line-soft: rgba(96, 62, 72, .55);
-  --line-strong: #5a3a43;
-  --line-active: #8d3748;
-  --control-line: #806069;   /* ≥ 3:1 on every surface: input, switch and checkbox outlines (WCAG 1.4.11) */
-  --text: #f8eef0;
-  --text-soft: #e3d3d7;
-  --muted: #bba7ad;          /* ≥ 7:1 on --surface */
-  --faint: #9d878e;          /* ≥ 4.5:1 on --surface */
+  --bg: #000;
+  --surface: #0a0a0a;
+  --surface-raised: #111;
+  --surface-soft: #050505;
+  --surface-sunken: #000;
+  --surface-hover: #161616;
+  --surface-active: #1f1f1f;
+  --line: #1f1f1f;
+  --line-soft: rgba(255, 255, 255, .06);
+  --line-strong: #333;
+  --line-active: #ff5268;
+  --control-line: #6a6a6a;   /* ≥ 3:1 on every surface: input, switch and checkbox outlines (WCAG 1.4.11) */
+  --text: #f2f2f2;
+  --text-soft: #d9d9d9;
+  --muted: #a0a0a0;          /* ≥ 7:1 on --surface */
+  --faint: #8a8a8a;          /* ≥ 4.5:1 on --surface */
   /* Code blocks (#25). Syntax colours are text tones plus Signal Red for keywords and muted data hues
      (teal, blue, violet) for values and types. Amber, salmon and mint never colour code (DESIGN.md Status-Only Rule). */
   --code-bg: #0d161e;        /* --text-soft on it: 12.7:1 */
@@ -42,6 +40,7 @@
   --accent-hover: #ff8292;
   --accent-soft: rgba(255, 82, 104, .12);
   --accent-ink: #2a080f;
+  --accent-line: #ff5268;
   --rose: #f2aab4;
   --warn: #ffd166;
   --danger: #ff8585;
@@ -54,11 +53,10 @@
   --warn-line: #715c38;
   --warn-fill: #302819;
   --warn-text: #ffe0a1;
-  --accent-line: #713340;
   --focus: #ff8c9b;
   --accent-text: #ffe5e8;       /* text on a selected or active accent fill */
   --accent-text-strong: #fff2f4;
-  --accent-fill: #391a22;       /* selected chip or tab fill */
+  --accent-fill: #2a0d13;       /* selected chip or tab fill */
   --accent-link: #ff9aa8;       /* links and wiki links in rendered documents */
   --danger-soft-text: #ffb0b0;  /* error text on dark surfaces */
   --danger-pale: #ffc2c9;
@@ -83,9 +81,9 @@
   --gap: clamp(12px, 1.1vw, 22px);
 
   /* Radius */
-  --radius-xs: 6px;
-  --radius-sm: 6px;
-  --radius: 8px;
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius: 2px;
   --radius-lg: 20px;
   --radius-pill: 999px;
   /* WP-C: radius scale is 6 / 8 / 20 / pill. Controls use --radius-sm, panels and cards --radius, dialogs --radius-lg. */
@@ -153,10 +151,7 @@ body {
   min-height: 0;
   overflow: hidden;
   margin: 0;
-  background:
-    radial-gradient(clamp(600px, 50vw, 1800px) clamp(420px, 32vw, 1100px) at 78% -18%, var(--bg-glow-1), transparent 68%),
-    radial-gradient(clamp(520px, 42vw, 1500px) clamp(380px, 30vw, 1000px) at -12% 100%, var(--bg-glow-2), transparent 70%),
-    var(--bg);
+  background: #000;
   color: var(--text);
   font: var(--fs-md)/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -1139,7 +1134,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
 
 /* ---------- Phone ---------- */
 @media (max-width: 800px) {
-  body { background: radial-gradient(650px 460px at 76% -12%, var(--bg-glow-1), transparent 70%), var(--bg); }
+  body { background: #000; }
   .app-shell { display: flex; min-height: 0; flex-direction: column; }
   .side-rail { display: none; }
   .mobile-topbar {
