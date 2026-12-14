@@ -32,6 +32,12 @@ pub const CATEGORY_LIMIT: usize = 10;
 pub const ERROR_LIMIT: i64 = 10;
 /// Window of the "added in the last 30 days" counters.
 pub const LIBRARY_DAYS: i64 = 30;
+/// Days of the per-day task chart (`Stats::days`).
+pub const DAYS_WINDOW: i64 = 14;
+/// Days of the regularity heatmap (`Stats::heatmap`), 12 weeks.
+pub const HEATMAP_DAYS: i64 = 84;
+/// Look-back for the streak.
+pub const STREAK_WINDOW: i64 = 366;
 
 /// title, start, end, rrule, category, exdates.
 type CourseRow = (
@@ -57,6 +63,42 @@ pub struct Stats {
     pub courses: CourseStats,
     pub imports: ImportStats,
     pub library: LibraryStats,
+    /// Per day, oldest first, `DAYS_WINDOW` entries.
+    pub days: Vec<DayStat>,
+    /// Daily done counts, oldest first, `HEATMAP_DAYS` entries.
+    pub heatmap: Vec<DayCount>,
+    /// Totals over `DAYS_WINDOW`.
+    pub window: DoneWindow,
+    pub streak: Streak,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DayStat {
+    pub day: String,
+    /// Done on this day (calendar timezone).
+    pub done: i64,
+    /// Due on this day, any non-trashed status.
+    pub planned: i64,
+    /// Due on this day, due time passed, and still open/late or done after the due time.
+    pub late: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DoneWindow {
+    /// Done in the last `DAYS_WINDOW` days.
+    pub done: i64,
+    /// Of those, the ones with a due date.
+    pub with_due: i64,
+    /// Of those with a due date: done on or before the due date.
+    pub on_time: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Streak {
+    /// Consecutive days with at least one done, ending today or yesterday.
+    pub days: i64,
+    /// First day of the streak (`YYYY-MM-DD`), `None` when `days` is 0.
+    pub since: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -163,6 +205,7 @@ pub async fn compute(
 ) -> Result<Stats> {
     let today = now.with_timezone(&tz).date_naive();
     let this_monday = monday_of(today);
+    let (days, heatmap, window, streak) = daily(pool, tz, now, today).await?;
     Ok(Stats {
         generated_at: now.to_rfc3339(),
         timezone: tz.name().to_string(),
@@ -170,6 +213,10 @@ pub async fn compute(
         courses: courses(pool, tz, this_monday, module_of).await?,
         imports: imports(pool, tz, now, today).await?,
         library: library(pool, tz, today).await?,
+        days,
+        heatmap,
+        window,
+        streak,
     })
 }
 
@@ -495,6 +542,121 @@ async fn library(pool: &SqlitePool, tz: Tz, today: NaiveDate) -> Result<LibraryS
 }
 
 /// Monday of the week containing `day`.
+/// Per-day done, planned and late counts, the heatmap, the window totals and the streak.
+async fn daily(
+    pool: &SqlitePool,
+    tz: Tz,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<(Vec<DayStat>, Vec<DayCount>, DoneWindow, Streak)> {
+    let first = today - Duration::days(STREAK_WINDOW - 1);
+    let since = midnight_utc(tz, first)?.to_rfc3339();
+
+    let done: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT done_at, due_at, due_all_day FROM tasks
+         WHERE status = 'done' AND done_at IS NOT NULL AND julianday(done_at) >= julianday(?)
+           AND trashed_at IS NULL AND purged = 0",
+    )
+    .bind(&since)
+    .fetch_all(pool)
+    .await?;
+
+    let due: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT due_at, status, done_at FROM tasks
+         WHERE due_at IS NOT NULL AND julianday(due_at) >= julianday(?)
+           AND trashed_at IS NULL AND purged = 0",
+    )
+    .bind(&since)
+    .fetch_all(pool)
+    .await?;
+
+    let window_first = today - Duration::days(DAYS_WINDOW - 1);
+    let mut done_per_day: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+    let (mut window_done, mut with_due, mut on_time) = (0i64, 0i64, 0i64);
+    for (done_raw, due_raw, all_day) in &done {
+        let Some(at) = parse_utc(done_raw) else {
+            continue;
+        };
+        let day = local_date(at, tz);
+        *done_per_day.entry(day).or_default() += 1;
+        if day >= window_first {
+            window_done += 1;
+            if let Some(due_at) = due_raw.as_deref().and_then(parse_utc) {
+                with_due += 1;
+                if delay_days(tz, due_at, at, *all_day != 0) <= 0.0 {
+                    on_time += 1;
+                }
+            }
+        }
+    }
+
+    let mut planned: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+    let mut late: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+    for (due_raw, status, done_raw) in &due {
+        let Some(due_at) = parse_utc(due_raw) else {
+            continue;
+        };
+        let day = local_date(due_at, tz);
+        *planned.entry(day).or_default() += 1;
+        let done_after_due = done_raw
+            .as_deref()
+            .and_then(parse_utc)
+            .is_some_and(|d| d > due_at);
+        let open = matches!(status.as_str(), "open" | "late");
+        if due_at < now && (open || done_after_due) {
+            *late.entry(day).or_default() += 1;
+        }
+    }
+
+    let days = (0..DAYS_WINDOW)
+        .map(|i| {
+            let d = window_first + Duration::days(i);
+            DayStat {
+                day: d.to_string(),
+                done: done_per_day.get(&d).copied().unwrap_or(0),
+                planned: planned.get(&d).copied().unwrap_or(0),
+                late: late.get(&d).copied().unwrap_or(0),
+            }
+        })
+        .collect();
+
+    let heat_first = today - Duration::days(HEATMAP_DAYS - 1);
+    let heatmap = (0..HEATMAP_DAYS)
+        .map(|i| {
+            let d = heat_first + Duration::days(i);
+            DayCount {
+                day: d.to_string(),
+                count: done_per_day.get(&d).copied().unwrap_or(0),
+            }
+        })
+        .collect();
+
+    // Count back from today, or from yesterday when today has nothing done yet.
+    let mut cursor = [today, today - Duration::days(1)]
+        .into_iter()
+        .find(|d| done_per_day.contains_key(d));
+    let (mut len, mut since_day) = (0i64, None);
+    while let Some(d) = cursor.filter(|d| done_per_day.contains_key(d)) {
+        len += 1;
+        since_day = Some(d);
+        cursor = Some(d - Duration::days(1));
+    }
+
+    Ok((
+        days,
+        heatmap,
+        DoneWindow {
+            done: window_done,
+            with_due,
+            on_time,
+        },
+        Streak {
+            days: len,
+            since: since_day.map(|d| d.to_string()),
+        },
+    ))
+}
+
 fn monday_of(day: NaiveDate) -> NaiveDate {
     day - Duration::days(i64::from(day.weekday().num_days_from_monday()))
 }
@@ -664,5 +826,102 @@ mod tests {
         assert_eq!(courses.unparsed_series, 1);
         let total: f64 = courses.weeks.iter().map(|w| w.hours).sum();
         assert_eq!(total, 1.0);
+    }
+
+    async fn insert_task(
+        pool: &SqlitePool,
+        status: &str,
+        due: DateTime<Utc>,
+        done: Option<DateTime<Utc>>,
+    ) {
+        sqlx::query(
+            "INSERT INTO tasks (title, status, due_at, due_all_day, done_at, origin)
+             VALUES ('t', ?, ?, 0, ?, 'manual')",
+        )
+        .bind(status)
+        .bind(due.to_rfc3339())
+        .bind(done.map(|d| d.to_rfc3339()))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_database_gives_zeros_and_no_streak() {
+        let pool = pool().await;
+        let s = stats_of(&pool).await;
+        assert_eq!(s.days.len(), 14);
+        assert!(s.days.iter().all(|d| d.done + d.planned + d.late == 0));
+        assert_eq!(s.heatmap.len(), 84);
+        assert_eq!(s.window.done, 0);
+        assert_eq!((s.streak.days, s.streak.since), (0, None));
+    }
+
+    #[tokio::test]
+    async fn streak_counts_back_from_yesterday_and_breaks_on_a_gap() {
+        let pool = pool().await;
+        // Fri 4 (then a gap on Sat 5), then Sun 6, Mon 7, Tue 8. Today (Wed 9) has nothing yet.
+        for d in [4, 6, 7, 8] {
+            done_task(&pool, at(2026, 12, d, 9, 0), at(2026, 12, d, 12, 0), false).await;
+        }
+        let streak = stats_of(&pool).await.streak;
+        assert_eq!(streak.days, 3);
+        assert_eq!(streak.since.as_deref(), Some("2026-12-06"));
+    }
+
+    #[tokio::test]
+    async fn streak_is_zero_when_neither_today_nor_yesterday_has_done() {
+        let pool = pool().await;
+        done_task(&pool, at(2026, 12, 7, 9, 0), at(2026, 12, 7, 12, 0), false).await;
+        let streak = stats_of(&pool).await.streak;
+        assert_eq!((streak.days, streak.since), (0, None));
+    }
+
+    #[tokio::test]
+    async fn streak_includes_today_when_done_today() {
+        let pool = pool().await;
+        done_task(&pool, at(2026, 12, 8, 9, 0), at(2026, 12, 8, 10, 0), false).await;
+        done_task(&pool, at(2026, 12, 9, 9, 0), at(2026, 12, 9, 10, 0), false).await;
+        assert_eq!(stats_of(&pool).await.streak.days, 2);
+    }
+
+    #[tokio::test]
+    async fn late_keeps_a_past_day_red_when_finished_late() {
+        let pool = pool().await;
+        // Due Tue 8 09:00, done Wed 9 10:00: late on the 8th, and it is not on time.
+        done_task(&pool, at(2026, 12, 8, 9, 0), at(2026, 12, 9, 10, 0), false).await;
+        // Due Tue 8 09:00, done Tue 8 08:00: on time, not late.
+        done_task(&pool, at(2026, 12, 8, 9, 0), at(2026, 12, 8, 8, 0), false).await;
+        let s = stats_of(&pool).await;
+        let tue = s.days.iter().find(|d| d.day == "2026-12-08").unwrap();
+        assert_eq!((tue.planned, tue.late), (2, 1));
+        assert_eq!((s.window.with_due, s.window.on_time), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn open_past_due_is_late_and_later_today_is_not() {
+        let pool = pool().await;
+        insert_task(&pool, "open", at(2026, 12, 8, 9, 0), None).await;
+        // Today at 18:00: due later, so planned but not late yet.
+        insert_task(&pool, "open", at(2026, 12, 9, 18, 0), None).await;
+        let s = stats_of(&pool).await;
+        let tue = s.days.iter().find(|d| d.day == "2026-12-08").unwrap();
+        let today = s.days.iter().find(|d| d.day == "2026-12-09").unwrap();
+        assert_eq!((tue.planned, tue.late), (1, 1));
+        assert_eq!((today.planned, today.late), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn day_buckets_use_the_configured_timezone() {
+        let pool = pool().await;
+        // Wed 9 00:30 Zurich is Tue 8 23:30 UTC.
+        done_task(&pool, at(2026, 12, 9, 9, 0), at(2026, 12, 9, 0, 30), false).await;
+        let zurich_last = stats_of(&pool).await.days.last().unwrap().done;
+        assert_eq!(zurich_last, 1);
+        let utc = compute(&pool, "UTC".parse().unwrap(), now(), &|_| None)
+            .await
+            .unwrap();
+        assert_eq!(utc.days.last().unwrap().done, 0);
+        assert_eq!(utc.days[utc.days.len() - 2].done, 1);
     }
 }
