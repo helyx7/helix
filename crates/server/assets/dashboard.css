@@ -178,6 +178,13 @@
   .tower-tag { grid-area: tag; align-self: start; }
 }
 
+/* Tâches: ranked rows (tower look, spec §7). */
+.task-row.is-ranked { grid-template-columns: 44px 24px minmax(0, 1fr); }
+.task-rank { color: var(--text); font-family: var(--font-mono); font-size: 19px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.task-row.is-ranked.is-overdue { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); padding-inline: var(--space-2); }
+.task-row.is-ranked.is-overdue .task-rank { color: var(--accent); }
+.task-row.is-ranked.is-done .task-rank { color: var(--faint); }
+
 /* Today: LED countdown and 7-day dot graph (spec §5, §6). */
 .next-event-led { display: inline-flex; align-items: center; gap: 2px; padding: 4px 8px; border: 0; background: none; }
 .led svg { width: 20px; height: 32px; }
@@ -1192,6 +1199,8 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
   .brand-mark svg { width: 26px; height: 26px; }
   .task-mark { width: 28px; height: 28px; }
   .task-row { grid-template-columns: 28px minmax(0, 1fr); }
+  .task-row.is-ranked { grid-template-columns: 34px 28px minmax(0, 1fr); }
+  .task-rank { font-size: 17px; }
   .btn-small { min-height: 44px; }
 }
 @media (min-width: 3200px) {
@@ -1537,6 +1546,14 @@ dialog.sheet[open] { animation: sheet-in .22s var(--ease) both; }
 .agenda-task time { color: var(--faint); font-variant-numeric: tabular-nums; }
 .agenda-task.is-overdue { border-color: var(--danger-line); color: var(--danger-text); }
 .agenda-task:hover { border-style: solid; color: var(--text); }
+/* Agenda in the Chronos look (spec §7 and f-agenda mockup): outlined boxes, tinted today, red only for late tasks. */
+.agenda-week .agenda-day.is-today { background: #0a0000; border-color: var(--line); }
+.agenda-day.is-today { border-color: var(--line); }
+.agenda-day-head { color: var(--muted); font-weight: 500; }
+.agenda-day.is-today .agenda-day-head { color: var(--accent); }
+.event-card { border-color: var(--line-strong); border-radius: var(--radius); background: transparent; }
+.event-card-main:hover { background: var(--surface-hover); }
+.agenda-task.is-overdue { border-color: var(--accent); color: var(--accent); }
 /* Agenda calendars: one checkbox per calendar, its colour as the dot; scrolls sideways on phone. */
 .calendar-filters { min-width: 0; margin: 0 0 var(--gap); padding: 0; border: 0; }
 .calendar-filter-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

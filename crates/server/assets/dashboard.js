@@ -934,7 +934,7 @@
     return parts.join(" · ");
   }
 
-  function taskRow(task, context = "list") {
+  function taskRow(task, context = "list", rank = 0) {
     const id = Number(task.id);
     // "dialog" rows live in the overdue dialog while the same task is also on Today:
     // each context needs its own element ids.
@@ -965,7 +965,8 @@
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelvyxUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
-    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
+    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""} ${rank ? "is-ranked" : ""}" data-task-id="${id}">
+      ${rank ? `<span class="task-rank" aria-hidden="true">${String(rank).padStart(2, "0")}</span>` : ""}
       ${review
         ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
@@ -1916,7 +1917,11 @@
       target.replaceChildren(emptyState(title, hint, label, action));
       return;
     }
-    target.innerHTML = tasks.map((task) => taskRow(task)).join("");
+    // Open tasks first (overdue, then by due date, no date last), then done ones: the tower order.
+    const ordered = [...tasks].sort((a, b) =>
+      (a.status === "done") - (b.status === "done")
+      || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
+    target.innerHTML = ordered.map((task, i) => taskRow(task, "list", i + 1)).join("");
     hidePendingRows();
   }
 
