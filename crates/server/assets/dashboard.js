@@ -329,13 +329,16 @@
   }
 
   function navButton(view, label, icon, extra = "", withCount = false) {
-    const badge = view === "trash" || withCount ? badgeHtml(view) : view === "settings" ? healthDotHtml() : "";
+    // withCount: true = the view's own count, or a badge name (e.g. "overdue" on the phone Tâches tab).
+    const badge = view === "trash" || withCount ? badgeHtml(typeof withCount === "string" ? withCount : view) : view === "settings" ? healthDotHtml() : "";
     return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
   // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
   function badgeHtml(name) {
-    return `<span class="nav-badge" data-badge="${name}" hidden></span>`;
+    // "overdue" is the Tâches tab pill: Danger text on the soft surface, named "3 en retard".
+    const danger = name === "overdue";
+    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}"${danger ? ' role="img"' : ""} hidden></span>`;
   }
 
   function setBadge(name, count) {
@@ -344,7 +347,8 @@
     document.querySelectorAll(`[data-badge="${name}"]`).forEach((node) => {
       node.textContent = String(value);
       node.hidden = value === 0;
-      node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
+      if (name === "overdue") node.setAttribute("aria-label", `${value} en retard`);
+      else node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
     });
   }
 
@@ -383,6 +387,7 @@
   // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
   function setTaskBadge(tasks) {
     setBadge("tasks", tasks.filter((task) => task.status === "open").length);
+    setBadge("overdue", tasks.filter(isOverdue).length);
   }
   function loadTaskCount() {
     optionalApi("/api/tasks?view=all&recent_done=true").then((tasks) => { if (Array.isArray(tasks)) setTaskBadge(tasks); }).catch(() => {});
@@ -448,7 +453,7 @@
         </main>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
-          ${navButton("tasks", "Tâches", "tasks")}
+          ${navButton("tasks", "Tâches", "tasks", "", "overdue")}
           ${navButton("calendar", "Agenda", "calendar")}
           ${navButton("inbox", "Boîte", "inbox", "", true)}
           <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}${healthDotHtml()}</button>
