@@ -2147,10 +2147,21 @@
     // Répétitions : "tous les lundis", "chaque jour", "toutes les 2 semaines", "le 1er du mois".
     const WEEKDAY_ISO = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 7 };
     const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
-    let repeatDelta = null;
+    let repeatWeekdays = null;
     let repeatMonthDay = null;
+    takeFolded(/\s(?:le\s+)?(\d{1,2})(?:er|e|eme)?\s+(?:de\s+chaque|du|de\s+ce)\s+mois(?=\s)/, (m) => {
+      const monthDay = Number(m[1]);
+      if (monthDay < 1 || monthDay > 31) return;
+      repeatMonthDay = monthDay;
+      result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
+    });
     takeFolded(new RegExp(`\\s${every}\\s+jours?\\s+(?:de\\s+la\\s+semaine|de\\s+semaine|ouvres?|ouvrables?)(?=\\s)`), () => {
       result.recurrence = { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
+      repeatWeekdays = [1, 2, 3, 4, 5];
+    });
+    takeFolded(/\sdu\s+lundi\s+au\s+vendredi(?=\s)/, () => {
+      result.recurrence = { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
+      repeatWeekdays = [1, 2, 3, 4, 5];
     });
     takeFolded(new RegExp(`\\s${every}\\s+(\\d{1,2})\\s+(jours?|semaines?|mois)(?=\\s)`), (m) => {
       const freq = m[2].startsWith("jour") ? "daily" : m[2].startsWith("semaine") ? "weekly" : "monthly";
@@ -2159,17 +2170,11 @@
     takeFolded(new RegExp(`\\s${every}\\s+(${Object.keys(WEEKDAY_ISO).join("|")})s?(?=\\s)`), (m) => {
       const iso = WEEKDAY_ISO[m[1]];
       result.recurrence = { freq: "weekly", interval: 1, weekdays: [iso] };
-      repeatDelta = (iso - (now.getDay() || 7) + 7) % 7;
+      repeatWeekdays = [iso];
     });
     takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
-    takeFolded(/\s(?:le\s+)?(\d{1,2})(?:er|e|eme)?\s+(?:de\s+chaque|du|de\s+ce)\s+mois(?=\s)/, (m) => {
-      const monthDay = Number(m[1]);
-      if (monthDay < 1 || monthDay > 31) return;
-      repeatMonthDay = monthDay;
-      result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
-    });
     takeFolded(/\s(?:a\s+)?(\d{1,2})\s*h\s*(\d{2})?(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2] || 0); });
     if (hours === null) takeFolded(/\s(?:a\s+)?(\d{1,2}):(\d{2})(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
@@ -2192,16 +2197,23 @@
       const delta = ((target - now.getDay() + 7) % 7) || 7;
       day = startOfDay(delta);
     });
-    if (!day && repeatDelta !== null) day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + repeatDelta);
-    if (!day && repeatMonthDay !== null) {
-      day = new Date(now.getFullYear(), now.getMonth(), repeatMonthDay);
-      if (day < startOfLocalDay(now)) day = new Date(now.getFullYear(), now.getMonth() + 1, repeatMonthDay);
-    }
+    const explicitDay = day !== null;
+    if (!day && repeatWeekdays) day = nextRepeatDay(repeatWeekdays, startOfLocalDay(now));
+    if (!day && repeatMonthDay !== null) day = monthDayFrom(repeatMonthDay, startOfLocalDay(now));
+    if (!day && result.recurrence) day = startOfLocalDay(now);
     if (hours !== null && hours > 23) hours = null;
     if (day || hours !== null) {
       let due = new Date(day || startOfLocalDay(now));
       due.setHours(hours ?? 18, hours === null ? 0 : minutes, 0, 0);
-      if (!day && due <= now) due.setDate(due.getDate() + 1);
+      // A repeat whose first occurrence has passed starts at the next one; a one-off just moves to tomorrow.
+      if (!explicitDay && due <= now) {
+        if (result.recurrence) {
+          const next = repeatStep(result.recurrence, due);
+          due.setFullYear(next.getFullYear(), next.getMonth(), next.getDate());
+        } else {
+          due.setDate(due.getDate() + 1);
+        }
+      }
       result.due = due;
       result.hasTime = hours !== null;
     }
@@ -2212,9 +2224,39 @@
     return result;
   }
 
+  // First day on or after `from` that falls on one of these ISO weekdays (Mon = 1 … Sun = 7).
+  function nextRepeatDay(weekdays, from) {
+    for (let k = 0; k < 7; k += 1) {
+      const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + k);
+      if (weekdays.includes(day.getDay() || 7)) return day;
+    }
+    return from;
+  }
+
+  // "le 31 du mois" on or after `from`: the day, clamped to the month's last day (as the task rule does).
+  function monthDayFrom(monthDay, from) {
+    for (let k = 0; k < 2; k += 1) {
+      const last = new Date(from.getFullYear(), from.getMonth() + k + 1, 0).getDate();
+      const day = new Date(from.getFullYear(), from.getMonth() + k, Math.min(monthDay, last));
+      if (day >= from) return day;
+    }
+    return from;
+  }
+
+  // The first occurrence strictly after the day of `due`.
+  function repeatStep(rec, due) {
+    const after = new Date(due.getFullYear(), due.getMonth(), due.getDate() + 1);
+    if (rec.month_day) return monthDayFrom(rec.month_day, after);
+    if (rec.weekdays?.length) return nextRepeatDay(rec.weekdays, after);
+    const n = rec.interval || 1;
+    if (rec.freq === "monthly") return new Date(due.getFullYear(), due.getMonth() + n, Math.min(due.getDate(), new Date(due.getFullYear(), due.getMonth() + n + 1, 0).getDate()));
+    if (rec.freq === "daily") return new Date(due.getFullYear(), due.getMonth(), due.getDate() + n);
+    return new Date(due.getFullYear(), due.getMonth(), due.getDate() + 7 * n);
+  }
+
   // French label for a quick-add repeat, e.g. "tous les lundis".
   function repeatLabel(rec) {
-    if (rec.month_day) return `le ${rec.month_day} de chaque mois`;
+    if (rec.month_day) return `le ${rec.month_day === 1 ? "1er" : rec.month_day} de chaque mois`;
     if (rec.freq === "weekly" && rec.weekdays?.length === 5) return "du lundi au vendredi";
     if (rec.freq === "weekly" && rec.weekdays?.length === 1) return `tous les ${WEEKDAYS[rec.weekdays[0] % 7]}s`;
     const unit = { daily: "jour", weekly: "semaine", monthly: "mois" }[rec.freq];
@@ -2249,9 +2291,9 @@
     dialog.innerHTML = `<form class="task-form quick-add" id="taskForm" novalidate>
       <header class="task-form-head"><div><h2 id="taskComposerTitle">${seed.decide_event ? "Tâche depuis un événement passé" : seed.item_id ? "Créer une tâche depuis cet élément" : "Nouvelle tâche"}</h2><p>Écris librement : la date, la priorité et les étiquettes sont reconnues.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
       <label class="form-field">Tâche
-        <input name="quick" maxlength="300" autocomplete="off" value="${esc(seedText)}" placeholder="Ex. rapport lundi 14h !2 #stage" aria-describedby="quickHelp quickPreview">
+        <input name="quick" maxlength="300" autocomplete="off" value="${esc(seedText)}" placeholder="Ex. rapport lundi 14h !2 #stage" aria-describedby="quickHelp">
       </label>
-      <div class="quick-preview" id="quickPreview" aria-live="polite"></div>
+      <div class="quick-preview" id="quickPreview"></div>
       <p class="field-hint" id="quickHelp">« demain », « lundi », « 12/12 », « 14h » · <strong>!1</strong> très importante, <strong>!2</strong> importante, <strong>!3</strong> basse · <strong>#mot</strong> ${tagsSupported ? "pour une étiquette" : "pour une catégorie"}</p>
       <details class="disclosure quick-options" ${seed.due_at || seed.category ? "open" : ""}><summary>Plus d’options</summary>
         <div class="form-grid">
