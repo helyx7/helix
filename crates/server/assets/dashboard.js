@@ -5269,32 +5269,35 @@
     let tasks;
     try { tasks = await recentTasks(); } catch (failure) { dialog.close(); toast(failure.message); return; }
     const now = new Date();
+    const dayStart = startOfLocalDay(now).getTime();
+    const pending = (task) => (task.status === "open" || task.status === "late") && task.due_at;
     const done = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now));
-    // Open today by due date, overdue ones included: they are still open today, so they can move to tomorrow too.
-    let open = tasks.filter((task) => (task.status === "open" || task.status === "late") && task.due_at && sameDay(task.due_at, now));
+    // Still open today (overdue earlier today included); and overdue from earlier days, in their own group.
+    let open = tasks.filter((task) => pending(task) && sameDay(task.due_at, now));
+    let overdue = tasks.filter((task) => pending(task) && new Date(task.due_at).getTime() < dayStart);
 
+    const pendingRow = (task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><span class="shutdown-meta">${task.due_all_day ? "Toute la journée" : sameDay(task.due_at, now) ? timeLabel(task.due_at) : dueLabel(task, { weekday: "short", day: "numeric", month: "short" })}</span><button class="btn btn-small" type="button" data-tomorrow="${Number(task.id)}" aria-label="Reporter « ${esc(task.title)} » à demain">→ demain</button></li>`;
+    const section = (id, title, list, body) => `<section class="shutdown-group" aria-labelledby="${id}">
+        <h3 id="${id}">${title} <span class="panel-count">${list.length}</span></h3>
+        ${body}
+      </section>`;
     const paint = () => {
-      const closing = open.length
-        ? `${plural(open.length, "tâche reste", "tâches restent")} ouvertes pour demain. Bonne soirée.`
+      const left = open.length + overdue.length;
+      const closing = left
+        ? `${plural(left, "tâche reste", "tâches restent")} ouvertes pour demain${overdue.length ? ` (dont ${overdue.length} en retard)` : ""}. Bonne soirée.`
         : done.length
           ? `Journée close : ${plural(done.length, "tâche faite", "tâches faites")}. Bonne soirée.`
           : "Rien d’ouvert pour aujourd’hui. Bonne soirée.";
+      const list = (items) => `<ul class="shutdown-list">${items.map(pendingRow).join("")}</ul>`;
       dialog.innerHTML = `<div class="dialog-panel">
         <header class="dialog-head"><div><h2 id="shutdownTitle">Fin de journée</h2><p>${esc(capitalize(formatDay(now)))}</p></div><button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
         <div class="dialog-body shutdown-body">
-          <section class="shutdown-group" aria-labelledby="shutdownDoneHeading">
-            <h3 id="shutdownDoneHeading">Faites aujourd’hui <span class="panel-count">${done.length}</span></h3>
-            ${done.length
-              ? `<ul class="shutdown-list">${done.map((task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><time class="shutdown-meta" datetime="${esc(task.done_at)}">${timeLabel(task.done_at)}</time></li>`).join("")}</ul>`
-              : '<p class="shutdown-empty">Rien de coché aujourd’hui pour l’instant.</p>'}
-          </section>
-          <section class="shutdown-group" aria-labelledby="shutdownOpenHeading">
-            <h3 id="shutdownOpenHeading">Encore ouvertes <span class="panel-count">${open.length}</span></h3>
-            ${open.length
-              ? `<ul class="shutdown-list">${open.map((task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><span class="shutdown-meta">${task.due_all_day ? "Toute la journée" : timeLabel(task.due_at)}</span><button class="btn btn-small" type="button" data-tomorrow="${Number(task.id)}" aria-label="Reporter « ${esc(task.title)} » à demain">→ demain</button></li>`).join("")}</ul>
-                <button class="btn" type="button" data-all-tomorrow>Tout reporter à demain</button>`
-              : '<p class="shutdown-empty">Aucune tâche ouverte pour aujourd’hui.</p>'}
-          </section>
+          ${section("shutdownDoneHeading", "Faites aujourd’hui", done, done.length
+            ? `<ul class="shutdown-list">${done.map((task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><time class="shutdown-meta" datetime="${esc(task.done_at)}">${timeLabel(task.done_at)}</time></li>`).join("")}</ul>`
+            : '<p class="shutdown-empty">Rien de coché aujourd’hui pour l’instant.</p>')}
+          ${section("shutdownOpenHeading", "Encore ouvertes", open, open.length ? list(open) : '<p class="shutdown-empty">Aucune tâche ouverte pour aujourd’hui.</p>')}
+          ${overdue.length ? section("shutdownOverdueHeading", "En retard", overdue, list(overdue)) : ""}
+          ${left ? `<button class="btn" type="button" data-all-tomorrow>Tout reporter à demain</button>` : ""}
           <p class="shutdown-close" role="status">${closing}</p>
         </div>
       </div>`;
@@ -5304,6 +5307,7 @@
       await moveToTomorrow(task);
       moved = true;
       open = open.filter((entry) => entry.id !== task.id);
+      overdue = overdue.filter((entry) => entry.id !== task.id);
     };
     dialog.addEventListener("click", async (event) => {
       if (event.target === dialog || event.target.closest("[data-close]")) { dialog.close(); return; }
@@ -5314,12 +5318,12 @@
       busy = true;
       try {
         if (one) {
-          const task = open.find((entry) => String(entry.id) === one.dataset.tomorrow);
+          const task = [...open, ...overdue].find((entry) => String(entry.id) === one.dataset.tomorrow);
           if (task) await moveOne(task);
         } else {
-          const batch = open.length;
+          const batch = open.length + overdue.length;
           const failures = [];
-          for (const task of [...open]) {
+          for (const task of [...open, ...overdue]) {
             try { await moveOne(task); } catch (failure) { failures.push(failure.message); }
           }
           if (failures.length) toast(`${plural(failures.length, "tâche n’a", "tâches n’ont")} pas pu être reportée : ${failures[0]}`);
