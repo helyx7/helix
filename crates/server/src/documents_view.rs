@@ -172,12 +172,22 @@ pub fn render_markdown(source: &str) -> String {
     let mut events: Vec<Event> = Vec::new();
     // Consecutive text runs are joined first: `[[a|b]]` can arrive split over several events.
     let mut pending = String::new();
-    fn flush(pending: &mut String, events: &mut Vec<Event>, in_comment: &mut bool) {
+    // `last` is the character before the next text: a space at a paragraph start, something else after code or a link.
+    let mut last = ' ';
+    fn flush(
+        pending: &mut String,
+        events: &mut Vec<Event>,
+        in_comment: &mut bool,
+        last: &mut char,
+    ) {
         if pending.is_empty() {
             return;
         }
         let text = std::mem::take(pending);
-        events.push(Event::Html(obsidian_text(&text, in_comment).into()));
+        events.push(Event::Html(obsidian_text(&text, in_comment, *last).into()));
+        if let Some(end) = text.chars().last() {
+            *last = end;
+        }
     }
     for event in parsed {
         match &event {
@@ -215,7 +225,7 @@ pub fn render_markdown(source: &str) -> String {
             continue;
         }
         if let Event::Start(Tag::CodeBlock(kind)) = &event {
-            flush(&mut pending, &mut events, &mut in_comment);
+            flush(&mut pending, &mut events, &mut in_comment, &mut last);
             let lang = match kind {
                 pulldown_cmark::CodeBlockKind::Fenced(info) => {
                     info.split([' ', ',', '{']).next().unwrap_or("").to_string()
@@ -229,15 +239,17 @@ pub fn render_markdown(source: &str) -> String {
             Event::Text(text) if !in_code => pending.push_str(&text),
             // Images would fetch from elsewhere; keep the alt text only.
             Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => {
-                flush(&mut pending, &mut events, &mut in_comment);
+                flush(&mut pending, &mut events, &mut in_comment, &mut last);
+                last = '\0';
             }
             other => {
-                flush(&mut pending, &mut events, &mut in_comment);
+                flush(&mut pending, &mut events, &mut in_comment, &mut last);
+                last = boundary_char(&other);
                 events.push(other);
             }
         }
     }
-    flush(&mut pending, &mut events, &mut in_comment);
+    flush(&mut pending, &mut events, &mut in_comment, &mut last);
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
     sanitize_html(&html)
@@ -405,28 +417,45 @@ fn strip_frontmatter(source: &str) -> &str {
     }
 }
 
+/// The character that counts as "before" the next text: a space after a
+/// paragraph, line break or raw HTML, anything else after code, emphasis or a link.
+fn boundary_char(event: &Event) -> char {
+    match event {
+        Event::SoftBreak
+        | Event::HardBreak
+        | Event::Html(_)
+        | Event::Rule
+        | Event::Start(
+            Tag::Paragraph | Tag::Heading { .. } | Tag::Item | Tag::TableCell | Tag::BlockQuote(_),
+        ) => ' ',
+        _ => '\0',
+    }
+}
+
 /// Escaped text with Obsidian rules. `%%comments%%` are dropped; the state carries
-/// over, so a comment can span paragraphs.
-fn obsidian_text(text: &str, in_comment: &mut bool) -> String {
+/// over, so a comment can span paragraphs. `before` is the character before `text`.
+fn obsidian_text(text: &str, in_comment: &mut bool, before: char) -> String {
     let mut out = String::with_capacity(text.len());
     for (index, part) in text.split("%%").enumerate() {
         if index > 0 {
             *in_comment = !*in_comment;
         }
         if !*in_comment {
-            out.push_str(&inline_html(part));
+            // Text after a `%%` delimiter follows a `%`.
+            let part_before = if index == 0 { before } else { '%' };
+            out.push_str(&inline_html(part, part_before));
         }
     }
     out
 }
 
 /// Escaped text where `[[link]]`, `![[embed]]`, `==mark==` and `#tag` become HTML.
-fn inline_html(text: &str) -> String {
+fn inline_html(text: &str, before: char) -> String {
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while let Some(ch) = text[index..].chars().next() {
-        let before = text[..index].chars().next_back();
-        match inline_token(&text[index..], before) {
+        let prev = text[..index].chars().next_back().unwrap_or(before);
+        match inline_token(&text[index..], prev) {
             Some((html, used)) => {
                 out.push_str(&html);
                 index += used;
@@ -442,7 +471,7 @@ fn inline_html(text: &str) -> String {
 
 /// The Obsidian token at the start of `at`: its HTML and its length in bytes.
 /// `before` is the character before it (a tag needs a space or punctuation there).
-fn inline_token(at: &str, before: Option<char>) -> Option<(String, usize)> {
+fn inline_token(at: &str, before: char) -> Option<(String, usize)> {
     if let Some(inner) = at.strip_prefix("![[") {
         let end = close_within(inner, "]]")?;
         let target = link_target(&inner[..end]);
@@ -466,12 +495,14 @@ fn inline_token(at: &str, before: Option<char>) -> Option<(String, usize)> {
         return Some((format!("<mark>{}</mark>", escape_html(mark)), 2 + end + 2));
     }
     if let Some(name) = at.strip_prefix('#') {
-        let valid_before = before.is_none_or(|c| c.is_whitespace() || "([{\"'.,;:!?".contains(c));
+        let valid_before = before.is_whitespace() || "([{\"'.,;:!?".contains(before);
         let body: String = name
             .chars()
             .take_while(|c| c.is_alphanumeric() || "/-_".contains(*c))
             .collect();
-        if valid_before && body.starts_with(char::is_alphabetic) {
+        // `#fff`, `#ffe5e8`, `#ff000080` are colours, not tags.
+        let colour = matches!(body.len(), 3 | 6 | 8) && body.chars().all(|c| c.is_ascii_hexdigit());
+        if valid_before && !colour && body.starts_with(char::is_alphabetic) {
             let html = format!("<span class=\"tag\">#{}</span>", escape_html(&body));
             return Some((html, 1 + body.len()));
         }
@@ -1407,5 +1438,28 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("<img"), "{html}");
+    }
+
+    #[test]
+    fn tags_skip_colours_code_glued_words_c_sharp_and_urls() {
+        let html = render_markdown("Couleurs #fff, #ffe5e8, #ff000080 et #cafe.");
+        assert!(
+            !html.contains("tag\">#fff")
+                && !html.contains("tag\">#ffe5e8")
+                && !html.contains("tag\">#ff000080"),
+            "{html}"
+        );
+        assert!(html.contains("<span class=\"tag\">#cafe</span>"), "{html}");
+        // A tag needs a space (or the start of the paragraph) before it: code and words glued to # are not tags.
+        let html = render_markdown("`code`#x et a#b et C#");
+        assert!(
+            !html.contains("tag\">#x") && !html.contains("tag\">#b"),
+            "{html}"
+        );
+        assert!(html.contains("C#"), "{html}");
+        let html = render_markdown("Voir https://x.y/#frag ici.");
+        assert!(!html.contains("tag\">#frag"), "{html}");
+        let html = render_markdown("#début de paragraphe");
+        assert!(html.contains("<span class=\"tag\">#début</span>"), "{html}");
     }
 }

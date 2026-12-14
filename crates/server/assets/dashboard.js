@@ -803,11 +803,19 @@
 
   // Markdown from items and descriptions shows as plain text until it is opened; then the server renders it
   // (same sanitizer as the notes preview). A description nobody opens costs no request.
+  // Last rendered HTML per source text, so a live refresh that leaves the body unchanged sends no request.
+  const markdownCache = new Map();
   async function hydrateMarkdown(root) {
     for (const el of root.querySelectorAll("[data-md]")) {
       el.removeAttribute("data-md");
+      const source = el.textContent;
       try {
-        const { html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: el.textContent }) });
+        let html = markdownCache.get(source);
+        if (html === undefined) {
+          ({ html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: source }) }));
+          if (markdownCache.size >= 100) markdownCache.delete(markdownCache.keys().next().value);
+          markdownCache.set(source, html);
+        }
         el.innerHTML = html;
       } catch { /* keep the plain text */ }
     }
