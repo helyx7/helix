@@ -2057,8 +2057,28 @@
         bindChecklist();
         changed = true;
         status.textContent = label;
+        return true;
       } catch (failure) {
         error.textContent = failure.message;
+        return false;
+      }
+    };
+    // Undo a removal: the server has no restore route, so re-add the text and the done state (the item gets a new id and moves to the end).
+    const restoreChecklistItem = async (item) => {
+      try {
+        const added = await api(`/api/tasks/${task.id}/checklist`, { method: "POST", body: JSON.stringify({ text: item.text }) });
+        const last = added.checklist.reduce((latest, next) => (next.position > latest.position ? next : latest));
+        const latest = item.done
+          ? await api(`/api/tasks/${task.id}/checklist/${last.id}`, { method: "PATCH", body: JSON.stringify({ done: true }) })
+          : added;
+        toast("Élément rétabli.");
+        if (!sheet.isConnected) return refresh();
+        Object.assign(task, latest);
+        const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
+        if (section) section.outerHTML = checklistEditor(task);
+        bindChecklist();
+      } catch (failure) {
+        toast(failure.message);
       }
     };
     const bindChecklist = () => {
@@ -2068,8 +2088,11 @@
         event.stopPropagation();
         checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? "Coché." : "Décoché.");
       }));
-      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () =>
-        checklistCall(`/${button.dataset.checkRemove}`, { method: "DELETE" }, "Élément supprimé.")));
+      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", async () => {
+        const removed = (task.checklist || []).find((item) => item.id === Number(button.dataset.checkRemove));
+        const ok = await checklistCall(`/${button.dataset.checkRemove}`, { method: "DELETE" }, "Élément supprimé.");
+        if (ok && removed) toast(`« ${removed.text} » supprimé.`, { label: "Annuler", run: () => restoreChecklistItem(removed) });
+      }));
       list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
         const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
         const from = ids.indexOf(Number(button.dataset.checkMove));
