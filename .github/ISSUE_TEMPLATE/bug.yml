@@ -1,0 +1,52 @@
+name: Bug
+description: Signaler un comportement qui ne marche pas comme prévu
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci. Ne colle **aucun** mot de passe, jeton, adresse IP ni contenu privé (tâches, notes, documents).
+        Pour une faille de sécurité, n'ouvre pas d'issue : voir `SECURITY.md`.
+  - type: textarea
+    id: what
+    attributes:
+      label: Ce qui se passe
+      description: Ce que tu as fait, ce que tu attendais, ce qui s'est passé.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      placeholder: |
+        1. Aller dans Tâches
+        2. Taper « demain 16h30 #cours »
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Où ça arrive
+      options:
+        - Ordinateur (navigateur)
+        - Téléphone (PWA installée)
+        - Téléphone (navigateur)
+        - CLI (`helvyx`)
+        - Serveur / service
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Affichée dans Réglages → À propos, ou `helvyx --version`.
+      placeholder: "0.0.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Journal (facultatif)
+      description: Extrait de `journalctl -u helvyx` ou de la console du navigateur. Retire les secrets.
+      render: text
