@@ -16,7 +16,7 @@ addr="$1"
 fail=0
 
 echo "1/3 Port IMAP 1143 en écoute sur 127.0.0.1 ?"
-if ss -ltn | awk '$4 == "127.0.0.1:1143" { found = 1 } END { exit !found }'; then
+if ss -ltn | awk '$4 ~ /127\.0\.0\.1\]?:1143$/ { found = 1 } END { exit !found }'; then
   echo "    OK"
 else
   echo "    NON : DavMail ne tourne pas ou n'écoute pas. Voir : systemctl status davmail"

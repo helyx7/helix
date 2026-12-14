@@ -18,12 +18,14 @@ Tout se fait dans le conteneur Helix, en tant que `root`.
 
 1. **Installer DavMail 7.1.0** (Java 8 ou plus récent requis) :
    ```bash
-   apt install default-jre-headless
-   install -d /opt/davmail
-   # Zip « release » (pas « trunk ») de https://sourceforge.net/projects/davmail/files/davmail/7.1.0/
-   cd /opt/davmail && unzip davmail-7.1.0-*.zip    # ou : apt install unzip
+   apt install default-jre-headless unzip
+   install -d /opt/davmail && cd /opt/davmail
+   curl -fsSLO https://downloads.sourceforge.net/project/davmail/davmail/7.1.0/davmail-7.1.0-4498.zip
+   unzip -oq davmail-7.1.0-4498.zip && rm davmail-7.1.0-4498.zip
    chmod +x /opt/davmail/davmail
-   ln -sf /opt/davmail/davmail /usr/local/bin/davmail
+   # Pas de lien symbolique : le lanceur cherche ses .jar à côté de lui-même.
+   printf '#!/bin/sh\nexec /opt/davmail/davmail "$@"\n' > /usr/local/bin/davmail
+   chmod 755 /usr/local/bin/davmail
    command -v davmail                              # doit afficher /usr/local/bin/davmail
    ```
    Alternative : paquet Debian `davmail`, si sa version est 7.1+ ; alors
