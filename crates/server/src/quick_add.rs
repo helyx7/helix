@@ -9,7 +9,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc, Weekday,
+};
 use chrono_tz::Tz;
 use helix_core::recurrence::{Freq, RecurFrom, Recurrence, to_utc};
 use serde::Deserialize;
@@ -99,7 +101,8 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             }
             Piece::Range(a, b) => {
                 start = Some(a);
-                end = (b > a).then_some(b);
+                // "22h-2h" is overnight (an evening start); "14h-13h" stays a plain task, as before.
+                end = (b > a || (b < a && a.hour() >= 18)).then_some(b);
             }
             Piece::Tag(t) => tags.push(t),
             Piece::Urgent => priority = 3,
@@ -124,7 +127,11 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             kind: Kind::Event,
             title,
             when: Some(When::At(date.and_time(s))),
-            end: Some(date.and_time(e)),
+            end: Some(if e > s {
+                date.and_time(e)
+            } else {
+                date.and_time(e) + Duration::days(1)
+            }),
             tags,
             priority,
             // Events have no repeat here (they use RRULE, not the task rule): dropped.
@@ -454,17 +461,17 @@ fn full_date(day_no: u32, month: u32, year: Option<i32>, today: NaiveDate) -> Op
 }
 
 /// Day of the current month, or of next month when that day has passed.
+/// "le 31" in February, or "le 30" when the month is short, goes to the next month that has it.
 fn day_of_month(day_no: u32, today: NaiveDate) -> Option<NaiveDate> {
-    let d = NaiveDate::from_ymd_opt(today.year(), today.month(), day_no)?;
-    if d >= today {
-        return Some(d);
+    let (mut y, mut m) = (today.year(), today.month());
+    // This month, then up to 12 more: every day from 1 to 31 exists within a year.
+    for _ in 0..=12 {
+        if let Some(d) = NaiveDate::from_ymd_opt(y, m, day_no).filter(|d| *d >= today) {
+            return Some(d);
+        }
+        (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
     }
-    let (y, m) = if today.month() == 12 {
-        (today.year() + 1, 1)
-    } else {
-        (today.year(), today.month() + 1)
-    };
-    NaiveDate::from_ymd_opt(y, m, day_no)
+    None
 }
 
 fn weekday_of(n: &str) -> Option<Weekday> {
@@ -514,6 +521,18 @@ pub struct QuickAddBody {
     text: String,
 }
 
+/// Longest accepted line, in characters. Checked before any parsing.
+const MAX_TEXT_CHARS: usize = 400;
+
+fn check_length(text: &str) -> Result<(), AppError> {
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return Err(AppError::bad(format!(
+            "texte trop long : {MAX_TEXT_CHARS} caractères maximum"
+        )));
+    }
+    Ok(())
+}
+
 /// Returns `{"kind": "task", "task": …}` or `{"kind": "event", "event": …}`.
 pub async fn create(
     State(state): State<AppState>,
@@ -522,6 +541,7 @@ pub async fn create(
     let Json(req) =
         body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
     let tz = state.notifier.timezone();
+    check_length(&req.text)?;
     let parsed = parse_quick_add(&req.text, Utc::now(), tz);
     match parsed.kind {
         Kind::Task => {
@@ -589,7 +609,12 @@ mod tests {
         };
         let end = q
             .end
-            .map(|e| format!(" -> {}", e.format("%H:%M")))
+            .map(|e| match &q.when {
+                Some(When::At(s)) if s.date() != e.date() => {
+                    format!(" -> {} (lendemain)", e.format("%H:%M"))
+                }
+                _ => format!(" -> {}", e.format("%H:%M")),
+            })
             .unwrap_or_default();
         let tags = if q.tags.is_empty() {
             String::new()
@@ -720,6 +745,10 @@ mod tests {
                 "Note toutes les 0 semaines",
                 "task | Note toutes les 0 semaines | -",
             ),
+            (
+                "Veille 22h-2h",
+                "event | Veille | 2026-12-14 22:00 -> 02:00 (lendemain)",
+            ),
             ("Tâche #", "task | Tâche # | -"),
         ];
         for (input, expected) in cases {
@@ -727,6 +756,27 @@ mod tests {
             assert_eq!(&got, expected, "input: {input}");
         }
         assert!(cases.len() >= 20);
+    }
+
+    #[test]
+    fn day_of_month_skips_months_without_that_day() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        // 30 Jan 2027 is not passed yet; 31 Jan exists too.
+        assert_eq!(day_of_month(31, d(2027, 1, 14)), Some(d(2027, 1, 31)));
+        // In February, "le 31" and "le 30" go to March (31) and March (30).
+        assert_eq!(day_of_month(31, d(2027, 2, 1)), Some(d(2027, 3, 31)));
+        assert_eq!(day_of_month(30, d(2027, 2, 1)), Some(d(2027, 3, 30)));
+        // Leap year: 29 Feb 2028 exists.
+        assert_eq!(day_of_month(29, d(2028, 2, 1)), Some(d(2028, 2, 29)));
+        // Today's day counts, and a passed day moves on to the next month.
+        assert_eq!(day_of_month(14, d(2026, 12, 14)), Some(d(2026, 12, 14)));
+        assert_eq!(day_of_month(13, d(2026, 12, 14)), Some(d(2027, 1, 13)));
+    }
+
+    #[test]
+    fn overlong_text_is_refused_before_parsing() {
+        assert!(check_length(&"a".repeat(MAX_TEXT_CHARS)).is_ok());
+        assert!(check_length(&"é".repeat(MAX_TEXT_CHARS + 1)).is_err());
     }
 
     #[test]
