@@ -17,7 +17,7 @@ Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
 - #30 Design overhaul: finish the P2 items
 - #38 Encrypted off-site backup (restic)
 - #40 Clean up old worktrees and uncommitted UI work
-- #34 Calendar security notes (ICS / CalDAV, DavMail): turn into tasks
+- #34 Calendar security notes (ICS / CalDAV, DavMail): turn into tasks · DavMail test kit ready (`docs/DAVMAIL.md`), test not run yet
 
 ## Still open: waiting on the owner
 - Server steps: #44 rewrite Git history and publish the first signed tag ·

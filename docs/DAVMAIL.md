@@ -1,0 +1,79 @@
+# DavMail : passerelle Microsoft 365 pour Helix (#34)
+
+DavMail est une passerelle locale. Il se connecte à ton compte Microsoft 365
+et l'expose en **IMAP** (mails, port 1143) et **CalDAV** (agenda, port 1080),
+uniquement sur `127.0.0.1` du conteneur Helix (CT 101).
+
+Helix ne lit pas encore IMAP ni CalDAV. Ce kit sert d'abord à savoir si le
+compte de l'école laisse passer. Le guide complet est dans l'issue #34.
+
+Les fichiers prêts à l'emploi :
+- `deploy/davmail.properties.example` : la configuration
+- `deploy/davmail.service` : le service systemd
+- `scripts/davmail-check.sh` : le test final
+
+## Les 5 étapes
+
+Tout se fait sur le CT 101, en tant que `root`.
+
+1. **Installer DavMail 7.1.0** (Java 8 ou plus récent requis) depuis
+   <https://sourceforge.net/projects/davmail/files/davmail/7.1.0/>.
+   Le binaire attendu est `/usr/bin/davmail`. Adapte le chemin dans
+   `davmail.service` si l'installation est ailleurs.
+
+2. **Copier la configuration** et la fermer aux autres :
+   ```bash
+   install -d -o helix -g helix -m 700 /srv/helix/davmail
+   cp deploy/davmail.properties.example /srv/helix/davmail/davmail.properties
+   chmod 600 /srv/helix/davmail/davmail.properties
+   chown helix:helix /srv/helix/davmail/davmail.properties
+   ```
+
+3. **Obtenir le jeton Microsoft** (une seule fois). Lance DavMail à la main :
+   ```bash
+   sudo -u helix /usr/bin/davmail /srv/helix/davmail/davmail.properties
+   ```
+   Le journal `/srv/helix/davmail/davmail.log` affiche une URL et un code
+   (mode `O365DeviceCode`). Valide-les dans le navigateur de ton PC ou de ton
+   téléphone, avec ton compte de l'école (MFA inclus). Le jeton est écrit dans
+   `/srv/helix/davmail/.env.oauth`. Ensuite, arrête DavMail (Ctrl+C) :
+   ```bash
+   chown helix:helix /srv/helix/davmail/.env.oauth
+   chmod 600 /srv/helix/davmail/.env.oauth
+   ```
+   Le mot de passe local demandé par DavMail n'est pas celui de l'école :
+   choisis un mot de passe long, dédié à DavMail.
+
+4. **Lancer le service** :
+   ```bash
+   cp deploy/davmail.service /etc/systemd/system/davmail.service
+   systemctl daemon-reload
+   systemctl enable --now davmail
+   ```
+
+5. **Lancer le test** avec ton adresse d'école :
+   ```bash
+   ./scripts/davmail-check.sh <adresse école>
+   ```
+   Le script demande le mot de passe local (jamais en argument). Il vérifie
+   le port IMAP, la connexion IMAP puis CalDAV.
+
+## Si ça échoue
+
+- **Le script dit « Refusé par Microsoft » (ligne `AADSTS…`)** : le compte de
+  l'école bloque cet accès. Arrête-toi et demande l'autorisation à l'école.
+  Ne contourne pas le blocage.
+- **Port 1143 absent** : `systemctl status davmail`, puis
+  `tail -n 50 /srv/helix/davmail/davmail.log`.
+- **Mot de passe refusé** : vérifie que tu saisis le mot de passe local de
+  l'étape 3, pas celui de l'école.
+
+Aucun secret n'est à coller dans le chat ni dans Git. Le dossier
+`/srv/helix/davmail` (config, jeton, log) est déjà inclus dans la copie hors
+site : `scripts/offsite.sh` le sauvegarde via `HELIX_OFFSITE_EXTRA`.
+
+## Et ensuite
+
+Helix : source `imap` / `caldav` seulement si le test passe. Recette :
+[`docs/ADDING-A-SOURCE.md`](ADDING-A-SOURCE.md). Lecture seule au départ, et
+le mot de passe DavMail va dans la table `secrets`, jamais dans `sources.config`.
