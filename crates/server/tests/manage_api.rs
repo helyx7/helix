@@ -2323,3 +2323,67 @@ async fn health_report_accepts_refresh_flag() {
     assert!(plain["status"].is_string());
     assert_eq!(refreshed["status"], plain["status"]);
 }
+
+#[tokio::test]
+async fn note_links_resolve_backlinks_and_mark_missing_names() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let cours = app
+        .ok(
+            "POST",
+            "/api/notes",
+            Some(json!({"title":"Cours Physique","body_md":"Ondes"})),
+        )
+        .await;
+    let liste = app
+        .ok(
+            "POST",
+            "/api/notes",
+            Some(
+                json!({"title":"Liste","body_md":"Voir [[cours physique|le cours]] et [[Absent]]"}),
+            ),
+        )
+        .await;
+    let cours_id = cours["id"].as_i64().unwrap();
+    // Backlinks: the note that links to the course, found by its name (any case, alias or heading).
+    let back = app
+        .ok("GET", &format!("/api/notes/{cours_id}/backlinks"), None)
+        .await;
+    let titles: Vec<&str> = back["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["Liste"]);
+    let none = app
+        .ok(
+            "GET",
+            &format!("/api/notes/{}/backlinks", liste["id"]),
+            None,
+        )
+        .await;
+    assert!(none["notes"].as_array().unwrap().is_empty());
+    // Resolution is case-insensitive; an unknown name resolves to nothing.
+    let hit = app
+        .ok("GET", "/api/links/resolve?name=COURS%20PHYSIQUE", None)
+        .await;
+    assert_eq!(hit["match"]["kind"], "note");
+    assert_eq!(hit["match"]["id"], cours_id);
+    let miss = app.ok("GET", "/api/links/resolve?name=Absent", None).await;
+    assert!(miss["match"].is_null());
+    // The preview marks only the link that does not resolve.
+    let preview = app
+        .ok(
+            "POST",
+            "/api/notes/render",
+            Some(json!({"body_md":"[[Cours Physique]] [[Absent]]"})),
+        )
+        .await;
+    let html = preview["html"].as_str().unwrap();
+    assert_eq!(html.matches("is-missing").count(), 1, "{html}");
+    assert!(
+        html.contains("is-missing\" data-wikilink=\"Absent\""),
+        "{html}"
+    );
+}

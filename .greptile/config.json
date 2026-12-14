@@ -1,0 +1,32 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style"],
+  "ignorePatterns": "target/**\nweb/node_modules/**\ndata/**",
+  "rules": [
+    {
+      "id": "no-secrets",
+      "rule": "Aucun secret (jeton, mot de passe, URL ICS avec jeton, sujet ntfy) dans le code, les tests ou la doc : utiliser un placeholder.",
+      "severity": "high"
+    },
+    {
+      "id": "migrations-append-only",
+      "rule": "Ne jamais modifier une migration déjà appliquée (crates/core/migrations) : ajouter un nouveau fichier 000N_*.sql.",
+      "severity": "high"
+    },
+    {
+      "id": "source-no-sql",
+      "rule": "Une source (crates/ingest/src/sources) produit des IncomingItem et ne touche jamais SQL ; seul Engine écrit en base.",
+      "severity": "high"
+    },
+    {
+      "id": "untrusted-input",
+      "rule": "Tout contenu venant d'Internet (ICS, Moodle, Graph) est non fiable : timeouts, taille bornée, aucune exécution de contenu téléchargé.",
+      "severity": "high"
+    },
+    {
+      "id": "french-ui",
+      "rule": "Textes d'interface et messages d'erreur utilisateur en français ; code et identifiants en anglais.",
+      "severity": "medium"
+    }
+  ]
+}

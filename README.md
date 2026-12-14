@@ -135,3 +135,9 @@ cargo test --workspace
 - `docs/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
 - `docs/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
 - `deploy/` — unité systemd, Caddyfile, modèle WireGuard
+
+## Licence
+
+Code sous **GNU AGPL-3.0-or-later** (`LICENSE`) : si tu modifies Helvyx et le fais tourner
+pour d'autres, même seulement sur un serveur, tu dois publier tes changements.
+Le nom et le logo ne sont pas couverts par la licence : voir `TRADEMARKS.md`.

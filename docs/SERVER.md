@@ -141,6 +141,20 @@ Un commit sur `main` ne suffit plus : sans tag signé par une clé de
 `/etc/helix/allowed_signers`, rien n'est compilé ni exécuté.
 Journal : `journalctl -u helix-update`.
 
+La compilation ne tourne pas en root : elle part d'une copie du tag, sous le
+compte `helix-build` (sans droits, dossier `/var/lib/helix-build`, créé par
+`install.sh system`). Une fois, dans le conteneur, installer la toolchain Rust de ce
+compte :
+
+```bash
+runuser -u helix-build -- env HOME=/var/lib/helix-build CARGO_HOME=/var/lib/helix-build/cargo RUSTUP_HOME=/var/lib/helix-build/rustup sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
+```
+
+Root vérifie la signature du tag, copie le binaire compilé et le installe.
+Prérequis sur CT 101 : `fs.protected_hardlinks = 1` (sysctl, par exemple dans
+`/etc/sysctl.d/90-helix.conf`). Sans lui, le compte de build pourrait lier un
+fichier lisible par root dans son dossier ; le script avertit si la valeur est 0.
+
 Mise en place, une fois :
 
 ```bash
@@ -199,7 +213,7 @@ le journal (il ne tombe pas en échec).
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
 | Stockage WebDAV | `rclone:<remote>:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
-| Disque USB branché sur l'hôte | `/mnt/<disque>/restic` | à monter dans le CT `<CT>` (point de montage) |
+| Disque USB branché sur l'hôte | `/mnt/usb/restic` | à monter dans le conteneur `<CT>` (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
 **Recommandé : dépôt en ajout seul (append-only).** Un dépôt où l'écrivain ne peut
@@ -211,6 +225,13 @@ depuis une autre machine, avec des identifiants séparés et qui ne sont pas sur
 Sans cette séparation, la rétention `forget --prune` du CT peut effacer les snapshots.
 
 ### Mise en place (une fois, sur le CT `<CT>`, root)
+
+Si la cible est le disque USB branché sur l'hôte Proxmox : le monter dans le CT
+(point de montage `mp0` sur `/mnt/usb` côté Proxmox), puis donner l'écriture au
+service — `ProtectSystem=strict` le rend lecture seule dans le namespace de
+l'unité. Le drop-in `deploy/helix-offsite.service.d/usb-readwrite.conf`
+(`ReadWritePaths=-/mnt/usb`) est installé par `scripts/install.sh` (mode system) ;
+après une modification, refaire `scripts/install.sh` puis `systemctl daemon-reload`.
 
 ```bash
 apt install restic rclone                       # CT Debian 13
@@ -239,8 +260,11 @@ cat /var/lib/helix-backup/status.json          # résultat de la sauvegarde loca
 cat /var/lib/helix-backup/offsite.json         # résultat de la copie hors site
 ```
 
-Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`, et
-`/srv/helix/davmail` s'il existe (config et jeton DavMail). Rétention : 7 jours
+Contenu sauvegardé : `data/backups` (copies SQLite et blobs), `config.toml`,
+`/srv/helix/davmail` s'il existe (config et jeton DavMail), `/srv/helix/vault`
+(cours et notes du PC) et `/srv/helix/data/documents` (documents uploadés) s'ils
+existent — ces deux derniers n'ont pas de copie locale, la copie hors site est la
+seule. Rétention : 7 jours
 quotidiens, 4 semaines hebdomadaires (`restic forget --prune`), sauf avec
 `HELIX_OFFSITE_PRUNE=no` (voir la recommandation ci-dessus). Si restic échoue,
 `helix-offsite.service` échoue et l'alerte ntfy part.
@@ -271,8 +295,10 @@ cp "$(ls -1t $R/data/backups/helix-*.db | head -1)" /srv/helix/data/helix.db
 tar -C /srv/helix/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
 cp $R/config.toml /srv/helix/config.toml
 [ -d $R/davmail ] && cp -a $R/davmail /srv/helix/
+[ -d $R/vault ] && cp -a $R/vault /srv/helix/
+[ -d $R/data/documents ] && cp -a $R/data/documents /srv/helix/data/
 
-chown -R helix:helix /srv/helix/data /srv/helix/config.toml
+chown -R helix:helix /srv/helix/data /srv/helix/vault /srv/helix/config.toml
 chmod 600 /srv/helix/config.toml /srv/helix/data/helix.db
 systemctl start helix                                      # 4. redémarrer
 sudo -u helix env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data \
@@ -301,3 +327,23 @@ pct exec <CT> -- /usr/local/bin/helix doctor | tail -20
   autorisé (voir `docs/OUTLOOK.md`).
 - Obsidian : aujourd'hui un dossier local sur le PC. Il ne peut pas être lu
   par le serveur sans synchro (voir `docs/OUTLOOK.md` ou le plan agents).
+
+## Accès lecture seule pour un agent IA (#6)
+
+Un agent (Claude Code, un outil d'analyse…) peut lire toutes les données de
+Helix, mais ne peut rien modifier. Il utilise un jeton dédié, pas ton mot de passe.
+
+1. Sur le serveur, génère le jeton (affiché une seule fois) :
+   ```bash
+   helix agent token
+   ```
+2. Donne-le à l'agent sous forme d'en-tête, ou dans une variable d'environnement
+   qu'il lit (ne le colle jamais dans Git ni dans une note) :
+   ```bash
+   curl -H "Authorization: Bearer $HELIX_AGENT_TOKEN" http://127.0.0.1:8787/api/dashboard
+   ```
+3. Pour couper l'accès : `helix agent revoke`. Le jeton renvoie alors 401.
+
+Règles : GET et HEAD seulement ; toute autre méthode renvoie 403. Un nouveau
+`helix agent token` remplace l'ancien. Seul le hachage SHA-256 est stocké, et le
+jeton n'est jamais écrit dans les journaux.
