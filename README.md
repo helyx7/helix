@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
-  <img alt="Version 0.0.0.1" src="https://img.shields.io/badge/version-0.0.0.1-ff5268">
+  <img alt="Version 0.1.0.0" src="https://img.shields.io/badge/version-0.1.0.0-ff5268">
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
@@ -22,43 +22,58 @@ est publié sous licence AGPL : tu peux l’inspecter, le modifier, et le faire 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/today-desktop.png" alt="Vue Aujourd’hui sur ordinateur"></td>
-    <td width="50%"><img src="docs/screenshots/tasks-desktop.png" alt="Vue Tâches en tableau"></td>
+    <td width="50%"><img src="docs/screenshots/today-desktop.png" alt="Aujourd’hui sur ordinateur"></td>
+    <td width="50%"><img src="docs/screenshots/tasks-desktop.png" alt="Tâches en liste"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/note-desktop.png" alt="Note Markdown avec liens et tâches"></td>
-    <td width="50%"><img src="docs/screenshots/palette.png" alt="Palette de commandes Ctrl K"></td>
+    <td width="50%"><img src="docs/screenshots/quick-add-desktop.png" alt="Saisie rapide avec aperçu"></td>
+    <td width="50%"><img src="docs/screenshots/agenda-desktop.png" alt="Agenda de la semaine"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/screenshots/today-phone.png" alt="Vue Aujourd’hui sur téléphone" width="300"></td>
+    <td width="50%"><img src="docs/screenshots/note-desktop.png" alt="Note Markdown avec encadrés et liens"></td>
+    <td width="50%"><img src="docs/screenshots/stats-desktop.png" alt="Statistiques"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/palette-desktop.png" alt="Palette Ctrl K"></td>
+    <td width="50%"><img src="docs/screenshots/shortcuts-desktop.png" alt="Raccourcis clavier"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/settings-sources-desktop.png" alt="Réglages : synchronisation et sources"></td>
+    <td width="50%"><img src="docs/screenshots/settings-notifications-desktop.png" alt="Réglages : notifications"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/today-phone.png" alt="Aujourd’hui sur téléphone" width="260"></td>
+    <td width="50%" align="center"><img src="docs/screenshots/phone-menu.png" alt="Menu Plus sur téléphone" width="260"></td>
   </tr>
 </table>
 
 ## Fonctionnalités
 
-| Écran ou option | Ce que tu peux faire |
-|---|---|
-| **Aujourd’hui** | Voir ce qui est à décider, à terminer et l’agenda du jour ; progression de la journée ; « Clore la journée » reporte ce qui reste à demain |
-| **Tâches** | Liste ou tableau ; filtres (statut, priorité, catégorie, étiquette) ; checklist ; estimation de durée ; reporter, terminer, garder en retard, retirer |
-| **Saisie rapide** | Une ligne en français : `demain 16h30 #cours !2`, « tous les lundis », « toutes les 2 semaines », « du lundi au vendredi » ; aperçu avant d’enregistrer |
-| **Répétitions** | Chaque jour, chaque semaine, jours de semaine, le 1er du mois, toutes les N semaines |
-| **Agenda** | Vue semaine et jour ; événements importés (ICS Outlook, Moodle) ou créés à la main ; récurrence, rappel, lieu |
-| **Boîte de réception** | Ce que les sources ont importé et qui reste à trier : lire, créer une tâche, planifier, archiver |
-| **Documents** | Consulter et annoter PDF, images, texte et fichiers Office dans le navigateur |
-| **Notes** | Markdown : titres, listes, cases à cocher, encadrés, tableaux, `[[liens]]` vers notes et documents, rétroliens « Mentionné dans », épingler, étiquettes, tri |
-| **Statistiques** | Tâches terminées par semaine, ouvertes et en retard, délai moyen, répartition par cours, état des imports |
-| **Corbeille** | Restaurer une tâche ou un événement ; supprimer définitivement ; vidage automatique après un délai |
-| **Réglages → Général** | Fuseau horaire (résumé et heures calmes) |
-| **Réglages → Notifications** | ntfy (priorité selon l’urgence, boutons « Terminer » et « Reporter »), notifications de bureau, résumé quotidien, heures calmes, historique |
-| **Réglages → Synchronisation et sources** | Sources ICS, dossiers locaux, kit DavMail ; synchro manuelle ou automatique |
-| **Réglages → Agenda et tâches** | Délais de nettoyage (événements passés, tâches terminées, corbeille) |
-| **Réglages → Apparence, Compte, État du hub, À propos** | Apparence, compte, diagnostic des connexions, version |
-| **Palette `Ctrl K`** | Aller à une page, chercher ou créer une tâche ; `?` affiche les raccourcis, `g` puis une lettre change de page |
-| **Application installable** | PWA sur Chrome, Android, Safari et iOS, shell fixe, vue hors ligne |
-| **Application Android (APK)** | À venir ; la PWA installable fait le travail aujourd’hui |
-| **Jetons agents** | `helvyx agent` crée un jeton en lecture seule pour un agent IA |
-| **Sauvegardes** | `scripts/backup.sh` et copie hors site chiffrée (`scripts/offsite.sh`, restic) |
-| **Mise à jour** | `scripts/self-update.sh` n’installe que les tags signés à quatre chiffres |
+| Écran ou option | Ce que tu peux faire | Capture |
+|---|---|---|
+| **Aujourd’hui** | Voir ce qui est à décider, à terminer et l’agenda du jour ; progression de la journée ; « Clore la journée » reporte ce qui reste à demain | [voir](docs/screenshots/today-desktop.png) |
+| **Tâches** | Liste ou tableau ; filtres (statut, priorité, catégorie, étiquette) ; checklist ; estimation de durée ; reporter, terminer, garder en retard, retirer | [voir](docs/screenshots/tasks-desktop.png) |
+| **Saisie rapide** | Une ligne en français : `demain 16h30 #cours !2`, « tous les lundis », « toutes les 2 semaines », « du lundi au vendredi » ; aperçu avant d’enregistrer | [voir](docs/screenshots/quick-add-desktop.png) |
+| **Répétitions** | Chaque jour, chaque semaine, jours de semaine, le 1er du mois, toutes les N semaines |  |
+| **Agenda** | Vue semaine et jour ; événements importés (ICS Outlook, Moodle) ou créés à la main ; récurrence, rappel, lieu | [voir](docs/screenshots/agenda-desktop.png) |
+| **Boîte de réception** | Ce que les sources ont importé et qui reste à trier : lire, créer une tâche, planifier, archiver |  |
+| **Documents** | Consulter et annoter PDF, images, texte et fichiers Office dans le navigateur |  |
+| **Notes** | Markdown : titres, listes, cases à cocher, encadrés, tableaux, `[[liens]]` vers notes et documents, rétroliens « Mentionné dans », épingler, étiquettes, tri | [voir](docs/screenshots/note-desktop.png) |
+| **Statistiques** | Tâches terminées par semaine, ouvertes et en retard, délai moyen, répartition par cours, état des imports | [voir](docs/screenshots/stats-desktop.png) |
+| **Corbeille** | Restaurer une tâche ou un événement ; supprimer définitivement ; vidage automatique après un délai |  |
+| **Réglages → Général** | Fuseau horaire (résumé et heures calmes) |  |
+| **Réglages → Notifications** | ntfy (priorité selon l’urgence, boutons « Terminer » et « Reporter »), notifications de bureau, résumé quotidien, heures calmes, historique | [voir](docs/screenshots/settings-notifications-desktop.png) |
+| **Réglages → Synchronisation et sources** | Sources ICS, dossiers locaux, kit DavMail ; synchro manuelle ou automatique | [voir](docs/screenshots/settings-sources-desktop.png) |
+| **Réglages → Agenda et tâches** | Délais de nettoyage (événements passés, tâches terminées, corbeille) |  |
+| **Réglages → Apparence, Compte, État du hub, À propos** | Apparence, compte, diagnostic des connexions, version |  |
+| **Palette `Ctrl K`** | Aller à une page, chercher ou créer une tâche ; `?` affiche les raccourcis, `g` puis une lettre change de page | [voir](docs/screenshots/palette-desktop.png) |
+| **Raccourcis clavier** | `?` ouvre la liste ; `g` puis une lettre change de page (`g t` Tâches, `g a` Agenda…) | [voir](docs/screenshots/shortcuts-desktop.png) |
+| **Menu « Plus » (téléphone)** | Documents, notes, statistiques, corbeille, réglages et « Clore la journée » depuis la barre du bas | [voir](docs/screenshots/phone-menu.png) |
+| **Application installable** | PWA sur Chrome, Android, Safari et iOS, shell fixe, vue hors ligne | [voir](docs/screenshots/today-phone.png) |
+| **Application Android (APK)** | À venir ; la PWA installable fait le travail aujourd’hui |  |
+| **Jetons agents** | `helvyx agent` crée un jeton en lecture seule pour un agent IA |  |
+| **Sauvegardes** | `scripts/backup.sh` et copie hors site chiffrée (`scripts/offsite.sh`, restic) |  |
+| **Mise à jour** | `scripts/self-update.sh` n’installe que les tags signés à quatre chiffres |  |
 
 Démarrage rapide : voir [Installation](#installation).
 
