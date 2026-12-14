@@ -120,6 +120,12 @@ impl AppError {
             message: "authentification requise".into(),
         }
     }
+    pub fn forbidden(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::FORBIDDEN,
+            message: msg.into(),
+        }
+    }
     pub fn not_found() -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
@@ -330,12 +336,34 @@ async fn auth_mw(
     mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let token = cookie(req.headers(), "helix_session");
-    let user = match token {
+    let session = match cookie(req.headers(), "helix_session") {
         Some(t) => auth::user_for_session(&state.pool, &t).await?,
         None => None,
     };
-    let Some(user) = user else {
+    if let Some(user) = session {
+        req.extensions_mut().insert(CurrentUser(user));
+        return Ok(next.run(req).await);
+    }
+    // Agent token (#6): `Authorization: Bearer …`, read-only. Never logged.
+    let bearer = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned);
+    let Some(bearer) = bearer else {
+        return Err(AppError::unauthorized());
+    };
+    if !auth::agent_token_valid(&state.pool, &bearer).await? {
+        return Err(AppError::unauthorized());
+    }
+    let m = req.method();
+    if m != axum::http::Method::GET && m != axum::http::Method::HEAD {
+        return Err(AppError::forbidden("lecture seule pour les agents"));
+    }
+    let Some(user) = auth::sole_user(&state.pool).await? else {
         return Err(AppError::unauthorized());
     };
     req.extensions_mut().insert(CurrentUser(user));
