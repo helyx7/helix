@@ -1372,30 +1372,36 @@
     return window.HelvyxNumerals ? window.HelvyxNumerals.ledDigits(text, { height: 32 }) : esc(text);
   }
 
-  // Seven dot columns from /api/stats days: done (filled), late (red), planned (outlined). Cap 10 dots, then "+n".
+  // One day as a dot column: done (filled), late (red), planned (outlined). Cap 10 dots, then "+n".
+  function dayDotColumn(day, todayIso, { cap = 10, weekday = true } = {}) {
+    const done = Number(day.done) || 0;
+    const late = Number(day.late) || 0;
+    const planned = Math.max((Number(day.planned) || 0) - done - late, 0);
+    const dots = [
+      ...Array(done).fill('<span class="wg-dot done"></span>'),
+      ...Array(late).fill('<span class="wg-dot late"></span>'),
+      ...Array(planned).fill('<span class="wg-dot plan"></span>'),
+    ];
+    const shown = dots.slice(0, cap).join("");
+    const more = dots.length > cap ? `<span class="wg-more">+${dots.length - cap}</span>` : "";
+    const d = new Date(`${day.day}T12:00:00`);
+    const name = weekday ? `<span class="wg-day">${esc(new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(d).replace(".", ""))}</span>` : "";
+    return `<div class="wg-col ${day.day === todayIso ? "is-today" : ""}" title="${done} faites, ${planned} prévues, ${late} en retard">
+      <div class="wg-dots">${shown}${more}</div>
+      <div class="wg-label">${name}<span class="wg-date">${d.getDate()}</span></div>
+    </div>`;
+  }
+
+  function isoDay(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  // Seven dot columns from /api/stats days, today in red.
   function weekGraphPanel(days, now) {
     const week = days.slice(-7);
     if (!week.length) return "";
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const cap = 10;
-    const cols = week.map((day) => {
-      const done = Number(day.done) || 0;
-      const late = Number(day.late) || 0;
-      const planned = Math.max((Number(day.planned) || 0) - done - late, 0);
-      const dots = [
-        ...Array(done).fill('<span class="wg-dot done"></span>'),
-        ...Array(late).fill('<span class="wg-dot late"></span>'),
-        ...Array(planned).fill('<span class="wg-dot plan"></span>'),
-      ];
-      const shown = dots.slice(0, cap).join("");
-      const more = dots.length > cap ? `<span class="wg-more">+${dots.length - cap}</span>` : "";
-      const d = new Date(`${day.day}T12:00:00`);
-      const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(d).replace(".", "");
-      return `<div class="wg-col ${day.day === today ? "is-today" : ""}" title="${done} faites, ${planned} prévues, ${late} en retard">
-        <div class="wg-dots">${shown}${more}</div>
-        <div class="wg-label"><span class="wg-day">${esc(weekday)}</span><span class="wg-date">${d.getDate()}</span></div>
-      </div>`;
-    }).join("");
+    const today = isoDay(now);
+    const cols = week.map((day) => dayDotColumn(day, today)).join("");
     return `<section class="panel wg-panel" aria-labelledby="weekGraphHeading">
       <header class="panel-header"><div><h2 class="panel-title" id="weekGraphHeading">7 derniers jours</h2><p class="panel-description">Faites et prévues par jour.</p></div></header>
       <div class="wg-cols">${cols}</div>
@@ -4456,6 +4462,12 @@
         <div class="overview-cell"><span class="overview-label"><strong>Délai moyen</strong><span>Par rapport à l’échéance</span></span><span class="overview-value">${esc(statDelay(t.avg_done_delay_days))}</span></div>
       </nav>`;
     page.innerHTML = `${pageHeader("Statistiques", "Calculées toutes seules à partir de tes tâches, agendas, imports et documents. Rien à saisir.")}
+      ${statsKpis(stats)}
+      <div class="stats-grid stats-charts">
+        ${dailyChartPanel(stats.days || [])}
+        ${heatmapPanel(stats.heatmap || [])}
+        ${categoryBarsPanel(t.by_category || [])}
+      </div>
       ${strip}
       <div class="stats-grid">
         ${statTasksPanel(t)}
@@ -4463,6 +4475,77 @@
         ${statImportsPanel(stats.imports)}
         ${statLibraryPanel(stats.library)}
       </div>`;
+  }
+
+  // Three LED figures: done in the window, on-time share, streak.
+  function statsKpis(stats) {
+    const w = stats.window || {};
+    const pct = w.with_due ? Math.round((w.on_time / w.with_due) * 100) : null;
+    const streak = stats.streak || {};
+    const since = streak.since ? new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "short" }).format(new Date(`${streak.since}T12:00:00`)) : null;
+    const kpi = (label, hint, value, unit) => `<div class="stat-kpi"><span class="overview-label"><strong>${label}</strong><span>${hint}</span></span><span class="stat-kpi-value">${value}${unit ? `<span class="stat-kpi-unit">${unit}</span>` : ""}</span></div>`;
+    return `<nav class="stats-kpis" aria-label="Chiffres clés de la période">
+      ${kpi("Faites", `tâches sur ${(stats.days || []).length || 14} jours`, ledHtml(String(Number(w.done) || 0)), "")}
+      ${kpi("À temps", `${Number(w.on_time) || 0} sur ${Number(w.with_due) || 0} avant l’échéance`, pct === null ? "—" : ledHtml(String(pct)), pct === null ? "" : "%")}
+      ${kpi("Série", streak.days ? `depuis le ${since}` : "aucune série en cours", ledHtml(String(Number(streak.days) || 0)), "jours")}
+    </nav>`;
+  }
+
+  // 14 days as dot columns, with the first, middle and last date under the chart.
+  function dailyChartPanel(days) {
+    if (!days.length) return "";
+    const today = isoDay(new Date());
+    const cols = days.map((day) => dayDotColumn(day, today, { weekday: false })).join("");
+    const first = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "short" }).format(new Date(`${days[0].day}T12:00:00`));
+    const last = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "short" }).format(new Date(`${days.at(-1).day}T12:00:00`));
+    return `<section class="panel stats-panel wg-panel" aria-labelledby="dailyHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="dailyHeading">Tâches faites par jour</h2><p class="panel-description">Points pleins : faites. Rouge : en retard. Contour : prévues.</p></div></header>
+      <div class="wg-cols wg-cols-14">${cols}</div>
+      <p class="wg-axis"><span>${esc(first)}</span><span>${esc(last)}</span></p>
+      <p class="wg-legend"><span><i class="wg-dot done"></i>faites</span><span><i class="wg-dot plan"></i>prévues</span><span><i class="wg-dot late"></i>en retard</span></p>
+    </section>`;
+  }
+
+  // 12 weeks, one square per day, Monday on top. Five levels from the busiest day; every square has a label.
+  function heatmapPanel(cells) {
+    if (!cells.length) return "";
+    const max = Math.max(1, ...cells.map((c) => Number(c.count) || 0));
+    const level = (n) => (n <= 0 ? 0 : Math.min(4, Math.ceil((n / max) * 4)));
+    const first = new Date(`${cells[0].day}T12:00:00`);
+    const pad = (first.getDay() + 6) % 7;
+    const squares = [
+      ...Array(pad).fill('<span class="hm-cell is-pad" aria-hidden="true"></span>'),
+      ...cells.map((c) => {
+        const d = new Date(`${c.day}T12:00:00`);
+        const label = `${new Intl.DateTimeFormat("fr-CH", { weekday: "long", day: "numeric", month: "short" }).format(d)} : ${Number(c.count) || 0} faite${Number(c.count) === 1 ? "" : "s"}`;
+        return `<span class="hm-cell hm-${level(Number(c.count) || 0)}" tabindex="0" role="img" aria-label="${esc(label)}" title="${esc(label)}"></span>`;
+      }),
+    ].join("");
+    return `<section class="panel stats-panel" aria-labelledby="heatmapHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="heatmapHeading">Régularité · 12 semaines</h2><p class="panel-description">Une case par jour, lundi en haut.</p></div></header>
+      <div class="hm-wrap">
+        <div class="hm-days" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+        <div class="hm-grid">${squares}</div>
+      </div>
+      <p class="wg-legend"><span>moins</span><i class="hm-cell hm-0"></i><i class="hm-cell hm-1"></i><i class="hm-cell hm-2"></i><i class="hm-cell hm-3"></i><i class="hm-cell hm-4"></i><span>plus</span></p>
+    </section>`;
+  }
+
+  // Tasks per category as 20-segment bars, scaled to the largest category.
+  function categoryBarsPanel(categories) {
+    const rows = categories.map((c) => ({ ...c, total: (Number(c.open) || 0) + (Number(c.done) || 0) }));
+    if (!rows.length) return "";
+    const max = Math.max(1, ...rows.map((r) => r.total));
+    const total = rows.reduce((sum, r) => sum + r.total, 0);
+    const bars = rows.map((r) => {
+      const lit = Math.round((r.total / max) * 20);
+      const segs = Array.from({ length: 20 }, (_, i) => `<span class="cat-seg${i < lit ? " is-on" : ""}"></span>`).join("");
+      return `<div class="cat-row"><span class="cat-name">${esc(r.category)}</span><span class="cat-bar" aria-hidden="true">${segs}</span><span class="cat-count">${r.total}</span></div>`;
+    }).join("");
+    return `<section class="panel stats-panel" aria-labelledby="catHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="catHeading">Charge par catégorie</h2></div><span class="panel-count">${total} tâches</span></header>
+      <div class="cat-list">${bars}</div>
+    </section>`;
   }
 
   // Réglages: a section menu beside one open section (phone: the menu, then one screen per section).
