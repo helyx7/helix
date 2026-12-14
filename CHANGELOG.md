@@ -3,6 +3,20 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/VERSIONS.md](docs/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## 0.1.0.0 — Nouveau look
+
+Nouvelle interface, en thème noir et rouge.
+
+### Nouveautés
+
+- **Aujourd’hui** repensé : compte à rebours LED jusqu’au prochain événement, progression de
+  la journée, graphique des 7 derniers jours.
+- **Statistiques** : tâches faites par jour, régularité sur 12 semaines, charge par catégorie.
+- **Notes** : Markdown rendu dans le thème (encadrés, cases à cocher, tableaux, rétroliens).
+- **Palette `Ctrl K`** et raccourcis `?` ; navigation `g` puis une lettre.
+- **Clore la journée** : reporte à demain ce qui reste, avec la liste des tâches en retard.
+- **Téléphone** : barre du bas, bouton d’ajout, menu « Plus ».
+
 ## 0.0.0.1 — 2026-12-14
 
 Première version publique, sous le nom **Helvyx** (ex-Helix).
