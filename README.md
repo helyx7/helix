@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
   <img alt="Version 0.0.0.1" src="https://img.shields.io/badge/version-0.0.0.1-ff5268">
-  <a href="https://github.com/helyx7/helix/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helix/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 **Helvyx** réunit tes échéances, tes cours et tes notes dans un seul tableau de bord,
@@ -25,15 +25,31 @@ hébergé sur ton propre serveur.
   </tr>
 </table>
 
-## Ce que fait Helvyx
+## Fonctionnalités
 
-- **Aujourd’hui d’abord** : ce qui est à décider, ce qui reste à faire, l’agenda du jour.
-- **Tâches** en liste ou en tableau, avec une saisie rapide en français : `demain 16h30 #cours !2`.
-- **Agenda** alimenté par les fichiers ICS (Outlook, Moodle) et des dossiers locaux.
-- **Notes en Markdown** avec `[[liens]]`, encadrés, cases à cocher et rétroliens.
-- **Documents** à consulter et annoter dans le navigateur.
-- **Rappels** sur ton téléphone via ntfy, avec les boutons « Terminer » et « Reporter ».
-- **Application installable** (PWA) sur Chrome, Android, Safari et iOS, avec vue hors ligne.
+| Écran ou option | Ce que tu peux faire |
+|---|---|
+| **Aujourd’hui** | Voir ce qui est à décider, à terminer et l’agenda du jour ; progression de la journée ; « Clore la journée » reporte ce qui reste à demain |
+| **Tâches** | Liste ou tableau ; filtres (statut, priorité, catégorie, étiquette) ; checklist ; estimation de durée ; reporter, terminer, garder en retard, retirer |
+| **Saisie rapide** | Une ligne en français : `demain 16h30 #cours !2`, « tous les lundis », « toutes les 2 semaines », « du lundi au vendredi » ; aperçu avant d’enregistrer |
+| **Répétitions** | Chaque jour, chaque semaine, jours de semaine, le 1er du mois, toutes les N semaines |
+| **Agenda** | Vue semaine et jour ; événements importés (ICS Outlook, Moodle) ou créés à la main ; récurrence, rappel, lieu |
+| **Boîte de réception** | Ce que les sources ont importé et qui reste à trier : lire, créer une tâche, planifier, archiver |
+| **Documents** | Consulter et annoter PDF, images, texte et fichiers Office dans le navigateur |
+| **Notes** | Markdown : titres, listes, cases à cocher, encadrés, tableaux, `[[liens]]` vers notes et documents, rétroliens « Mentionné dans », épingler, étiquettes, tri |
+| **Statistiques** | Tâches terminées par semaine, ouvertes et en retard, délai moyen, répartition par cours, état des imports |
+| **Corbeille** | Restaurer une tâche ou un événement ; supprimer définitivement ; vidage automatique après un délai |
+| **Réglages → Général** | Fuseau horaire (résumé et heures calmes) |
+| **Réglages → Notifications** | ntfy (priorité selon l’urgence, boutons « Terminer » et « Reporter »), notifications de bureau, résumé quotidien, heures calmes, historique |
+| **Réglages → Synchronisation et sources** | Sources ICS, dossiers locaux, kit DavMail ; synchro manuelle ou automatique |
+| **Réglages → Agenda et tâches** | Délais de nettoyage (événements passés, tâches terminées, corbeille) |
+| **Réglages → Apparence, Compte, État du hub, À propos** | Apparence, compte, diagnostic des connexions, version |
+| **Palette `Ctrl K`** | Aller à une page, chercher ou créer une tâche ; `?` affiche les raccourcis, `g` puis une lettre change de page |
+| **Application installable** | PWA sur Chrome, Android, Safari et iOS, shell fixe, vue hors ligne |
+| **Application Android (APK)** | À venir ; la PWA installable fait le travail aujourd’hui |
+| **Jetons agents** | `helvyx agent` crée un jeton en lecture seule pour un agent IA |
+| **Sauvegardes** | `scripts/backup.sh` et copie hors site chiffrée (`scripts/offsite.sh`, restic) |
+| **Mise à jour** | `scripts/self-update.sh` n’installe que les tags signés à quatre chiffres |
 
 Démarrage rapide : voir [Installation](#installation).
 
@@ -165,6 +181,9 @@ cargo test --workspace
 - `docs/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
 - `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
 - `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
+- `CHANGELOG.md` — ce qui change d’une version à l’autre
+- `CONTRIBUTING.md` — comment contribuer, construire, tester
+- `SECURITY.md` — signaler une faille en privé
 - `docs/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
 - `docs/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
 - `deploy/` — unité systemd, Caddyfile, modèle WireGuard

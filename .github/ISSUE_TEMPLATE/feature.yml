@@ -1,0 +1,26 @@
+name: Idée ou demande
+description: Proposer une fonctionnalité ou une amélioration
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Quel problème ça résout ?
+      description: Décris la situation concrète, plutôt que la solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Ce que tu imagines
+    validations:
+      required: false
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Vérifications
+      options:
+        - label: J'ai cherché si une demande proche existe déjà.
+          required: true
+        - label: Ça ne demande pas de service cloud ni de compte tiers (Helvyx reste sur ton serveur).
+          required: false
