@@ -182,13 +182,19 @@
   // Callers run inside refresh(), whose finally clears the timer, so if it fires the view is still loading.
   // Background refreshes re-render in place.
   let skeletonTimer = null;
-  function showSkeleton(page, label) {
+  // Shapes match the view they stand in for: rows (lists), cards (documents, stats), today (three cells then rows).
+  const SKELETON_BLOCKS = {
+    rows: '<span class="skeleton-row"></span>'.repeat(5),
+    cards: '<div class="skeleton-grid"><span class="skeleton-card"></span><span class="skeleton-card"></span><span class="skeleton-card"></span></div>',
+    today: '<div class="skeleton-grid is-today"><span class="skeleton-cell"></span><span class="skeleton-cell"></span><span class="skeleton-cell"></span></div><span class="skeleton-row"></span><span class="skeleton-row"></span><span class="skeleton-row"></span>',
+  };
+  function showSkeleton(page, label, shape = "rows") {
     if (state.quietRefresh) return;
     clearTimeout(skeletonTimer);
     skeletonTimer = setTimeout(() => {
       skeletonTimer = null;
       if (page.isConnected) {
-        page.innerHTML = `<div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span></div>`;
+        page.innerHTML = `<div class="skeleton-shape" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span>${SKELETON_BLOCKS[shape] || SKELETON_BLOCKS.rows}</div>`;
       }
     }, 200);
   }
@@ -948,7 +954,7 @@
 
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement de la vue du jour");
+    showSkeleton(page, "Chargement de la vue du jour", "today");
     const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
@@ -3350,7 +3356,7 @@
 
   async function viewDocuments(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des documents");
+    showSkeleton(page, "Chargement des documents", "cards");
     const docs = await api("/api/documents");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.documents = docs;
@@ -4112,7 +4118,7 @@
 
   async function viewStats(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des statistiques");
+    showSkeleton(page, "Chargement des statistiques", "cards");
     const stats = await api("/api/stats");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const t = stats.tasks;

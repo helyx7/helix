@@ -2026,3 +2026,26 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .doc-code-colored pre { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--code-bg); color: var(--tok-text); font: var(--fs-2xs)/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .doc-code-colored code { padding: 0; background: transparent; font: inherit; }
 .doc-code.doc-code-colored { padding: 0; border: 0; background: none; }
+
+/* ---------- WP-C: shared components, feedback, motion ---------- */
+/* Shaped skeletons: same footprint as the view they stand in for, so the page does not jump when content arrives. */
+.skeleton-shape { display: grid; gap: var(--space-3); min-height: 160px; }
+.skeleton-row, .skeleton-card, .skeleton-cell {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(100deg, #1a1215 25%, #261a1f 38%, #1a1215 60%);
+  background-size: 300% 100%;
+  animation: skeleton 1.25s ease-in-out infinite;
+}
+.skeleton-row { height: 48px; }
+.skeleton-row:nth-child(2n) { width: 86%; }
+.skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--gap); }
+.skeleton-grid.is-today { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.skeleton-card { height: 128px; border-radius: var(--radius); }
+.skeleton-cell { height: 72px; border-radius: var(--radius); }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row, .skeleton-card, .skeleton-cell { animation: none; }
+}
+@media (max-width: 480px) {
+  .skeleton-grid.is-today { grid-template-columns: minmax(0, 1fr); }
+}
