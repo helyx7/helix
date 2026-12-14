@@ -1,8 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#100b0e"/>
-  <g fill="none" stroke-linecap="round" stroke-width="46">
-    <path d="M170 136v240" stroke="#ff5268"/>
-    <path d="M342 136v240" stroke="#ff875e"/>
-    <path d="M170 256h172" stroke="#ffe8eb"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0e0a0c"/>
+  <circle cx="112" cy="112" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="112" r="18" fill="#3d2a30"/>
+  <circle cx="208" cy="112" r="18" fill="#3d2a30"/>
+  <circle cx="256" cy="112" r="18" fill="#3d2a30"/>
+  <circle cx="304" cy="112" r="18" fill="#3d2a30"/>
+  <circle cx="352" cy="112" r="18" fill="#3d2a30"/>
+  <circle cx="400" cy="112" r="18" fill="#ff5268"/>
+  <circle cx="112" cy="160" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="160" r="18" fill="#3d2a30"/>
+  <circle cx="208" cy="160" r="18" fill="#3d2a30"/>
+  <circle cx="256" cy="160" r="18" fill="#3d2a30"/>
+  <circle cx="304" cy="160" r="18" fill="#3d2a30"/>
+  <circle cx="352" cy="160" r="18" fill="#3d2a30"/>
+  <circle cx="400" cy="160" r="18" fill="#ff5268"/>
+  <circle cx="112" cy="208" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="208" r="18" fill="#3d2a30"/>
+  <circle cx="208" cy="208" r="18" fill="#3d2a30"/>
+  <circle cx="256" cy="208" r="18" fill="#3d2a30"/>
+  <circle cx="304" cy="208" r="18" fill="#3d2a30"/>
+  <circle cx="352" cy="208" r="18" fill="#3d2a30"/>
+  <circle cx="400" cy="208" r="18" fill="#ff5268"/>
+  <circle cx="112" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="208" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="256" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="304" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="352" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="400" cy="256" r="18" fill="#ff5268"/>
+  <circle cx="112" cy="304" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="304" r="18" fill="#3d2a30"/>
+  <circle cx="208" cy="304" r="18" fill="#3d2a30"/>
+  <circle cx="256" cy="304" r="18" fill="#3d2a30"/>
+  <circle cx="304" cy="304" r="18" fill="#3d2a30"/>
+  <circle cx="352" cy="304" r="18" fill="#3d2a30"/>
+  <circle cx="400" cy="304" r="18" fill="#ff5268"/>
+  <circle cx="112" cy="352" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="352" r="18" fill="#3d2a30"/>
+  <circle cx="208" cy="352" r="18" fill="#3d2a30"/>
+  <circle cx="256" cy="352" r="18" fill="#3d2a30"/>
+  <circle cx="304" cy="352" r="18" fill="#3d2a30"/>
+  <circle cx="352" cy="352" r="18" fill="#3d2a30"/>
+  <circle cx="400" cy="352" r="18" fill="#ff5268"/>
+  <circle cx="112" cy="400" r="18" fill="#ff5268"/>
+  <circle cx="160" cy="400" r="18" fill="#3d2a30"/>
+  <circle cx="208" cy="400" r="18" fill="#3d2a30"/>
+  <circle cx="256" cy="400" r="18" fill="#3d2a30"/>
+  <circle cx="304" cy="400" r="18" fill="#3d2a30"/>
+  <circle cx="352" cy="400" r="18" fill="#3d2a30"/>
+  <circle cx="400" cy="400" r="18" fill="#ff5268"/>
 </svg>
