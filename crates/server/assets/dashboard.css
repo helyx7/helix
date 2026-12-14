@@ -86,6 +86,7 @@
   --radius: 8px;
   --radius-lg: 20px;
   --radius-pill: 999px;
+  /* WP-C: radius scale is 6 / 8 / 20 / pill. Controls use --radius-sm, panels and cards --radius, dialogs --radius-lg. */
 
   /* Type — fluid, readable from phone to 4K */
   --font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
@@ -102,8 +103,12 @@
 
   /* Lines and depth */
   --hairline: 1px;
-  --shadow: 0 16px 38px rgba(0, 0, 0, .32);
-  --shadow-sm: 0 4px 14px rgba(0, 0, 0, .22);
+  /* Elevation: three steps. --elev-1 small lift (overview strip, active row), --elev-2 floating (menus, toast, lifted panels), --elev-3 dialog. */
+  --elev-1: 0 4px 14px rgba(0, 0, 0, .22);
+  --elev-2: 0 16px 38px rgba(0, 0, 0, .32);
+  --elev-3: 0 24px 60px rgba(0, 0, 0, .5);
+  --shadow: var(--elev-2);
+  --shadow-sm: var(--elev-1);
   --ease: cubic-bezier(.2, .7, .2, 1);
   --dur: .16s;
 
@@ -977,7 +982,7 @@ dialog {
   border-radius: var(--radius-lg);
   background: var(--dialog-bg);
   color: var(--text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+  box-shadow: var(--elev-3);
 }
 dialog:not([open]) { display: none !important; }
 dialog[open] { animation: dialog-in .2s var(--ease) both; }
@@ -1026,7 +1031,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
   border-radius: var(--radius);
   background: #351820;
   color: var(--accent-text);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, .4);
+  box-shadow: var(--elev-2);
   font-size: var(--fs-sm);
   opacity: 0;
   pointer-events: none;
