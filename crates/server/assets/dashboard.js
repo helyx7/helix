@@ -544,8 +544,8 @@
       if (startY === null) return;
       const dx = event.touches[0].clientX - startX;
       const dy = event.touches[0].clientY - startY;
-      // Abandon on a sideways or upward gesture, or once the page has scrolled.
-      if (main.scrollTop > 0 || dy <= 0 || Math.abs(dx) > dy) {
+      // Abandon on a sideways or upward gesture, or once the page has scrolled. Pull only when down beats sideways.
+      if (main.scrollTop > 0 || dy <= 0 || Math.abs(dx) >= dy) {
         startY = null;
         show(0);
         return;
@@ -2652,11 +2652,10 @@
   function bindAgendaSwipe(page) {
     const agenda = page.querySelector(".agenda");
     if (!agenda || !window.matchMedia("(max-width: 800px)").matches) return;
-    if (document.documentElement.classList.contains("reduce-motion") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let start = null;
     agenda.addEventListener("touchstart", (event) => {
       const touch = event.touches.length === 1 ? event.touches[0] : null;
-      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .doc-sheet-wrap, pre") ? { x: touch.clientX, y: touch.clientY } : null;
+      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre") ? { x: touch.clientX, y: touch.clientY } : null;
     }, { passive: true });
     agenda.addEventListener("touchcancel", () => { start = null; }, { passive: true });
     agenda.addEventListener("touchend", (event) => {
