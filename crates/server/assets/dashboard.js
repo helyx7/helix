@@ -801,6 +801,21 @@
     return '<span class="tag">À faire</span>';
   }
 
+  // Markdown from items and descriptions shows as plain text until it is opened; then the server renders it
+  // (same sanitizer as the notes preview). A description nobody opens costs no request.
+  async function hydrateMarkdown(root) {
+    for (const el of root.querySelectorAll("[data-md]")) {
+      el.removeAttribute("data-md");
+      try {
+        const { html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: el.textContent }) });
+        el.innerHTML = html;
+      } catch { /* keep the plain text */ }
+    }
+  }
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches?.("details.desc")) hydrateMarkdown(event.target);
+  }, true);
+
   // Description of a task or event. Blank runs are collapsed; long text is clamped to 2 lines behind a native
   // <details> until expanded. With no text, a quiet one-line fallback built from fields the row already has.
   // key ("task-3", "event-7") lets an opened description stay open across live refreshes.
@@ -809,7 +824,7 @@
     if (!value) return fallback ? `<p class="desc is-fallback">${esc(fallback)}</p>` : "";
     if (value.length <= 140 && !value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
     const preview = value.replace(/\s+/g, " ");
-    return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><p>${esc(value)}</p></details>`;
+    return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><div class="doc-rendered" data-md>${esc(value)}</div></details>`;
   }
 
   // Fallback for a task: only the category and due date the row already shows.
@@ -2858,7 +2873,7 @@
       dialog.innerHTML = `<div class="dialog-panel">
         <header class="dialog-head"><div><h2>${esc(item.title)}</h2><p>${esc(item.category || "À trier")} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""}</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="this.closest('dialog').close();this.closest('dialog').remove()">${icons.close}<span>Fermer</span></button></header>
         <div class="dialog-body">
-          <div class="prose">${esc(item.body_md || item.summary || "Pas de contenu détaillé.")}</div>
+          <div class="prose doc-rendered" data-md>${esc(item.body_md || item.summary || "Pas de contenu détaillé.")}</div>
           ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
           ${detail.documents?.length ? `<h3 class="panel-title">Documents</h3>${detail.documents.map((document) => `<p><a href="/api/documents/${Number(document.id)}/file" target="_blank" rel="noreferrer">${esc(document.title)}</a> · ${Math.round(document.size / 1024)} Ko</p>`).join("")}` : ""}
           ${detail.tasks?.length ? `<p class="panel-description">Une tâche est déjà liée à cet élément.</p>` : `<button class="btn btn-primary" type="button" onclick="HelixUI.createTaskFromItem(${Number(item.id)});this.closest('dialog').close();this.closest('dialog').remove()">${icons.add}<span>Créer une tâche depuis cet élément</span></button>`}
@@ -2867,6 +2882,7 @@
         </div>
       </div>`;
       document.body.appendChild(dialog);
+      hydrateMarkdown(dialog);
       dialog.addEventListener("click", (event) => {
         if (event.target === dialog) {
           dialog.close();
@@ -3114,7 +3130,7 @@
     return `<article class="inbox-preview" data-preview="${Number(item.id)}">
       <header><h2 class="inbox-preview-title">${esc(item.title)}</h2>
         <p class="inbox-preview-meta">${esc(item.source_name || "Autres")} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""} · ${esc(formatDate(item.fetched_at))}${item.due_at ? ` · échéance ${esc(formatDate(item.due_at))}` : ""}</p></header>
-      <div class="prose inbox-preview-body">${esc(body)}</div>
+      <div class="prose doc-rendered inbox-preview-body" data-md>${esc(body)}</div>
       ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
       ${sheet ? `<div class="inbox-actions is-sheet" data-id="${Number(item.id)}">
         ${unread ? '<button class="btn" type="button" data-act="read">Lu</button>' : ""}
@@ -3177,7 +3193,7 @@
       document.getElementById("inboxSel").textContent = n ? plural(n, "choisi") : "Tout choisir";
       document.getElementById("inboxAll").checked = n === inbox.items.length;
       const item = find(inbox.active);
-      if (inboxWide()) side.innerHTML = item ? inboxPreview(item) : '<p class="panel-description">Choisis un élément pour le lire.</p>';
+      if (inboxWide()) { side.innerHTML = item ? inboxPreview(item) : '<p class="panel-description">Choisis un élément pour le lire.</p>'; hydrateMarkdown(side); }
       inbox.index = Math.max(0, inbox.items.findIndex((i) => i.id === inbox.active));
     };
     const openSheet = (item) => {
@@ -3188,6 +3204,7 @@
       dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item, true)}</div>
         <div class="inbox-sheet-foot"><button class="btn btn-quiet" type="button" data-close>Fermer</button></div></div>`;
       document.body.appendChild(dialog);
+      hydrateMarkdown(dialog);
       dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
       dialog.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
         const id = Number(b.closest("[data-id]").dataset.id);
@@ -3238,7 +3255,7 @@
       document.querySelectorAll(".inbox-row").forEach((r) => r.setAttribute("aria-current", String(Number(r.dataset.id) === inbox.active)));
       document.querySelector(`.inbox-row[data-id="${inbox.active}"]`)?.scrollIntoView({ block: "nearest" });
       const side = document.getElementById("inboxSide");
-      if (side && inboxWide()) side.innerHTML = inboxPreview(inbox.items[next]);
+      if (side && inboxWide()) { side.innerHTML = inboxPreview(inbox.items[next]); hydrateMarkdown(side); }
       inbox.index = next;
     } else if (event.key === "x") {
       if (inbox.active == null) return false;
@@ -3569,7 +3586,7 @@
 
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "write" };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "preview" };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
@@ -3751,9 +3768,9 @@
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${esc(note.title)}" placeholder="Titre de la note">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
       <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="Étiquettes, séparées par des virgules">
-      <div class="note-tabs" role="tablist" aria-label="Écrire ou aperçu">
-        <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">Écrire</button>
-        <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">Aperçu</button>
+      <div class="note-tabs" role="tablist" aria-label="Lire ou modifier">
+        <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">Lire</button>
+        <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">Modifier</button>
       </div>
       <div class="note-panes" data-tab="${notesUI.tab}">
         <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="Contenu en Markdown" placeholder="Écris en Markdown. [[Titre]] relie une autre note.">${esc(note.body_md)}</textarea>
@@ -3873,7 +3890,7 @@
     if (notesUI.active != null) await open(notesUI.active); else main.innerHTML = noteEditorHtml(null);
     list.addEventListener("click", (event) => {
       const row = event.target.closest(".note-row");
-      if (row) open(Number(row.dataset.id));
+      if (row) { notesUI.tab = "preview"; open(Number(row.dataset.id)); }
     });
     document.getElementById("noteTagFilters").addEventListener("click", async (event) => {
       const button = event.target.closest("[data-tag]");
@@ -3894,6 +3911,7 @@
         notesUI.q = ""; notesUI.tag = "";
         document.getElementById("noteSearch").value = "";
         await reload();
+        notesUI.tab = "write";
         await open(note.id);
         document.getElementById("noteTitle")?.focus();
       } catch (failure) { toast(failure.message); }
