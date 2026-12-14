@@ -109,7 +109,7 @@ helix user list
 helix source list
 helix source remove 2        # supprime la source et ses éléments importés
 helix source kinds          # types de sources supportés
-helix source add-ics "Moodle 1251" "https://…/calendar.ics" --category École
+helix source add-ics "Moodle école" "https://…/calendar.ics" --category École
 helix sync [--source ID] [--quiet]
 helix notify test            # notification de test (ntfy + bureau)
 helix notify digest          # envoie le résumé du jour maintenant
