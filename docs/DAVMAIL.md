@@ -16,10 +16,18 @@ Les fichiers prêts à l'emploi :
 
 Tout se fait sur le CT 101, en tant que `root`.
 
-1. **Installer DavMail 7.1.0** (Java 8 ou plus récent requis) depuis
-   <https://sourceforge.net/projects/davmail/files/davmail/7.1.0/>.
-   Le binaire attendu est `/usr/bin/davmail`. Adapte le chemin dans
-   `davmail.service` si l'installation est ailleurs.
+1. **Installer DavMail 7.1.0** (Java 8 ou plus récent requis) :
+   ```bash
+   apt install default-jre-headless
+   install -d /opt/davmail
+   # Zip « release » (pas « trunk ») de https://sourceforge.net/projects/davmail/files/davmail/7.1.0/
+   cd /opt/davmail && unzip davmail-7.1.0-*.zip    # ou : apt install unzip
+   chmod +x /opt/davmail/davmail
+   ln -sf /opt/davmail/davmail /usr/local/bin/davmail
+   command -v davmail                              # doit afficher /usr/local/bin/davmail
+   ```
+   Alternative : paquet Debian `davmail`, si sa version est 7.1+ ; alors
+   remplace `/usr/local/bin/davmail` par `command -v davmail` (service, étape 3).
 
 2. **Copier la configuration** et la fermer aux autres :
    ```bash
@@ -31,7 +39,9 @@ Tout se fait sur le CT 101, en tant que `root`.
 
 3. **Obtenir le jeton Microsoft** (une seule fois). Lance DavMail à la main :
    ```bash
-   sudo -u helix /usr/bin/davmail /srv/helix/davmail/davmail.properties
+   sudo -u helix env HOME=/srv/helix/davmail \
+     JAVA_TOOL_OPTIONS=-Djava.util.prefs.userRoot=/srv/helix/davmail/.java \
+     /usr/local/bin/davmail /srv/helix/davmail/davmail.properties
    ```
    Le journal `/srv/helix/davmail/davmail.log` affiche une URL et un code
    (mode `O365DeviceCode`). Valide-les dans le navigateur de ton PC ou de ton

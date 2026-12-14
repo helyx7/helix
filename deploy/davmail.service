@@ -7,7 +7,10 @@ Wants=network-online.target
 [Service]
 User=helix
 # Config : /srv/helix/davmail/davmail.properties (voir davmail.properties.example)
-ExecStart=/usr/bin/davmail /srv/helix/davmail/davmail.properties
+# DavMail 7.1.0 installé à la main (voir docs/DAVMAIL.md, étape 1)
+Environment=HOME=/srv/helix/davmail
+Environment=JAVA_TOOL_OPTIONS=-Djava.util.prefs.userRoot=/srv/helix/davmail/.java
+ExecStart=/usr/local/bin/davmail /srv/helix/davmail/davmail.properties
 Restart=on-failure
 # Durcissement léger : DavMail n'écrit que dans son dossier (config, jeton, log)
 NoNewPrivileges=true

@@ -24,7 +24,7 @@ else
 fi
 
 echo "2/3 Connexion IMAP (curl demande le mot de passe) :"
-if curl -sS --user "$addr" imap://127.0.0.1:1143/; then
+if curl -sS --max-time 30 --user "$addr" imap://127.0.0.1:1143/; then
   echo "    OK : liste des dossiers ci-dessus"
 else
   echo "    NON : connexion IMAP refusée (mot de passe DavMail ou jeton)."
@@ -32,9 +32,9 @@ else
 fi
 
 echo "3/3 CalDAV sur http://127.0.0.1:1080/users/<adresse>/ :"
-code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:1080/users/$addr/" || true)"
+code="$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "http://127.0.0.1:1080/users/$addr/" || true)"
 if [[ -n "$code" && "$code" != "000" ]]; then
-  echo "    OK : réponse HTTP $code"
+  echo "    port 1080 répond (HTTP $code)"
 else
   echo "    NON : pas de réponse sur le port 1080."
   fail=1
