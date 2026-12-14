@@ -178,10 +178,20 @@
     return `${n} ${n <= 1 ? singular : pluralForm}`;
   }
 
-  // Skeleton only when a view opens; background refreshes re-render in place.
+  // Skeleton only when a view opens, and only if loading takes over 200 ms: a fast render never flashes it.
+  // The timer checks the page is still empty, so a view that rendered first is never overwritten.
+  // Background refreshes re-render in place.
+  let skeletonTimer = null;
   function showSkeleton(page, label) {
     if (state.quietRefresh) return;
-    page.innerHTML = `<div class="skeleton" aria-label="${label}"></div>`;
+    clearTimeout(skeletonTimer);
+    page.innerHTML = "";
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null;
+      if (page.isConnected && !page.childElementCount) {
+        page.innerHTML = `<div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span></div>`;
+      }
+    }, 200);
   }
 
   const TEXT_FIELDS = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select';
@@ -444,7 +454,7 @@
             <span><strong>Serveur inaccessible.</strong> Vérifie Tailscale ou l’ordinateur qui héberge Helix.</span>
             <button class="btn btn-small" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
           </div>
-          <div class="page-main"><div class="page-view" id="pageView"><div class="skeleton" aria-label="Chargement de Helix"></div></div></div>
+          <div class="page-main"><div class="page-view" id="pageView"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helix…</span></div></div></div>
         </main>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
@@ -649,7 +659,11 @@
         renderError(failure);
       }
     } finally {
-      if (seq === state.refreshSeq) state.quietRefresh = false;
+      if (seq === state.refreshSeq) {
+        state.quietRefresh = false;
+        clearTimeout(skeletonTimer);
+        skeletonTimer = null;
+      }
     }
   }
 
@@ -4710,7 +4724,7 @@
       </section>`;
       return;
     }
-    page.innerHTML = `<div class="error-state"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelixUI.refresh()">Réessayer</button></div>`;
+    page.innerHTML = `<div class="error-state" role="alert"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelixUI.refresh()">Réessayer</button></div>`;
   }
 
   // Deep links from ntfy: /?task=<id> highlights a task on Today, /?view=<name> opens a view.
