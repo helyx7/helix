@@ -6,18 +6,18 @@ Helix tourne aujourd'hui sur un **hôte Proxmox VE**, pas sur un Raspberry Pi :
 
 | Élément | Valeur |
 |---|---|
-| Machine | portable HP ZBook Power 15.6" G8, allumé 24/7, couvercle fermé, sur secteur |
-| CPU / RAM | Intel Core i7-11850H (8 cœurs / 16 threads), 32 Go |
-| Disque | NVMe Samsung 512 Go, ext4 + LVM-thin |
-| Hyperviseur | Proxmox VE 9.3 (Debian 13 « trixie »), hôte `pve` |
-| Conteneur | CT 101 `helix` : LXC Debian 13 non privilégié, 4 cœurs, 4 Go RAM + 1 Go swap, 16 Go |
+| Machine | un portable, allumé 24/7, couvercle fermé, sur secteur |
+| CPU / RAM | 8 cœurs, 32 Go |
+| Disque | NVMe, ext4 + LVM-thin |
+| Hyperviseur | Proxmox VE, hôte `<hôte>` |
+| Conteneur | CT `<CT>` `helix` : LXC Debian 13 non privilégié, 4 cœurs, 4 Go RAM + 1 Go swap, 16 Go |
 | Helix | `./scripts/install.sh system` : `/usr/local/bin/helix`, `helix.service`, `/srv/helix` |
 | Accès | HTTPS par `tailscale serve` sur l'hôte (voir `docs/REMOTE-ACCESS.md`) |
 
 Pourquoi : le portable était déjà là, il a beaucoup plus de RAM et un vrai SSD
 (pas de microSD qui s'use), et Proxmox permet des snapshots avant chaque mise à
-jour (`pct snapshot 101 <nom>`). La doc de l'hôte est dans le dépôt
-`helyx7/proxmox-homelab`.
+jour (`pct snapshot <CT> <nom>`). La doc de l'hôte est dans le dépôt
+privé du serveur.
 
 Le plan Raspberry Pi ci-dessous reste valable comme historique et comme
 alternative basse consommation.
@@ -86,7 +86,7 @@ Sans le hub et l'alim de secours : ~251.–.
    disque en permanence et finit par le tuer.
 4. Monter avec `noatime`, et `commit=60` sur la racine pour épargner la SD.
 5. Sauvegarde : `sqlite3 helix.db ".backup"` quotidien + copie chiffrée hors
-   site (Borg vers Infomaniak kDrive ou un disque au travail). Un RAID ne
+   site (Borg vers un stockage distant chiffré ou un disque hors site). Un RAID ne
    remplace pas une sauvegarde.
 
 Le disque Seagate Expansion est un 2,5" bus-powered : sur un Pi 4 il peut

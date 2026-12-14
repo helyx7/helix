@@ -1,9 +1,9 @@
 # ntfy — notifications Helix sur Android
 
-> **Depuis le 2026-12-01 : ntfy privé sur CT 101**, plus ntfy.sh. Serveur
-> `https://pve.<tailnet>.ts.net:8443` (tailnet seulement), sujet `helix`, accès refusé
+> **Depuis le 2026-12-01 : ntfy privé sur CT `<CT>`**, plus ntfy.sh. Serveur
+> `https://<machine>.<tailnet>.ts.net:8443` (tailnet seulement), sujet `helix`, accès refusé
 > sans compte. Helix publie sur `http://127.0.0.1:2586` avec le jeton de
-> `/srv/helix/secrets/ntfy.env`. Nouveau lecteur, sur CT 101 :
+> `/srv/helix/secrets/ntfy.env`. Nouveau lecteur, sur CT `<CT>` :
 > `ntfy user add NOM && ntfy access NOM helix read-only`. Dans l'application Android :
 > ajouter l'utilisateur pour ce serveur, s'abonner à `helix`, activer la livraison
 > instantanée, garder Tailscale actif. La suite décrit l'ancienne installation ntfy.sh.
@@ -27,18 +27,18 @@ ces actions. `helix doctor` le signale. Il faut donc :
    Le mot de passe est uniquement pour toi : **ne le donne à personne, ne le
    mets pas dans le repo**.
 2. Dans le compte, section **Access tokens** → **Create token**.
-   Donne un libellé : `helix-ct101`. Copie le jeton (`tk_…`) : il n'est
+   Donne un libellé : `helix-<CT>`. Copie le jeton (`tk_…`) : il n'est
    affiché qu'une fois.
 3. Dans la section des droits du sujet, réserve le sujet à ton compte
    (lecture + écriture) pour `helix-…` (le sujet de `config.toml`).
 
-## 3. Installer le jeton sur le serveur (CT 101)
+## 3. Installer le jeton sur le serveur (CT `<CT>`)
 
 Le jeton n'est **jamais** écrit dans `config.toml` ni dans Git. Il est placé
 dans un fichier `chmod 640` lu par systemd.
 
 ```bash
-pct enter 101                    # depuis l'hôte pve
+pct enter <CT>                    # depuis l'hôte `<hôte>`
 cd /root/helix && git pull       # récupère scripts/ntfy-token.sh
 ./scripts/ntfy-token.sh set      # saisie masquée du jeton, puis test
 ./scripts/ntfy-token.sh status   # « jeton présent » (sans l'afficher)
@@ -56,7 +56,7 @@ Redémarre le service après la première installation : `./scripts/install.sh s
 4. Teste depuis le serveur :
 
 ```bash
-pct exec 101 -- runuser -u helix -- env HELIX_CONFIG=/srv/helix/config.toml \
+pct exec <CT> -- runuser -u helix -- env HELIX_CONFIG=/srv/helix/config.toml \
   HELIX_DATA_DIR=/srv/helix/data /usr/local/bin/helix notify test
 ```
 
@@ -64,7 +64,7 @@ Si rien n'arrive : vérifie le sujet, l'abonnement et les droits du sujet.
 
 ## 5. Gérer le jeton au quotidien
 
-| Action | Commande (sur CT 101) |
+| Action | Commande (sur CT `<CT>`) |
 |---|---|
 | voir s'il est installé | `./scripts/ntfy-token.sh status` |
 | changer le jeton | `./scripts/ntfy-token.sh set` (ancien jeton remplacé) |
@@ -72,7 +72,7 @@ Si rien n'arrive : vérifie le sujet, l'abonnement et les droits du sujet.
 | tester | `helix notify test` (commande ci-dessus) |
 
 **Révocation complète** : sur ntfy.sh → compte → **Access tokens** → supprimer
-`helix-ct101`, puis `./scripts/ntfy-token.sh revoke` sur le serveur.
+`helix-<CT>`, puis `./scripts/ntfy-token.sh revoke` sur le serveur.
 
 **Perte ou fuite du jeton** : révoque-le sur ntfy.sh, crée-en un nouveau, puis
 `set`. L'ancien jeton ne fonctionne plus une fois révoqué.

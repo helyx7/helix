@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mise à jour automatique du serveur (root, CT 101) : installe le dernier tag v*
+# Mise à jour automatique du serveur (root, CT `<CT>`) : installe le dernier tag v*
 # signé par une clé de /etc/helix/allowed_signers, et revient à l'ancienne
 # version si le service ne répond plus. Rien n'est compilé ni exécuté avant que
 # la signature soit vérifiée. Installé hors du dépôt (/usr/local/lib/helix/).

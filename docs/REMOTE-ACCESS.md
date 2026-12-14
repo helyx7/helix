@@ -2,7 +2,7 @@
 
 ## Configuration actuelle (Proxmox)
 
-Helix tourne dans le conteneur LXC CT 101 sur un hôte Proxmox VE
+Helix tourne dans le conteneur LXC `<CT>` sur un hôte Proxmox VE
 (voir `docs/HARDWARE.md`). L'accès distant passe **uniquement par Tailscale**,
 installé **sur l'hôte Proxmox**, pas dans le conteneur. **Pas de WireGuard
 pour l'instant.**
@@ -10,11 +10,11 @@ pour l'instant.**
 Sur l'hôte Proxmox (une fois Tailscale connecté au tailnet) :
 
 ```bash
-tailscale serve --bg --https=443 http://<IP du CT>:8787   # ex. 192.0.2.x
+tailscale serve --bg --https=443 http://<IP du conteneur>:8787
 tailscale serve status
 ```
 
-- URL : `https://pve.<tailnet>.ts.net` (nom MagicDNS de l'hôte `pve`),
+- URL : `https://<machine>.<tailnet>.ts.net` (nom MagicDNS de l'hôte `<hôte>`),
   certificat valide, visible **sur le tailnet uniquement** (pas de Funnel).
 - Dans le CT, `/srv/helix/config.toml` :
 
@@ -22,15 +22,15 @@ tailscale serve status
   [server]
   bind = "0.0.0.0"                          # l'hôte joint le CT par le LAN
   port = 8787
-  base_url = "https://pve.<tailnet>.ts.net"
+  base_url = "https://<machine>.<tailnet>.ts.net"
   secure_cookies = true
   ```
 
   puis `systemctl restart helix`.
 - Conséquence de `bind = "0.0.0.0"` : le port 8787 est joignable en HTTP sur
-  le LAN (`http://<IP du CT>:8787`). Ne jamais le rediriger depuis le routeur.
+  le LAN (`http://<IP du conteneur>:8787`). Ne jamais le rediriger depuis le routeur.
 - Le téléphone et le PC rejoignent le même tailnet, puis ouvrent
-  `https://pve.<tailnet>.ts.net` (installation de la PWA).
+  `https://<machine>.<tailnet>.ts.net` (installation de la PWA).
 - `scripts/tailscale-account.sh` suppose Tailscale et Helix sur la même machine
   (service utilisateur) : il ne s'applique pas tel quel à cette configuration.
   Changer de compte = `tailscale logout` / `tailscale up` sur l'hôte, relancer
@@ -113,8 +113,8 @@ maison (pas de « full tunnel » inutile).
 2. Rediriger **UDP 51820** vers cette IP.
 3. Vérifier depuis l'extérieur (`wg show` doit voir un handshake).
 
-Ton IPv4 publique est réelle (pas de CGNAT), donc ça marche. Elle peut changer :
-créer un nom DDNS (DuckDNS gratuit, ou Infomaniak si tu as un domaine) et mettre
+Il faut une IPv4 publique (pas de CGNAT). Elle peut changer :
+créer un nom DDNS (DuckDNS gratuit, ou un fournisseur DNS si tu as un domaine) et mettre
 ce nom dans `Endpoint`.
 
 ### Pare-feu du Pi
