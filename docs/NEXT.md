@@ -21,10 +21,10 @@ Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
 ## Still open: waiting on the owner
 - Server steps: #44 rewrite Git history and publish the first signed tag ·
   #45 re-clone the PC and the server afterwards · #46 regenerate the Moodle
-  export token · #48 grow the CT 101 disk
+  export token · #48 grow the CT `<CT>` disk
 - #38 off-site backup: PR #61 (vault + documents included, USB drop-in) —
   merge, deploy on `<CT>`, then the vault lands in the next off-site copy
-- Older server items: #2 checklist (CT 101) · #3 ntfy account + Android ·
+- Older server items: #2 checklist (CT `<CT>`) · #3 ntfy account + Android ·
   #4 Moodle ICS · #5 Microsoft Graph (employer approval) ·
   #13 PC notes/documents copied to the server · #14 off-disk backup, update alerts, ports
 - Token migration on the server (see `docs/SERVER.md`):

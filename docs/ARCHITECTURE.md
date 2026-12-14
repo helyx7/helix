@@ -6,7 +6,7 @@ Un seul utilisateur, plusieurs sources, un seul endroit pour tout retrouver.
 Contraintes qui expliquent la plupart des choix :
 
 - **Auto-hébergé** : aujourd'hui dans un conteneur LXC sur Proxmox VE (plan
-  initial : Raspberry Pi 4 8 Go), connexion ISP avec IPv4 publique.
+  initial : Raspberry Pi 4 8 Go), connexion domestique classique.
 - **Rust au maximum**, interface web légère, installable en PWA sur Android et
   iOS.
 - **Hors ligne d'abord** : la base et les fichiers vivent à la maison.

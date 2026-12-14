@@ -33,10 +33,10 @@ contenu, sans défilement global de la page.
 ./scripts/install.sh system   # serveur (Proxmox LXC, Pi) : service système (sudo)
 ```
 
-Déploiement actuel : conteneur LXC Debian 13 (CT 101) sur un hôte Proxmox VE,
+Déploiement actuel : conteneur LXC Debian 13 (CT `<CT>`) sur un hôte Proxmox VE,
 installé avec `./scripts/install.sh system` (binaire `/usr/local/bin/helix`,
 service `helix.service`, données + config dans `/srv/helix`). HTTPS par
-`tailscale serve` sur l'hôte Proxmox : `https://pve.<tailnet>.ts.net`
+`tailscale serve` sur l'hôte Proxmox : `https://<machine>.<tailnet>.ts.net`
 (tailnet uniquement). Détails : `docs/HARDWARE.md`, `docs/REMOTE-ACCESS.md`
 et `MAP.md` (section « Live deployment »).
 
@@ -109,7 +109,7 @@ helix user list
 helix source list
 helix source remove 2        # supprime la source et ses éléments importés
 helix source kinds          # types de sources supportés
-helix source add-ics "Moodle 1251" "https://…/calendar.ics" --category École
+helix source add-ics "Moodle école" "https://…/calendar.ics" --category École
 helix sync [--source ID] [--quiet]
 helix notify test            # notification de test (ntfy + bureau)
 helix notify digest          # envoie le résumé du jour maintenant

@@ -361,7 +361,7 @@ mod tests {
             "https://api.localhost/x.ics",
             "https://nas.lan/x.ics",
             "https://printer.local/x.ics",
-            "https://pve.home.arpa/x.ics",
+            "https://srv.home.arpa/x.ics",
             "https://svc.internal/x.ics",
             "https://router/x.ics",
         ] {

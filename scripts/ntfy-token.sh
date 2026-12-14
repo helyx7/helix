@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gère le jeton ntfy de Helix. À lancer DANS le conteneur CT 101 (root).
+# Gère le jeton ntfy de Helix. À lancer DANS le conteneur CT `<CT>` (root).
 #   ./scripts/ntfy-token.sh set      # saisie masquée du jeton, redémarrage, test
 #   ./scripts/ntfy-token.sh migrate  # sort le jeton de config.toml vers secrets/ntfy.env
 #   ./scripts/ntfy-token.sh status   # indique si un jeton est présent (sans l'afficher)

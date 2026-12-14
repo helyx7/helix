@@ -1,21 +1,21 @@
-# Helix — serveur unique (Proxmox CT 101)
+# Helix — serveur unique (Proxmox, CT `<CT>`)
 
-Helix tourne **uniquement** sur le conteneur LXC 101 `helix` du serveur Proxmox
-(`192.0.2.x`, repo `helyx7/proxmox-homelab`). Le PC portable ne fait **plus**
+Helix tourne **uniquement** sur le conteneur LXC `<CT>` `helix` du serveur Proxmox
+(dépôt privé du serveur). Le PC portable ne fait **plus**
 tourner Helix : pas de service, pas de synchro, pas de base locale active.
 
 ## Qui fait quoi
 
 | Élément | Où | Rôle |
 |---|---|---|
-| Base SQLite, blobs, config | CT 101 : `/srv/helix` | source de vérité |
-| Service `helix.service` | CT 101 (système) | serveur web, synchro, rappels |
-| Synchro ICS (Outlook, Moodle) | CT 101 | tourne sur le serveur, jamais sur le PC |
-| Notifications ntfy | CT 101 → ntfy.sh → téléphone | voir [NTFY.md](NTFY.md) |
-| Accès HTTPS | `tailscale serve` sur l'hôte `pve` → `192.0.2.x:8787` | URL unique : `https://pve.<tailnet>.ts.net` |
+| Base SQLite, blobs, config | CT `<CT>` : `/srv/helix` | source de vérité |
+| Service `helix.service` | CT `<CT>` (système) | serveur web, synchro, rappels |
+| Synchro ICS (Outlook, Moodle) | CT `<CT>` | tourne sur le serveur, jamais sur le PC |
+| Notifications ntfy | CT `<CT>` → ntfy.sh → téléphone | voir [NTFY.md](NTFY.md) |
+| Accès HTTPS | `tailscale serve` sur l'hôte `<hôte>` → `<IP du conteneur>:8787` | URL unique : `https://<machine>.<tailnet>.ts.net` |
 | Appareils (PC, téléphone) | navigateur / PWA | **clients seulement**, aucune donnée stockée |
 
-Le PC et le téléphone ouvrent `https://pve.<tailnet>.ts.net`. Quand le PC est
+Le PC et le téléphone ouvrent `https://<machine>.<tailnet>.ts.net`. Quand le PC est
 éteint, les autres appareils fonctionnent quand même, tant que le serveur est
 allumé et connecté à Tailscale.
 
@@ -60,7 +60,7 @@ Le service charge les deux fichiers (`EnvironmentFile`), et les commandes lancé
 main (`helix doctor`, `helix connect`) les lisent aussi. Le service ne les écrit jamais :
 seuls les scripts, lancés en root, le font. Aucune valeur n'est affichée.
 
-À faire une fois, dans le CT 101 (`pct enter 101` depuis Proxmox), en root :
+À faire une fois, dans le CT `<CT>` (`pct enter <CT>` depuis Proxmox), en root :
 
 ```bash
 cd /root/helix               # le dépôt cloné sur le CT
@@ -100,13 +100,13 @@ Les sauvegardes locales (`backup.sh`) copient `config.toml` mais pas `secrets/`.
 hors site (`offsite.sh`, root, chiffrée par restic) inclut `secrets/`. Garde quand même une
 copie des deux fichiers `.env` dans ton gestionnaire de mots de passe.
 
-## Configuration attendue sur CT 101 (`/srv/helix/config.toml`)
+## Configuration attendue sur CT `<CT>` (`/srv/helix/config.toml`)
 
 ```toml
 [server]
 bind = "0.0.0.0"
 port = 8787
-base_url = "https://pve.<tailnet>.ts.net"   # l'URL publiée par tailscale serve
+base_url = "https://<machine>.<tailnet>.ts.net"   # l'URL publiée par tailscale serve
 secure_cookies = true
 
 [sync]
@@ -151,7 +151,7 @@ runuser -u helix-build -- env HOME=/var/lib/helix-build CARGO_HOME=/var/lib/heli
 ```
 
 Root vérifie la signature du tag, copie le binaire compilé et le installe.
-Prérequis sur CT 101 : `fs.protected_hardlinks = 1` (sysctl, par exemple dans
+Prérequis sur le CT `<CT>` : `fs.protected_hardlinks = 1` (sysctl, par exemple dans
 `/etc/sysctl.d/90-helix.conf`). Sans lui, le compte de build pourrait lier un
 fichier lisible par root dans son dossier ; le script avertit si la valeur est 0.
 
@@ -161,9 +161,9 @@ Mise en place, une fois :
 # PC : clé SSH de signature (sans la clé privée sur le serveur)
 git config --global gpg.format ssh
 git config --global user.signingkey ~/.ssh/id_ed25519.pub
-# PC : copier la clé publique sur CT 101 (jamais la privée)
-scp ~/.ssh/id_ed25519.pub root@<IP CT 101>:/root/helix_deploy.pub
-# CT 101 (root) : la clé publique autorisée, hors du dépôt
+# PC : copier la clé publique sur CT `<CT>` (jamais la privée)
+scp ~/.ssh/id_ed25519.pub root@<IP du conteneur>:/root/helix_deploy.pub
+# CT `<CT>` (root) : la clé publique autorisée, hors du dépôt
 install -d -m755 /etc/helix
 echo "helix-deploy $(cat /root/helix_deploy.pub)" > /etc/helix/allowed_signers
 rm /root/helix_deploy.pub
@@ -186,8 +186,8 @@ disque : ne protège pas d'une panne). Si elle réussit, elle lance
 Les paquets Debian restent à mettre à jour à la main. Mise à jour manuelle :
 
 ```bash
-pct enter 101                                  # sur l'hôte pve
-pct snapshot 101 avant-maj                     # toujours avant une mise à jour
+pct enter <CT>                                  # sur l'hôte `<hôte>`
+pct snapshot <CT> avant-maj                     # toujours avant une mise à jour
 cd /root/helix && git pull && ./scripts/install.sh system
 systemctl restart helix
 helix doctor
@@ -212,8 +212,8 @@ le journal (il ne tombe pas en échec).
 
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
-| kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
-| Disque USB branché sur l'hôte Proxmox | `/mnt/usb/restic` | à monter dans le conteneur (point de montage) |
+| Stockage WebDAV | `rclone:<remote>:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
+| Disque USB branché sur l'hôte | `/mnt/usb/restic` | à monter dans le conteneur `<CT>` (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
 **Recommandé : dépôt en ajout seul (append-only).** Un dépôt où l'écrivain ne peut
@@ -224,7 +224,7 @@ mettre `HELIX_OFFSITE_PRUNE=no` dans `restic.env`, puis faire `restic forget --p
 depuis une autre machine, avec des identifiants séparés et qui ne sont pas sur le CT.
 Sans cette séparation, la rétention `forget --prune` du CT peut effacer les snapshots.
 
-### Mise en place (une fois, sur le CT 101, root)
+### Mise en place (une fois, sur le CT `<CT>`, root)
 
 Si la cible est le disque USB branché sur l'hôte Proxmox : le monter dans le CT
 (point de montage `mp0` sur `/mnt/usb` côté Proxmox), puis donner l'écriture au
@@ -307,7 +307,7 @@ rm -rf /var/tmp/helix-restore                              # 6. nettoyer
 ```
 
 Contrôle attendu : `helix doctor` sans `!` sur la base et les sources, puis
-`curl -fsS https://pve.<tailnet>.ts.net/healthz`. Après une restauration, les
+`curl -fsS https://<machine>.<tailnet>.ts.net/healthz`. Après une restauration, les
 sources ICS se resynchronisent d'elles-mêmes ; les tâches saisies depuis la
 dernière sauvegarde sont perdues (la sauvegarde est quotidienne).
 
@@ -315,9 +315,9 @@ dernière sauvegarde sont perdues (la sauvegarde est quotidienne).
 ## Vérifications
 
 ```bash
-curl -fsS https://pve.<tailnet>.ts.net/healthz      # {"ok":true,"service":"helix"}
-pct exec 101 -- systemctl is-active helix           # active
-pct exec 101 -- /usr/local/bin/helix doctor | tail -20
+curl -fsS https://<machine>.<tailnet>.ts.net/healthz      # {"ok":true,"service":"helix"}
+pct exec <CT> -- systemctl is-active helix           # active
+pct exec <CT> -- /usr/local/bin/helix doctor | tail -20
 ```
 
 ## Sources (état attendu)

@@ -58,7 +58,7 @@ database, one writer at a time.
 
 **Operations in the LXC**
 - A second service to install, patch, monitor and restart (`postgresql-17` on Debian 13).
-- Roughly 100 to 250 MB RAM at idle with a small config. CT 101 has 4 GB, so it fits,
+- Roughly 100 to 250 MB RAM at idle with a small config. CT `<CT>` has 4 GB, so it fits,
   but SQLite uses almost nothing.
 - Need a user, a password (a new secret), `pg_hba.conf`, and a localhost-only listener.
 - Start-up order: `helix.service` must wait for PostgreSQL.
@@ -147,7 +147,7 @@ Do it in small, safe steps, on a branch, with the SQLite version still deployed.
 5. **Tests on a real Postgres**: a service container in CI and `#[sqlx::test]` locally.
 6. **Write the SQLite-to-Postgres copy tool** (`helix db migrate`), run it on a copy of
    the real data and compare row counts and a few screens.
-7. **Update ops**: install Postgres in CT 101, `pg_dump` in `backup.sh`, restic of the
+7. **Update ops**: install Postgres in CT `<CT>`, `pg_dump` in `backup.sh`, restic of the
    dump, rewritten `self-update.sh` rollback, `helix doctor` checks.
-8. **Cut-over**: `pct snapshot 101 before-pg`, stop Helix, final copy, start on
-   Postgres, keep the old `helix.db` for 30 days. Rollback is `pct rollback 101`.
+8. **Cut-over**: `pct snapshot <CT> before-pg`, stop Helix, final copy, start on
+   Postgres, keep the old `helix.db` for 30 days. Rollback is `pct rollback <CT>`.
