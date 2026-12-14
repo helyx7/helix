@@ -262,11 +262,67 @@ Le token du calendrier est un secret de lecture : ne le partage pas.
 | Recevoir les rappels, écran verrouillé inclus | **app ntfy** | prêt ; active « Afficher sur l’écran verrouillé » |
 | Joindre le serveur hors de la maison | **app Tailscale** | prêt |
 | Terminal, diagnostic, SSH | **Termux** (optionnel) | prêt, non requis |
-| APK autonome dans le Play Store | TWA/Bubblewrap | pas encore |
+| APK autonome (wrapper TWA) | Bubblewrap | voir « APK (optionnel) » |
 
-Il n'y a **pas d'APK** pour l'instant : la PWA installée est l'application. Elle
-s'installe et s'épingle sans passer par un store. Son shell s'ouvre hors ligne; un
-APK (wrapper TWA) pourra être ajouté plus tard sans changer le backend.
+La PWA installée reste l'application de référence : elle s'installe et s'épingle
+sans store. Un APK (wrapper TWA, section « APK (optionnel) ») peut s'y ajouter sans
+changer le backend.
+
+## APK (optionnel) : wrapper TWA avec Bubblewrap
+
+Le wrapper ouvre la même adresse HTTPS en plein écran, dans Chrome. Les mises à jour
+de l'interface passent par le serveur : **pas de nouvel APK** pour un changement de
+page. Il faut reconstruire l'APK seulement si change l'icône, le nom, l'identifiant
+d'application (`packageId`) ou la clé de signature.
+
+### 1. Côté serveur : Digital Asset Links
+
+Dans `config.toml` (les valeurs réelles restent dans la config du serveur, jamais dans le dépôt) :
+
+```toml
+[android]
+package_name = "<identifiant-application>"          # ex. ch.exemple.app
+sha256_cert_fingerprints = ["<AA:BB:…, 32 paires hex>"]
+```
+
+Sans ces deux champs, `/.well-known/assetlinks.json` répond `[]`. Une empreinte mal
+formée est ignorée (un avertissement est écrit dans le journal, sans la valeur).
+
+### 2. Côté PC de build
+
+- JDK 17 : Bubblewrap ne télécharge pas un JDK binaire (il récupère les sources
+  OpenJDK). Installer un JDK 17 binaire (Temurin) dans un dossier utilisateur, puis
+  le déclarer : `bubblewrap updateConfig --jdkPath <dossier-jdk17>`.
+- Android SDK : `cmdline-tools` officiels, puis `platform-tools`, `platforms;android-34`,
+  `build-tools;34.0.0`. Les licences se acceptent une fois avec `sdkmanager --licenses`
+  (à faire par la personne qui possède le PC).
+- CLI : `npm i -g --prefix ~/.local @bubblewrap/cli`.
+- Dossier de travail **hors du dépôt**, par exemple `~/work/<nom>-apk/`.
+
+### 3. Clé de signature : ne jamais la commiter
+
+- Générer le keystore hors du dépôt, mode 600, mot de passe aléatoire dans un fichier
+  mode 600 (`~/.config/<nom>-apk/`). Ne jamais écrire le mot de passe dans une commande,
+  un historique shell, une note ou un message.
+- Ajouter `*.keystore`, `*.jks` et `twa-manifest.json` au `.gitignore` du dossier de
+  travail, jamais au dépôt.
+- Sauvegarder le keystore et son mot de passe hors du PC. Sans eux, l'APK installé ne
+  peut plus être mis à jour.
+- Seule l'empreinte SHA-256 est publique. La récupérer :
+  `keytool -list -v -keystore <keystore> -storepass:file <fichier-mot-de-passe> | grep SHA256`.
+
+### 4. Construire et installer
+
+1. Écrire `twa-manifest.json` (identifiant, URL `https://<hôte>/`, couleurs, icônes).
+2. `bubblewrap build` → `app-release-signed.apk`.
+3. Copier l'APK sur le téléphone (via Tailscale) et l'installer en autorisant la
+   source pour cette seule installation.
+4. Vérifier : pas de barre d'adresse (sinon l'assetlinks n'est pas vérifié ; l'app
+   marche quand même) et les rappels ntfy arrivent toujours.
+
+Limite connue : Chrome doit vérifier le domaine tailnet via `assetlinks.json`. Si la
+vérification échoue, l'APK affiche une barre d'adresse : garder la PWA installée comme
+solution de repli.
 
 ### Termux (optionnel)
 

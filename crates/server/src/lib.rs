@@ -233,6 +233,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/healthz", get(healthz))
         .route("/manifest.webmanifest", get(manifest))
+        .route("/.well-known/assetlinks.json", get(assetlinks))
         .route("/sw.js", get(service_worker))
         .route("/app.css", get(app_css))
         .route("/app.js", get(app_js))
@@ -406,6 +407,53 @@ async fn manifest() -> Response {
         include_str!("../assets/manifest.webmanifest"),
     )
         .into_response()
+}
+
+/// Digital Asset Links for the Android wrapper. Public on purpose: Android fetches it
+/// without a session. Empty or unset config answers `[]`.
+async fn assetlinks(State(state): State<AppState>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        assetlinks_json(&state.cfg.android).to_string(),
+    )
+        .into_response()
+}
+
+/// Builds the assetlinks document. Fingerprints that are not 32 hex pairs are dropped
+/// (logged, never echoed); if none is left the answer is `[]`, so a typo cannot publish
+/// a wrong certificate.
+fn assetlinks_json(android: &helvyx_core::config::AndroidConfig) -> Value {
+    let package = android.package_name.trim();
+    let fingerprints: Vec<String> = android
+        .sha256_cert_fingerprints
+        .iter()
+        .map(|f| f.trim().to_ascii_uppercase())
+        .filter(|f| {
+            let parts: Vec<&str> = f.split(':').collect();
+            let valid = parts.len() == 32
+                && parts
+                    .iter()
+                    .all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()));
+            if !valid {
+                tracing::warn!("[android] empreinte SHA-256 ignorée : format invalide");
+            }
+            valid
+        })
+        .collect();
+    if package.is_empty() || fingerprints.is_empty() {
+        return json!([]);
+    }
+    json!([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": package,
+            "sha256_cert_fingerprints": fingerprints,
+        }
+    }])
 }
 
 async fn service_worker() -> Response {

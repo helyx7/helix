@@ -19,6 +19,8 @@ pub struct Config {
     pub enrichment: EnrichmentConfig,
     pub update: UpdateConfig,
     pub cleanup: crate::cleanup::CleanupSettings,
+    /// Android app (TWA) that may open this hub full screen. Optional: empty = no assetlinks.
+    pub android: AndroidConfig,
     /// Where each secret was found at load time. Never written to config.toml.
     #[serde(skip)]
     pub secret_sources: SecretSources,
@@ -58,6 +60,17 @@ impl Default for UpdateConfig {
             status_file: PathBuf::from("/var/lib/helvyx-update/status.json"),
         }
     }
+}
+
+/// Digital Asset Links for the Android wrapper (TWA). Both fields empty = the
+/// `/.well-known/assetlinks.json` route answers `[]`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AndroidConfig {
+    /// Application id of the APK, for example `ch.helvyx.app`.
+    pub package_name: String,
+    /// SHA-256 fingerprints of the signing certificates, `AA:BB:…` (32 bytes).
+    pub sha256_cert_fingerprints: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
