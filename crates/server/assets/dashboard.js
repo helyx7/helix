@@ -1033,7 +1033,7 @@
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour", "today");
-    const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
+    const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents, stats] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
@@ -1041,6 +1041,7 @@
       optionalApi("/api/notifications?limit=20"),
       loadNotifyStatus(),
       optionalApi("/api/events/past"),
+      optionalApi("/api/stats"),
     ]);
     pruneCalendars(sources);
     const events = visibleEvents(allEvents);
@@ -1156,6 +1157,7 @@
 
         <aside class="today-secondary">
           ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
+          ${weekGraphPanel(stats?.days || [], now)}
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
@@ -1319,14 +1321,63 @@
     return relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, now);
   }
 
+  // hh:mm until the start, for the LED band. Null when there is no countdown to show.
+  function ledCountdown(event, now) {
+    if (event.all_day) return null;
+    const minutes = Math.round((new Date(occStart(event)) - now) / 60000);
+    if (minutes < 0) return null;
+    return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  }
+
+  // LED digits when numerals.js is loaded, plain text otherwise.
+  function ledHtml(text) {
+    return window.HelvyxNumerals ? window.HelvyxNumerals.ledDigits(text, { height: 32 }) : esc(text);
+  }
+
+  // Seven dot columns from /api/stats days: done (filled), late (red), planned (outlined). Cap 10 dots, then "+n".
+  function weekGraphPanel(days, now) {
+    const week = days.slice(-7);
+    if (!week.length) return "";
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const cap = 10;
+    const cols = week.map((day) => {
+      const done = Number(day.done) || 0;
+      const late = Number(day.late) || 0;
+      const planned = Math.max((Number(day.planned) || 0) - done - late, 0);
+      const dots = [
+        ...Array(done).fill('<span class="wg-dot done"></span>'),
+        ...Array(late).fill('<span class="wg-dot late"></span>'),
+        ...Array(planned).fill('<span class="wg-dot plan"></span>'),
+      ];
+      const shown = dots.slice(0, cap).join("");
+      const more = dots.length > cap ? `<span class="wg-more">+${dots.length - cap}</span>` : "";
+      const d = new Date(`${day.day}T12:00:00`);
+      const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(d).replace(".", "");
+      return `<div class="wg-col ${day.day === today ? "is-today" : ""}" title="${done} faites, ${planned} prévues, ${late} en retard">
+        <div class="wg-dots">${shown}${more}</div>
+        <div class="wg-label"><span class="wg-day">${esc(weekday)}</span><span class="wg-date">${d.getDate()}</span></div>
+      </div>`;
+    }).join("");
+    return `<section class="panel wg-panel" aria-labelledby="weekGraphHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="weekGraphHeading">7 derniers jours</h2><p class="panel-description">Faites et prévues par jour.</p></div></header>
+      <div class="wg-cols">${cols}</div>
+      <p class="wg-legend"><span><i class="wg-dot done"></i>faites</span><span><i class="wg-dot plan"></i>prévues</span><span><i class="wg-dot late"></i>en retard</span></p>
+    </section>`;
+  }
+
   function nextEventPanel(event, now) {
     if (!event) return "";
     const running = countdownText(event, now).startsWith("En cours");
+    const led = running ? null : ledCountdown(event, now);
+    const whenText = countdownText(event, now);
+    const when = led
+      ? `<span class="next-event-when next-event-led" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="0" data-led="1" aria-live="polite"><span class="visually-hidden">${esc(whenText)}</span>${ledHtml(led)}</span>`
+      : `<span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(whenText)}</span>`;
     // "Prochain cours" when the event looks like a class, otherwise "Prochain événement".
     const course = /\b(cours|course|class|lesson|module)\b/i.test(`${event.category || ""} ${event.title || ""}`);
     return `<section class="panel next-event ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
       <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : course ? "Prochain cours" : "Prochain événement"}</h2></div>
-        <span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(countdownText(event, now))}</span></header>
+        ${when}</header>
       <p class="next-event-title">${esc(event.title)}</p>
       ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
       <p class="next-event-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")} · ${event.all_day ? "toute la journée" : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`}</p>
@@ -1408,7 +1459,14 @@
       line.querySelector("span").textContent = timeLabel(now);
     });
     document.querySelectorAll("[data-countdown]").forEach((node) => {
-      node.textContent = countdownText({ occurrence_start: node.dataset.countdown, occurrence_end: node.dataset.countdownEnd || null, all_day: node.dataset.allDay === "1" }, now);
+      const event = { occurrence_start: node.dataset.countdown, occurrence_end: node.dataset.countdownEnd || null, all_day: node.dataset.allDay === "1" };
+      const text = countdownText(event, now);
+      if (!node.dataset.led) {
+        node.textContent = text;
+        return;
+      }
+      const led = ledCountdown(event, now);
+      node.innerHTML = led ? `<span class="visually-hidden">${esc(text)}</span>${ledHtml(led)}` : esc(text);
     });
   }
 

@@ -154,6 +154,26 @@
 .led polygon.on, .led rect.on { fill: var(--accent); }
 .led polygon.off { fill: var(--ledoff); }
 
+/* Today: LED countdown and 7-day dot graph (spec §5, §6). */
+.next-event-led { display: inline-flex; align-items: center; gap: 2px; padding: 4px 8px; border: 0; background: none; }
+.led svg { width: 20px; height: 32px; }
+@media (max-width: 800px) { .led svg { width: 15px; height: 24px; } }
+.led-colon { width: 12px; }
+.wg-cols { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); align-items: end; }
+.wg-col { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); min-width: 0; }
+.wg-dots { display: flex; flex-direction: column-reverse; align-items: center; gap: 4px; min-height: 120px; padding-bottom: 4px; border-bottom: 1px solid var(--line-strong); width: 100%; }
+.wg-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
+.wg-dot.plan { background: none; box-shadow: inset 0 0 0 1px #3a3a3a; }
+.wg-dot.late { background: var(--accent); }
+.wg-more { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); }
+.wg-label { display: grid; justify-items: center; gap: 2px; }
+.wg-day { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); text-transform: uppercase; }
+.wg-date { color: var(--text); font-size: var(--fs-md); font-weight: 650; font-variant-numeric: tabular-nums; }
+.wg-col.is-today .wg-day, .wg-col.is-today .wg-date { color: var(--accent); }
+.wg-legend { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); }
+.wg-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.wg-legend .wg-dot { width: 8px; height: 8px; }
+
 /* Sharp hairlines on HiDPI: half-pixel row separators stay crisp. */
 @media (min-resolution: 2dppx) {
   :root { --hairline: .5px; }
