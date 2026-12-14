@@ -1103,7 +1103,7 @@
     page.innerHTML = `
       <header class="today-intro">
         <div class="today-intro-copy">
-          <h1>Bonjour, ${esc(state.user?.username || "toi")}.</h1>
+          <h1>Bonjour ${esc(state.user?.username ? capitalize(state.user.username) : "toi")}</h1>
           <p><span class="today-date">${capitalize(formatDay(now))}</span> · Voici ce qui mérite ton attention.</p>
         </div>
         <div class="page-actions">
@@ -1113,13 +1113,13 @@
         </div>
       </header>
       <nav class="overview-strip ${decideTotal + dueToday.length + todayEvents.length === 0 ? "is-empty" : ""}" aria-label="Résumé du jour">
-        <button class="overview-cell ${decideTotal ? "is-danger" : ""}" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
+        <button class="overview-cell" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
           <span class="overview-label"><strong>À décider</strong><span>Dates passées</span></span>
           <span class="overview-value">${decideTotal}</span>
         </button>
-        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelvyxUI.openTasks('today')">
-          <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
-          <span class="overview-value">${dueToday.length}</span>
+        <button class="overview-cell" type="button" onclick="HelvyxUI.openTasks('today')">
+          <span class="overview-label"><strong>Faites</strong><span>Aujourd’hui</span></span>
+          <span class="overview-value">${doneCount}/${planned}</span>
         </button>
         <button class="overview-cell" type="button" onclick="HelvyxUI.navigate('calendar')">
           <span class="overview-label"><strong>Agenda</strong><span>Événements du jour</span></span>
@@ -1132,10 +1132,13 @@
         <div class="today-progress-track" role="progressbar" aria-label="Tâches faites aujourd’hui" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${doneCount}" aria-valuetext="${doneCount} sur ${planned} faites"><span style="width: ${Math.round((doneCount / planned) * 100)}%"></span></div>
       </div>` : ""}
 
+      ${nextEvent ? nextEventPanel(nextEvent, now, { band: true }) : ""}
+
       <div class="today-grid">
         <div class="today-primary">
-          ${nextEvent && isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
-          <section class="panel ${decideTotal ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
+          ${weekGraphPanel(stats?.days || [], now, "wg-mobile")}
+          ${towerPanel([...needsDecision, ...[...dueToday].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)), ...doneToday], now)}
+          <section class="panel is-clear decide-block" aria-labelledby="reviewHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des éléments dont la date est passée. Rien ne bloque l’écran.</p></div>
               <span class="panel-count ${decideTotal ? "is-danger" : ""}">${decideTotal}</span>
@@ -1144,8 +1147,6 @@
             ${pastEventsBlock(pastEvents)}
             ${decideTotal ? "" : `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}
           </section>
-
-          ${towerPanel([...needsDecision, ...[...dueToday].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)), ...doneToday], now)}
 
           ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
 
@@ -1159,8 +1160,7 @@
         </div>
 
         <aside class="today-secondary">
-          ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
-          ${weekGraphPanel(stats?.days || [], now)}
+          ${weekGraphPanel(stats?.days || [], now, "wg-desktop")}
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
@@ -1397,19 +1397,19 @@
   }
 
   // Seven dot columns from /api/stats days, today in red.
-  function weekGraphPanel(days, now) {
+  function weekGraphPanel(days, now, extraClass = "") {
     const week = days.slice(-7);
     if (!week.length) return "";
     const today = isoDay(now);
     const cols = week.map((day) => dayDotColumn(day, today)).join("");
-    return `<section class="panel wg-panel" aria-labelledby="weekGraphHeading">
+    return `<section class="panel wg-panel ${extraClass}" aria-labelledby="weekGraphHeading">
       <header class="panel-header"><div><h2 class="panel-title" id="weekGraphHeading">7 derniers jours</h2><p class="panel-description">Faites et prévues par jour.</p></div></header>
       <div class="wg-cols">${cols}</div>
       <p class="wg-legend"><span><i class="wg-dot done"></i>faites</span><span><i class="wg-dot plan"></i>prévues</span><span><i class="wg-dot late"></i>en retard</span></p>
     </section>`;
   }
 
-  function nextEventPanel(event, now) {
+  function nextEventPanel(event, now, { band = false } = {}) {
     if (!event) return "";
     const running = countdownText(event, now).startsWith("En cours");
     const led = running ? null : ledCountdown(event, now);
@@ -1419,7 +1419,7 @@
       : `<span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(whenText)}</span>`;
     // "Prochain cours" when the event looks like a class, otherwise "Prochain événement".
     const course = /\b(cours|course|class|lesson|module)\b/i.test(`${event.category || ""} ${event.title || ""}`);
-    return `<section class="panel next-event ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
+    return `<section class="panel next-event ${band ? "is-band" : ""} ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
       <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : course ? "Prochain cours" : "Prochain événement"}</h2></div>
         ${when}</header>
       <p class="next-event-title">${esc(event.title)}</p>
@@ -1727,7 +1727,7 @@
       state.taskFilter = filterForTask(focusTarget);
       state.taskMode = "list";
     }
-    const mode = state.taskMode || readPref("task-mode", window.matchMedia("(min-width: 1100px)").matches ? "board" : "list");
+    const mode = state.taskMode || readPref("task-mode", "list");
     state.taskMode = mode;
     const actions = `<div class="segmented" role="group" aria-label="Affichage">
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setTaskMode('list')">${icons.tasks}<span>Liste</span></button>
