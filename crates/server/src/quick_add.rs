@@ -11,7 +11,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc, Weekday};
 use chrono_tz::Tz;
-use helix_core::recurrence::to_utc;
+use helix_core::recurrence::{Freq, RecurFrom, Recurrence, to_utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -40,6 +40,8 @@ pub struct Quick {
     pub tags: Vec<String>,
     /// 0..=3, as tasks store it. "!" and "urgent" give 3.
     pub priority: i64,
+    /// Task only: "tous les lundis", "chaque jour", "le 1er du mois"… (the task's `recurrence`).
+    pub recurrence: Option<Recurrence>,
 }
 
 /// A token: the original text, and its lowercase, accent-free form for matching.
@@ -54,6 +56,8 @@ enum Piece {
     Range(NaiveTime, NaiveTime),
     Tag(String),
     Urgent,
+    /// A repeat rule, and the first date it implies when the line gives none.
+    Repeat(Recurrence, Option<NaiveDate>),
 }
 
 /// Parse one line of French. Times are local to `tz`; a time with no date goes to
@@ -75,6 +79,8 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     let mut end: Option<NaiveTime> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut priority = 0;
+    let mut repeat: Option<Recurrence> = None;
+    let mut repeat_start: Option<NaiveDate> = None;
 
     let mut i = 0;
     while i < toks.len() {
@@ -97,11 +103,16 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             }
             Piece::Tag(t) => tags.push(t),
             Piece::Urgent => priority = 3,
+            Piece::Repeat(rule, start) => {
+                repeat.get_or_insert(rule);
+                repeat_start = repeat_start.or(start);
+            }
         }
         i += used;
     }
 
     let title = kept.join(" ");
+    let day = day.or(repeat_start);
     let date = match (day, start) {
         (Some(d), _) => d,
         // A bare time that has already passed means the next occurrence.
@@ -116,6 +127,8 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             end: Some(date.and_time(e)),
             tags,
             priority,
+            // Events have no repeat here (they use RRULE, not the task rule): dropped.
+            recurrence: None,
         },
         (Some(s), None) => Quick {
             kind: Kind::Task,
@@ -124,6 +137,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             end: None,
             tags,
             priority,
+            recurrence: repeat,
         },
         (None, _) => Quick {
             kind: Kind::Task,
@@ -132,6 +146,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             end: None,
             tags,
             priority,
+            recurrence: repeat,
         },
     }
 }
@@ -168,6 +183,9 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
     }
     if let Some(tag) = tag_of(t.orig) {
         return Some((1, Piece::Tag(tag)));
+    }
+    if let Some(found) = repeat_at(toks, i, today) {
+        return Some(found);
     }
     // "14h-16h" in one token.
     if let Some((a, b)) = split_range(n) {
@@ -237,6 +255,137 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         return day_of_month(day_no, today).map(|d| (2, Piece::Day(d)));
     }
     None
+}
+
+/// Repeats: "tous les lundis", "chaque jour", "toutes les 2 semaines", "chaque mois",
+/// "le 1er du mois", "du lundi au vendredi". Same rules as the browser quick add.
+fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    // "le 1er du mois", "le 31 de chaque mois".
+    if w(0) == Some("le") {
+        let day_no = ordinal(w(1)?)?;
+        let used = match (w(2), w(3), w(4)) {
+            (Some("du"), Some("mois"), _) => 4,
+            (Some("de"), Some("chaque"), Some("mois")) => 5,
+            _ => return None,
+        };
+        if !(1..=31).contains(&day_no) {
+            return None;
+        }
+        let start = day_of_month(day_no, today);
+        return Some((
+            used,
+            Piece::Repeat(rule(Freq::Monthly, 1, vec![], Some(day_no as u8)), start),
+        ));
+    }
+    // "du lundi au vendredi".
+    if w(0) == Some("du") && w(2) == Some("au") {
+        let a = iso_day(w(1)?)?;
+        let b = iso_day(w(3)?)?;
+        if a > b {
+            return None;
+        }
+        let days: Vec<u8> = (a..=b).collect();
+        let start = next_weekday(weekday_from_iso(a), today);
+        return Some((
+            4,
+            Piece::Repeat(rule(Freq::Weekly, 1, days, None), Some(start)),
+        ));
+    }
+    // "tous les …" / "toutes les …" / "chaque …".
+    let lead = match (w(0), w(1)) {
+        (Some("tous" | "toutes"), Some("les")) => 2,
+        (Some("chaque"), _) => 1,
+        _ => return None,
+    };
+    let x = w(lead)?;
+    // "tous les 2 mois", "toutes les 2 semaines".
+    if let (2, Some(n)) = (lead, num(x).filter(|n| (1..=365).contains(n))) {
+        let freq = unit_freq(w(lead + 1)?)?;
+        return Some((lead + 2, Piece::Repeat(rule(freq, n, vec![], None), None)));
+    }
+    if let Some(freq) = unit_freq(x) {
+        if freq == Freq::Daily {
+            // "jours de la semaine", "jours de semaine", "jours ouvrés": Monday to Friday.
+            let used = match (w(lead + 1), w(lead + 2), w(lead + 3)) {
+                (Some("de"), Some("la"), Some("semaine")) => Some(4),
+                (Some("de"), Some("semaine"), _) => Some(3),
+                (Some("ouvres" | "ouvrables"), _, _) => Some(2),
+                _ => None,
+            };
+            if let Some(used) = used {
+                let days: Vec<u8> = (1..=5).collect();
+                let start = next_weekday(Weekday::Mon, today);
+                return Some((
+                    lead + used,
+                    Piece::Repeat(rule(Freq::Weekly, 1, days, None), Some(start)),
+                ));
+            }
+        }
+        return Some((lead + 1, Piece::Repeat(rule(freq, 1, vec![], None), None)));
+    }
+    // "tous les lundis", "chaque mardi".
+    let iso = iso_day(x)?;
+    let start = next_weekday(weekday_from_iso(iso), today);
+    Some((
+        lead + 1,
+        Piece::Repeat(rule(Freq::Weekly, 1, vec![iso], None), Some(start)),
+    ))
+}
+
+fn rule(freq: Freq, interval: u32, weekdays: Vec<u8>, month_day: Option<u8>) -> Recurrence {
+    Recurrence {
+        freq,
+        interval,
+        weekdays,
+        until: None,
+        month_day,
+        from: RecurFrom::Due,
+    }
+}
+
+fn unit_freq(word: &str) -> Option<Freq> {
+    Some(match word {
+        "jour" | "jours" => Freq::Daily,
+        "semaine" | "semaines" => Freq::Weekly,
+        "mois" => Freq::Monthly,
+        _ => return None,
+    })
+}
+
+/// ISO weekday number (lundi = 1 … dimanche = 7), singular or plural ("lundis").
+fn iso_day(word: &str) -> Option<u8> {
+    let w = word.strip_suffix('s').unwrap_or(word);
+    weekday_of(w).map(|wd| wd.number_from_monday() as u8)
+}
+
+fn weekday_from_iso(n: u8) -> Weekday {
+    match n {
+        1 => Weekday::Mon,
+        2 => Weekday::Tue,
+        3 => Weekday::Wed,
+        4 => Weekday::Thu,
+        5 => Weekday::Fri,
+        6 => Weekday::Sat,
+        _ => Weekday::Sun,
+    }
+}
+
+/// The next such weekday, today included.
+fn next_weekday(wd: Weekday, today: NaiveDate) -> NaiveDate {
+    let days = (wd.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64)
+        .rem_euclid(7);
+    today + Duration::days(days)
+}
+
+/// "1er", "2e", "31" -> the day number.
+fn ordinal(word: &str) -> Option<u32> {
+    let digits = word
+        .strip_suffix("er")
+        .or_else(|| word.strip_suffix("eme"))
+        .or_else(|| word.strip_suffix('e'))
+        .unwrap_or(word);
+    num(digits)
 }
 
 fn tag_of(orig: &str) -> Option<String> {
@@ -387,6 +536,7 @@ pub async fn create(
                 "due_date": due_date,
                 "tags": parsed.tags,
                 "priority": parsed.priority,
+                "recurrence": parsed.recurrence,
             }))
             .map_err(|_| AppError::bad("texte invalide"))?;
             let (status, Json(task)) = tasks::create(State(state.clone()), Ok(Json(body))).await?;
@@ -451,7 +601,17 @@ mod tests {
         } else {
             String::new()
         };
-        format!("{kind} | {} | {when}{end}{tags}{prio}", q.title)
+        let rep = q
+            .recurrence
+            .as_ref()
+            .map(|r| {
+                format!(
+                    " rep[{:?} x{} {:?} md {:?}]",
+                    r.freq, r.interval, r.weekdays, r.month_day
+                )
+            })
+            .unwrap_or_default();
+        format!("{kind} | {} | {when}{end}{tags}{prio}{rep}", q.title)
     }
 
     #[test]
@@ -514,6 +674,51 @@ mod tests {
             (
                 "Réunion à 14h #equipe",
                 "task | Réunion | 2026-12-14 14:00 #equipe",
+            ),
+            // Repeats fill the task's recurrence (events: dropped, see parse_quick_add).
+            (
+                "Sport tous les lundis 14h",
+                "task | Sport | 2026-12-14 14:00 rep[Weekly x1 [1] md None]",
+            ),
+            (
+                "Rapport tous les mardis",
+                "task | Rapport | 2026-12-15 rep[Weekly x1 [2] md None]",
+            ),
+            (
+                "Lire chaque jour",
+                "task | Lire | - rep[Daily x1 [] md None]",
+            ),
+            (
+                "Courses toutes les 2 semaines",
+                "task | Courses | - rep[Weekly x2 [] md None]",
+            ),
+            (
+                "Revue tous les 3 mois",
+                "task | Revue | - rep[Monthly x3 [] md None]",
+            ),
+            (
+                "Payer le 1er du mois",
+                "task | Payer | 2027-01-01 rep[Monthly x1 [] md Some(1)]",
+            ),
+            (
+                "Sortie le 31 de chaque mois",
+                "task | Sortie | 2026-12-31 rep[Monthly x1 [] md Some(31)]",
+            ),
+            (
+                "Stand du lundi au vendredi",
+                "task | Stand | 2026-12-14 rep[Weekly x1 [1, 2, 3, 4, 5] md None]",
+            ),
+            (
+                "Cours chaque jour de semaine",
+                "task | Cours | 2026-12-14 rep[Weekly x1 [1, 2, 3, 4, 5] md None]",
+            ),
+            (
+                "Sport tous les lundis 9h-10h",
+                "event | Sport | 2026-12-14 09:00 -> 10:00",
+            ),
+            (
+                "Note toutes les 0 semaines",
+                "task | Note toutes les 0 semaines | -",
             ),
             ("Tâche #", "task | Tâche # | -"),
         ];
