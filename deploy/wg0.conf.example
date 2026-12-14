@@ -21,6 +21,6 @@ PublicKey = REPLACE_WITH_IPHONE_PUBLIC_KEY
 AllowedIPs = 10.0.0.x/32
 
 [Peer]
-# PC maison (CachyOS)
+# PC maison
 PublicKey = REPLACE_WITH_HOME_PC_PUBLIC_KEY
 AllowedIPs = 10.0.0.x/32

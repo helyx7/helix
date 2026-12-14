@@ -110,11 +110,12 @@ jamais dans Git.
 
 ## Rappel de sécurité
 
-Voir #46 : le jeton dépend du mot de passe Moodle.
+Voir l'issue #46 : le jeton dépend du mot de passe Moodle (pas de bouton de réinitialisation).
 
 ```bash
 helix source list                          # repère l'id de la source Moodle
 helix source remove <id>
-helix source add-ics "Moodle école" "<nouveau lien>" --category École
+read -rsp "Lien : " URL; echo             # le lien ne va pas dans l'historique du shell
+helix source add-ics "Moodle école" "$URL" --category École
 helix sync
 ```
