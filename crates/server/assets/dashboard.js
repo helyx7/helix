@@ -984,11 +984,15 @@
       return time >= tomorrow.getTime() && time < weekEnd.getTime();
     });
     const unscheduled = tasks.filter((task) => task.status === "open" && !task.due_at);
-    // Done today counts by finish time (the API keeps every task finished in the last 24 h, so none is missing).
-    const doneCount = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now)).length;
-    const planned = doneCount + dueToday.length;
-    // Done in the last 24 h: stays struck through in the day timeline, then leaves the list.
-    const doneToday = tasks.filter((task) => task.status === "done" && task.due_at && sameDay(task.due_at, now));
+    // Done today = finished today (done_at). The API keeps tasks finished in the last 24 h, which covers the whole
+    // local day (local midnight is never more than 24 h ago), so none is missing.
+    const doneTodayRows = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now));
+    const doneCount = doneTodayRows.length;
+    // Restantes = due today + overdue open tasks (the overdue ones are also counted on their own, "dont N en retard").
+    const remainingCount = dueToday.length + needsDecision.length;
+    const planned = doneCount + remainingCount;
+    // Struck through in the day timeline at the time it was finished; then leaves the list.
+    const doneToday = doneTodayRows.map((task) => ({ ...task, due_at: task.done_at }));
     // Recurring events come expanded: each occurrence carries its own occurrence_start.
     const todayEvents = events.filter((event) => !event.hidden && eventOnDay(event, now));
     const nextEvent = events
@@ -1037,7 +1041,7 @@
       </nav>
 
       ${planned ? `<div class="today-progress">
-        <p class="today-progress-text"><strong class="is-done">${plural(doneCount, "faite", "faites")}</strong> · ${plural(dueToday.length, "restante", "restantes")}</p>
+        <p class="today-progress-text"><strong class="is-done">${plural(doneCount, "faite", "faites")}</strong> · ${plural(remainingCount, "restante", "restantes")}${needsDecision.length ? ` · dont ${needsDecision.length} en retard` : ""}</p>
         <div class="today-progress-track" role="progressbar" aria-label="Tâches faites aujourd’hui" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${doneCount}" aria-valuetext="${doneCount} sur ${planned} faites"><span style="width: ${Math.round((doneCount / planned) * 100)}%"></span></div>
       </div>` : ""}
 
@@ -1382,9 +1386,11 @@
   function dueChip(task, now = new Date(), fallbackOptions = {}) {
     if (!task.due_at) return "";
     const due = new Date(task.due_at);
-    if (Number.isNaN(due.getTime()) || due.getTime() < now.getTime()) return dueLabel(task, fallbackOptions);
-    const time = task.due_all_day ? "" : ` ${due.toLocaleTimeString("fr-CH", { hour: "2-digit", minute: "2-digit" })}`;
+    if (Number.isNaN(due.getTime())) return dueLabel(task, fallbackOptions);
     const days = Math.round((startOfLocalDay(due) - startOfLocalDay(now)) / 86400000);
+    // An all-day task is due on its day, so it is only overdue from the next day on.
+    if (task.due_all_day ? days < 0 : due.getTime() < now.getTime()) return dueLabel(task, fallbackOptions);
+    const time = task.due_all_day ? "" : ` ${due.toLocaleTimeString("fr-CH", { hour: "2-digit", minute: "2-digit" })}`;
     if (days === 0 && !task.due_all_day) {
       const minutes = Math.round((due - now) / 60000);
       if (minutes < 60) return `dans ${Math.max(1, minutes)} min`;
@@ -1392,7 +1398,7 @@
     }
     if (days === 0) return `aujourd’hui${time}`;
     if (days === 1) return `demain${time}`;
-    if (days < 7) return `${capitalize(new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(due))}${time}`;
+    if (days < 7) return `${new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(due)}${time}`;
     return dueLabel(task, fallbackOptions);
   }
 
