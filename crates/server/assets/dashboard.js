@@ -426,9 +426,7 @@
 
   // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
   function badgeHtml(name) {
-    // "overdue" is the Tâches tab pill: Danger text on the soft surface, named "3 en retard".
-    const danger = name === "overdue";
-    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}" role="img" hidden></span>`;
+    return `<span class="nav-badge" data-badge="${name}" role="img" hidden></span>`;
   }
 
   function setBadge(name, count) {
@@ -880,7 +878,7 @@
     if (task.status === "done") return '<span class="tag is-done">Terminée</span>';
     if (task.status === "dismissed") return '<span class="tag">Retirée</span>';
     if (task.status === "late") return '<span class="tag is-late">En retard · gardée</span>';
-    if (isOverdue(task)) return '<span class="tag is-overdue">À décider</span>';
+    if (isOverdue(task)) return '<span class="tag">À décider</span>';
     if (task.due_at && sameDay(task.due_at, new Date())) return '<span class="tag">Aujourd’hui</span>';
     return '<span class="tag">À faire</span>';
   }
@@ -934,7 +932,7 @@
     return parts.join(" · ");
   }
 
-  function taskRow(task, context = "list") {
+  function taskRow(task, context = "list", rank = 0) {
     const id = Number(task.id);
     // "dialog" rows live in the overdue dialog while the same task is also on Today:
     // each context needs its own element ids.
@@ -965,7 +963,8 @@
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelvyxUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
-    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
+    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""} ${rank ? "is-ranked" : ""}" data-task-id="${id}">
+      ${rank ? `<span class="task-rank" aria-hidden="true">${String(rank).padStart(2, "0")}</span>` : ""}
       ${review
         ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
@@ -1033,7 +1032,7 @@
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour", "today");
-    const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
+    const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents, stats] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
       api("/api/events"),
@@ -1041,6 +1040,7 @@
       optionalApi("/api/notifications?limit=20"),
       loadNotifyStatus(),
       optionalApi("/api/events/past"),
+      optionalApi("/api/stats"),
     ]);
     pruneCalendars(sources);
     const events = visibleEvents(allEvents);
@@ -1101,7 +1101,7 @@
     page.innerHTML = `
       <header class="today-intro">
         <div class="today-intro-copy">
-          <h1>Bonjour, ${esc(state.user?.username || "toi")}.</h1>
+          <h1>Bonjour ${esc(state.user?.username ? capitalize(state.user.username) : "toi")}</h1>
           <p><span class="today-date">${capitalize(formatDay(now))}</span> · Voici ce qui mérite ton attention.</p>
         </div>
         <div class="page-actions">
@@ -1111,13 +1111,13 @@
         </div>
       </header>
       <nav class="overview-strip ${decideTotal + dueToday.length + todayEvents.length === 0 ? "is-empty" : ""}" aria-label="Résumé du jour">
-        <button class="overview-cell ${decideTotal ? "is-danger" : ""}" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
+        <button class="overview-cell" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
           <span class="overview-label"><strong>À décider</strong><span>Dates passées</span></span>
           <span class="overview-value">${decideTotal}</span>
         </button>
-        <button class="overview-cell ${dueToday.length ? "is-alert" : ""}" type="button" onclick="HelvyxUI.openTasks('today')">
-          <span class="overview-label"><strong>Aujourd'hui</strong><span>Tâches à terminer</span></span>
-          <span class="overview-value">${dueToday.length}</span>
+        <button class="overview-cell" type="button" onclick="HelvyxUI.openTasks('today')">
+          <span class="overview-label"><strong>Faites</strong><span>Aujourd’hui</span></span>
+          <span class="overview-value">${doneCount}/${planned}</span>
         </button>
         <button class="overview-cell" type="button" onclick="HelvyxUI.navigate('calendar')">
           <span class="overview-label"><strong>Agenda</strong><span>Événements du jour</span></span>
@@ -1130,10 +1130,13 @@
         <div class="today-progress-track" role="progressbar" aria-label="Tâches faites aujourd’hui" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${doneCount}" aria-valuetext="${doneCount} sur ${planned} faites"><span style="width: ${Math.round((doneCount / planned) * 100)}%"></span></div>
       </div>` : ""}
 
+      ${nextEvent ? nextEventPanel(nextEvent, now, { band: true }) : ""}
+
       <div class="today-grid">
         <div class="today-primary">
-          ${nextEvent && isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
-          <section class="panel ${decideTotal ? "is-hero" : "is-clear"}" aria-labelledby="reviewHeading">
+          ${weekGraphPanel(stats?.days || [], now, "wg-mobile")}
+          ${towerPanel([...needsDecision, ...[...dueToday].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)), ...doneToday], now)}
+          <section class="panel is-clear decide-block" aria-labelledby="reviewHeading">
             <header class="panel-header">
               <div><h2 class="panel-title" id="reviewHeading">À décider</h2><p class="panel-description">Choisis quoi faire des éléments dont la date est passée. Rien ne bloque l’écran.</p></div>
               <span class="panel-count ${decideTotal ? "is-danger" : ""}">${decideTotal}</span>
@@ -1155,7 +1158,7 @@
         </div>
 
         <aside class="today-secondary">
-          ${nextEvent && !isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
+          ${weekGraphPanel(stats?.days || [], now, "wg-desktop")}
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
@@ -1319,14 +1322,104 @@
     return relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, now);
   }
 
-  function nextEventPanel(event, now) {
+  // hh:mm until the start, for the LED band. Null when there is no countdown to show.
+  function ledCountdown(event, now) {
+    if (event.all_day) return null;
+    const minutes = Math.round((new Date(occStart(event)) - now) / 60000);
+    if (minutes < 0) return null;
+    return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  }
+
+  // One ranked row of the tower (shared with Tâches). Late rows get a red bar, done rows a check and strike-through.
+  function towerRow(task, rank, now) {
+    const done = task.status === "done";
+    const late = !done && isOverdue(task);
+    const leader = rank === 1 && !done && !late;
+    const tag = done ? "" : late ? "En retard" : sameDay(task.due_at, now) ? "Aujourd’hui" : dueChipLabel(task, now);
+    const time = task.due_all_day || !task.due_at ? "" : timeLabel(task.due_at);
+    const cls = ["tower-row", done ? "is-done" : "", late ? "is-late" : "", leader ? "is-leader" : ""].filter(Boolean).join(" ");
+    return `<div class="${cls}" data-task-id="${Number(task.id)}">
+      <span class="tower-rank" aria-hidden="true">${done ? icons.check : String(rank).padStart(2, "0")}</span>
+      <button class="tower-name" type="button" onclick="HelvyxUI.openTask(${Number(task.id)})">${esc(task.title)}</button>
+      <span class="tower-course">${esc(task.category || "Sans catégorie")}</span>
+      <span class="tower-time">${esc(time)}</span>
+      <span class="tower-tag ${late ? "is-late" : ""}">${esc(tag)}</span>
+    </div>`;
+  }
+
+  // Ranked list of the day's tasks above the timeline. Empty rows are not shown.
+  function towerPanel(tasks, now) {
+    const rows = tasks.filter((task, index, all) => all.findIndex((t) => t.id === task.id) === index);
+    const open = rows.filter((task) => task.status !== "done").length;
+    return `<section class="panel tower-panel" aria-labelledby="towerHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="towerHeading">Aujourd’hui</h2><p class="panel-description">Tâches du jour, dans l’ordre.</p></div><span class="panel-count">${open}</span></header>
+      <div class="tower">${rows.map((task, i) => towerRow(task, i + 1, now)).join("") || '<div class="empty-state"><strong>Rien de prévu aujourd’hui.</strong></div>'}</div>
+    </section>`;
+  }
+
+  // Short French label for a future due date (weekday, or day and month).
+  function dueChipLabel(task, now) {
+    if (!task.due_at) return "";
+    if (sameDay(task.due_at, addDays(now, 1))) return "Demain";
+    const days = Math.round((startOfLocalDay(new Date(task.due_at)) - startOfLocalDay(now)) / 86400000);
+    return days <= 7 ? "Cette semaine" : "Plus tard";
+  }
+
+  // LED digits when numerals.js is loaded, plain text otherwise.
+  function ledHtml(text) {
+    return window.HelvyxNumerals ? window.HelvyxNumerals.ledDigits(text, { height: 32 }) : esc(text);
+  }
+
+  // One day as a dot column: done (filled), late (red), planned (outlined). Cap 10 dots, then "+n".
+  function dayDotColumn(day, todayIso, { cap = 10, weekday = true } = {}) {
+    const done = Number(day.done) || 0;
+    const late = Number(day.late) || 0;
+    const planned = Math.max((Number(day.planned) || 0) - done - late, 0);
+    const dots = [
+      ...Array(done).fill('<span class="wg-dot done"></span>'),
+      ...Array(late).fill('<span class="wg-dot late"></span>'),
+      ...Array(planned).fill('<span class="wg-dot plan"></span>'),
+    ];
+    const shown = dots.slice(0, cap).join("");
+    const more = dots.length > cap ? `<span class="wg-more">+${dots.length - cap}</span>` : "";
+    const d = new Date(`${day.day}T12:00:00`);
+    const name = weekday ? `<span class="wg-day">${esc(new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(d).replace(".", ""))}</span>` : "";
+    return `<div class="wg-col ${day.day === todayIso ? "is-today" : ""}" title="${done} faites, ${planned} prévues, ${late} en retard">
+      <div class="wg-dots">${shown}${more}</div>
+      <div class="wg-label">${name}<span class="wg-date">${d.getDate()}</span></div>
+    </div>`;
+  }
+
+  function isoDay(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  // Seven dot columns from /api/stats days, today in red.
+  function weekGraphPanel(days, now, extraClass = "") {
+    const week = days.slice(-7);
+    if (!week.length) return "";
+    const today = isoDay(now);
+    const cols = week.map((day) => dayDotColumn(day, today)).join("");
+    return `<section class="panel wg-panel ${extraClass}" aria-labelledby="weekGraphHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="weekGraphHeading">7 derniers jours</h2><p class="panel-description">Faites et prévues par jour.</p></div></header>
+      <div class="wg-cols">${cols}</div>
+      <p class="wg-legend"><span><i class="wg-dot done"></i>faites</span><span><i class="wg-dot plan"></i>prévues</span><span><i class="wg-dot late"></i>en retard</span></p>
+    </section>`;
+  }
+
+  function nextEventPanel(event, now, { band = false } = {}) {
     if (!event) return "";
     const running = countdownText(event, now).startsWith("En cours");
+    const led = running ? null : ledCountdown(event, now);
+    const whenText = countdownText(event, now);
+    const when = led
+      ? `<span class="next-event-when next-event-led" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="0" data-led="1" aria-live="polite"><span class="visually-hidden">${esc(whenText)}</span>${ledHtml(led)}</span>`
+      : `<span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(whenText)}</span>`;
     // "Prochain cours" when the event looks like a class, otherwise "Prochain événement".
     const course = /\b(cours|course|class|lesson|module)\b/i.test(`${event.category || ""} ${event.title || ""}`);
-    return `<section class="panel next-event ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
+    return `<section class="panel next-event ${band ? "is-band" : ""} ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
       <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : course ? "Prochain cours" : "Prochain événement"}</h2></div>
-        <span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(countdownText(event, now))}</span></header>
+        ${when}</header>
       <p class="next-event-title">${esc(event.title)}</p>
       ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
       <p class="next-event-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")} · ${event.all_day ? "toute la journée" : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`}</p>
@@ -1408,7 +1501,14 @@
       line.querySelector("span").textContent = timeLabel(now);
     });
     document.querySelectorAll("[data-countdown]").forEach((node) => {
-      node.textContent = countdownText({ occurrence_start: node.dataset.countdown, occurrence_end: node.dataset.countdownEnd || null, all_day: node.dataset.allDay === "1" }, now);
+      const event = { occurrence_start: node.dataset.countdown, occurrence_end: node.dataset.countdownEnd || null, all_day: node.dataset.allDay === "1" };
+      const text = countdownText(event, now);
+      if (!node.dataset.led) {
+        node.textContent = text;
+        return;
+      }
+      const led = ledCountdown(event, now);
+      node.innerHTML = led ? `<span class="visually-hidden">${esc(text)}</span>${ledHtml(led)}` : esc(text);
     });
   }
 
@@ -1625,7 +1725,7 @@
       state.taskFilter = filterForTask(focusTarget);
       state.taskMode = "list";
     }
-    const mode = state.taskMode || readPref("task-mode", window.matchMedia("(min-width: 1100px)").matches ? "board" : "list");
+    const mode = state.taskMode || readPref("task-mode", "list");
     state.taskMode = mode;
     const actions = `<div class="segmented" role="group" aria-label="Affichage">
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setTaskMode('list')">${icons.tasks}<span>Liste</span></button>
@@ -1821,7 +1921,11 @@
       target.replaceChildren(emptyState(title, hint, label, action));
       return;
     }
-    target.innerHTML = tasks.map((task) => taskRow(task)).join("");
+    // Open tasks first (overdue, then by due date, no date last), then done ones: the tower order.
+    const ordered = [...tasks].sort((a, b) =>
+      (a.status === "done") - (b.status === "done")
+      || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
+    target.innerHTML = ordered.map((task, i) => taskRow(task, "list", i + 1)).join("");
     hidePendingRows();
   }
 
@@ -2860,10 +2964,11 @@
       const dayEvents = weekEvents.filter((event) => eventOnDay(event, day));
       const dayTasks = weekTasks.filter((task) => sameDay(task.due_at, day));
       const isToday = day.getTime() === today;
-      const label = new Intl.DateTimeFormat("fr-CH", { weekday: mode === "week" ? "short" : "long", day: "numeric", month: mode === "week" ? undefined : "long" }).format(day);
+      const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: mode === "week" ? "short" : "long" }).format(day).replace(".", "");
+      const dayLabel = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: mode === "week" ? undefined : "long" }).format(day);
       if (mode === "list" && !dayEvents.length && !dayTasks.length && !isToday) return "";
-      return `<section class="agenda-day ${isToday ? "is-today" : ""}" aria-label="${esc(formatDay(day))}">
-        <h2 class="agenda-day-head"><span>${esc(capitalize(label))}</span>${isToday ? '<span class="tag is-label">Aujourd’hui</span>' : ""}</h2>
+      return `<section class="agenda-day ${isToday ? "is-today" : ""}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
+        <h2 class="agenda-day-head"><span class="agenda-day-name">${esc(capitalize(weekday))}</span><span class="agenda-day-num">${esc(dayLabel)}</span>${isToday ? '<span class="tag is-label">Aujourd’hui</span>' : ""}</h2>
         <div class="agenda-day-items">
           ${dayEvents.map((event) => eventCard(event, linkedItems)).join("")}
           ${dayTasks.length ? `<div class="agenda-tasks"><span class="agenda-tasks-label">Échéances</span>${dayTasks.map(agendaTaskChip).join("")}</div>` : ""}
@@ -2879,6 +2984,11 @@
       </div>
       ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     const body = days.map(dayHtml).join("");
+    const chips = `<nav class="agenda-chips" aria-label="Jours de la semaine">${days.map((day, index) => {
+      const isToday = day.getTime() === today;
+      const name = new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(day).replace(".", "");
+      return `<button type="button" class="agenda-chip ${isToday ? "is-today" : ""}" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="document.getElementById('agenda-day-${day.getDay() || 7}')?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span>${esc(name)}</span><strong>${day.getDate()}</strong></button>`;
+    }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
@@ -2893,6 +3003,7 @@
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelvyxUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       ${calendarFilterBar(calendarFilters(events))}
+      ${chips}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     bindAgendaSwipe(page);
     if (state.focusEvent) {
@@ -4356,6 +4467,12 @@
         <div class="overview-cell"><span class="overview-label"><strong>Délai moyen</strong><span>Par rapport à l’échéance</span></span><span class="overview-value">${esc(statDelay(t.avg_done_delay_days))}</span></div>
       </nav>`;
     page.innerHTML = `${pageHeader("Statistiques", "Calculées toutes seules à partir de tes tâches, agendas, imports et documents. Rien à saisir.")}
+      ${statsKpis(stats)}
+      <div class="stats-grid stats-charts">
+        ${dailyChartPanel(stats.days || [])}
+        ${heatmapPanel(stats.heatmap || [])}
+        ${categoryBarsPanel(t.by_category || [])}
+      </div>
       ${strip}
       <div class="stats-grid">
         ${statTasksPanel(t)}
@@ -4363,6 +4480,78 @@
         ${statImportsPanel(stats.imports)}
         ${statLibraryPanel(stats.library)}
       </div>`;
+  }
+
+  // Three LED figures: done in the window, on-time share, streak.
+  function statsKpis(stats) {
+    const w = stats.window || {};
+    const pct = w.with_due ? Math.round((w.on_time / w.with_due) * 100) : null;
+    const streak = stats.streak || {};
+    const since = streak.since ? new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "short" }).format(new Date(`${streak.since}T12:00:00`)) : null;
+    const kpi = (label, hint, value, unit) => `<div class="stat-kpi"><span class="overview-label"><strong>${label}</strong><span>${hint}</span></span><span class="stat-kpi-value">${value}${unit ? `<span class="stat-kpi-unit">${unit}</span>` : ""}</span></div>`;
+    return `<nav class="stats-kpis" aria-label="Chiffres clés de la période">
+      ${kpi("Faites", `tâches sur ${(stats.days || []).length || 14} jours`, ledHtml(String(Number(w.done) || 0)), "")}
+      ${kpi("À temps", `${Number(w.on_time) || 0} sur ${Number(w.with_due) || 0} avant l’échéance`, pct === null ? "—" : ledHtml(String(pct)), pct === null ? "" : "%")}
+      ${kpi("Série", streak.days ? `depuis le ${since}` : "aucune série en cours", ledHtml(String(Number(streak.days) || 0)), "jours")}
+    </nav>`;
+  }
+
+  // 14 days as dot columns, with the first, middle and last date under the chart.
+  function dailyChartPanel(days) {
+    if (!days.length) return "";
+    const today = isoDay(new Date());
+    const cols = days.map((day) => dayDotColumn(day, today, { weekday: false })).join("");
+    const first = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "short" }).format(new Date(`${days[0].day}T12:00:00`));
+    const last = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "short" }).format(new Date(`${days.at(-1).day}T12:00:00`));
+    return `<section class="panel stats-panel wg-panel" aria-labelledby="dailyHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="dailyHeading">Tâches faites par jour</h2><p class="panel-description">Points pleins : faites. Rouge : en retard. Contour : prévues.</p></div></header>
+      <div class="wg-cols wg-cols-14">${cols}</div>
+      <p class="wg-axis"><span>${esc(first)}</span><span>${esc(last)}</span></p>
+      <p class="wg-legend"><span><i class="wg-dot done"></i>faites</span><span><i class="wg-dot plan"></i>prévues</span><span><i class="wg-dot late"></i>en retard</span></p>
+    </section>`;
+  }
+
+  // 12 weeks, one square per day, Monday on top. Five levels from the busiest day; every square has a label.
+  function heatmapPanel(cells) {
+    if (!cells.length) return "";
+    const max = Math.max(1, ...cells.map((c) => Number(c.count) || 0));
+    // Absolute levels: 0, 1, 2, 3, and 4 or more, matching the legend.
+    const level = (n) => Math.max(0, Math.min(4, n));
+    const first = new Date(`${cells[0].day}T12:00:00`);
+    const pad = (first.getDay() + 6) % 7;
+    const squares = [
+      ...Array(pad).fill('<span class="hm-cell is-pad" aria-hidden="true"></span>'),
+      ...cells.map((c) => {
+        const d = new Date(`${c.day}T12:00:00`);
+        const label = `${new Intl.DateTimeFormat("fr-CH", { weekday: "long", day: "numeric", month: "short" }).format(d)} : ${Number(c.count) || 0} faite${Number(c.count) === 1 ? "" : "s"}`;
+        return `<span class="hm-cell hm-${level(Number(c.count) || 0)}" tabindex="0" role="img" aria-label="${esc(label)}" title="${esc(label)}"></span>`;
+      }),
+    ].join("");
+    return `<section class="panel stats-panel" aria-labelledby="heatmapHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="heatmapHeading">Régularité · 12 semaines</h2><p class="panel-description">Une case par jour, lundi en haut.</p></div></header>
+      <div class="hm-wrap">
+        <div class="hm-days" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+        <div class="hm-grid">${squares}</div>
+      </div>
+      <p class="wg-legend hm-legend" aria-label="Niveaux : nombre de tâches faites par jour">${["0", "1", "2", "3", "4 et +"].map((label, i) => `<span class="hm-key"><i class="hm-cell hm-${i}"></i><span class="heatmap-legend-value">${label}</span></span>`).join("")}</p>
+    </section>`;
+  }
+
+  // Tasks per category as 20-segment bars, scaled to the largest category.
+  function categoryBarsPanel(categories) {
+    const rows = categories.map((c) => ({ ...c, total: (Number(c.open) || 0) + (Number(c.done) || 0) }));
+    if (!rows.length) return "";
+    const max = Math.max(1, ...rows.map((r) => r.total));
+    const total = rows.reduce((sum, r) => sum + r.total, 0);
+    const bars = rows.map((r) => {
+      const lit = Math.round((r.total / max) * 20);
+      const segs = Array.from({ length: 20 }, (_, i) => `<span class="cat-seg${i < lit ? " is-on" : ""}"></span>`).join("");
+      return `<div class="cat-row"><span class="cat-name">${esc(r.category)}</span><span class="cat-bar" aria-hidden="true">${segs}</span><span class="cat-count">${r.total}</span></div>`;
+    }).join("");
+    return `<section class="panel stats-panel" aria-labelledby="catHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="catHeading">Charge par catégorie</h2></div><span class="panel-count">${total} tâches</span></header>
+      <div class="cat-list">${bars}</div>
+    </section>`;
   }
 
   // Réglages: a section menu beside one open section (phone: the menu, then one screen per section).

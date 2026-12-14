@@ -237,6 +237,7 @@ pub fn router(state: AppState) -> Router {
         .route("/sw.js", get(service_worker))
         .route("/app.css", get(app_css))
         .route("/app.js", get(app_js))
+        .route("/numerals.js", get(numerals_js))
         .route("/icon-192.png", get(icon_192))
         .route("/icon-512.png", get(icon_512))
         .route("/icon-maskable-512.png", get(icon_maskable))
@@ -485,6 +486,17 @@ async fn app_js() -> Response {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         include_str!("../assets/dashboard.js"),
+    )
+        .into_response()
+}
+
+async fn numerals_js() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        include_str!("../assets/numerals.js"),
     )
         .into_response()
 }
