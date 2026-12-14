@@ -148,29 +148,104 @@
     return payload;
   }
 
+  // One pending undo at a time. A toast with the same key (another removal in the same list) merges into it;
+  // any other toast commits the pending action first, so its change is kept, not silently lost.
+  let pendingUndo = null;
+  function commitPendingUndo() {
+    const pending = pendingUndo;
+    if (!pending) return;
+    pendingUndo = null;
+    pending.commit?.();
+  }
+  // The toast is a manual popover, so it sits in the top layer above an open <dialog> (the task sheet). Without popover support it stays a normal fixed element.
+  const toastOpen = (node) => Boolean(node.showPopover) && node.matches(":popover-open");
+  function hideToastNode(node) {
+    node.classList.remove("is-visible");
+    setTimeout(() => {
+      if (!node.classList.contains("is-visible") && toastOpen(node)) node.hidePopover();
+    }, 200); // after the fade
+  }
   function toast(message, action = null) {
     const node = document.getElementById("helixToast");
     if (!node) return;
+    const merge = Boolean(action?.key) && pendingUndo?.key === action.key;
+    if (!merge) commitPendingUndo();
     node.textContent = "";
     const text = document.createElement("span");
     text.textContent = message;
     node.append(text);
     node.classList.toggle("has-action", Boolean(action));
+    let pending = null;
     if (action) {
+      pending = { key: action.key ?? null, commit: action.commit ?? null };
+      pendingUndo = pending;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "toast-action";
       button.textContent = action.label;
       button.addEventListener("click", () => {
-        node.classList.remove("is-visible");
+        hideToastNode(node);
+        if (pendingUndo === pending) pendingUndo = null;
         action.run();
       }, { once: true });
       node.append(button);
     }
     node.classList.add("is-visible");
+    if (node.showPopover && !toastOpen(node)) node.showPopover();
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => node.classList.remove("is-visible"), action ? UNDO_DELAY : 3400);
+    state.toastTimer = setTimeout(() => {
+      hideToastNode(node);
+      // Expired: the action button leaves the DOM, so it cannot be reached by keyboard while hidden.
+      if (action) {
+        node.querySelector(".toast-action")?.remove();
+        node.classList.remove("has-action");
+        if (pendingUndo === pending) commitPendingUndo();
+      }
+    }, action ? UNDO_DELAY : 3400);
   }
+  // Leaving the page must not drop a removal that is still inside its undo window.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) commitPendingUndo(); });
+  window.addEventListener("pagehide", commitPendingUndo);
+
+  // One empty state: a title, a hint, and at most one action. Returns an element so callers can append it.
+  // Use it instead of hand-written markup, so every empty view says what to do next.
+  function emptyState(title, hint, actionLabel = "", onAction = null) {
+    const box = document.createElement("div");
+    box.className = "empty-state";
+    const heading = document.createElement("strong");
+    heading.textContent = title;
+    const text = document.createElement("p");
+    text.textContent = hint;
+    box.append(heading, text);
+    if (actionLabel && onAction) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-primary btn-small empty-action";
+      button.textContent = actionLabel;
+      button.addEventListener("click", onAction);
+      box.append(button);
+    }
+    return box;
+  }
+
+  // String-template variant of emptyState: the handler waits in a bounded map and a delegated click runs it.
+  const emptyActions = new Map();
+  function emptyHtml(title, hint, actionLabel = "", onAction = null, icon = "", extraClass = "") {
+    let key = "";
+    if (actionLabel && onAction) {
+      key = `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      emptyActions.set(key, onAction);
+      if (emptyActions.size > 50) emptyActions.delete(emptyActions.keys().next().value);
+    }
+    return `<div class="empty-state${extraClass ? ` ${extraClass}` : ""}">${icon}<strong>${esc(title)}</strong><p>${esc(hint)}</p>${key ? `<button class="btn btn-primary btn-small empty-action" type="button" data-empty-action="${key}">${esc(actionLabel)}</button>` : ""}</div>`;
+  }
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-empty-action]");
+    if (!button) return;
+    const run = emptyActions.get(button.dataset.emptyAction);
+    emptyActions.delete(button.dataset.emptyAction);
+    run?.();
+  });
 
   // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
   function plural(count, singular, pluralForm = `${singular}s`) {
@@ -178,10 +253,25 @@
     return `${n} ${n <= 1 ? singular : pluralForm}`;
   }
 
-  // Skeleton only when a view opens; background refreshes re-render in place.
-  function showSkeleton(page, label) {
+  // Skeleton only when a view opens, and only if loading takes over 200 ms: a fast render never flashes it.
+  // Callers run inside refresh(), whose finally clears the timer, so if it fires the view is still loading.
+  // Background refreshes re-render in place.
+  let skeletonTimer = null;
+  // Shapes match the view they stand in for: rows (lists), cards (documents, stats), today (three cells then rows).
+  const SKELETON_BLOCKS = {
+    rows: '<span class="skeleton-row"></span>'.repeat(5),
+    cards: '<div class="skeleton-grid"><span class="skeleton-card"></span><span class="skeleton-card"></span><span class="skeleton-card"></span></div>',
+    today: '<div class="skeleton-grid is-today"><span class="skeleton-cell"></span><span class="skeleton-cell"></span><span class="skeleton-cell"></span></div><span class="skeleton-row"></span><span class="skeleton-row"></span><span class="skeleton-row"></span>',
+  };
+  function showSkeleton(page, label, shape = "rows") {
     if (state.quietRefresh) return;
-    page.innerHTML = `<div class="skeleton" aria-label="${label}"></div>`;
+    clearTimeout(skeletonTimer);
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null;
+      if (page.isConnected) {
+        page.innerHTML = `<div class="skeleton-shape" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span>${SKELETON_BLOCKS[shape] || SKELETON_BLOCKS.rows}</div>`;
+      }
+    }, 200);
   }
 
   const TEXT_FIELDS = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select';
@@ -329,13 +419,16 @@
   }
 
   function navButton(view, label, icon, extra = "", withCount = false) {
-    const badge = view === "trash" || withCount ? badgeHtml(view) : view === "settings" ? healthDotHtml() : "";
+    // withCount: true = the view's own count, or a badge name (e.g. "overdue" on the phone Tâches tab).
+    const badge = view === "trash" || withCount ? badgeHtml(typeof withCount === "string" ? withCount : view) : view === "settings" ? healthDotHtml() : "";
     return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
   // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
   function badgeHtml(name) {
-    return `<span class="nav-badge" data-badge="${name}" hidden></span>`;
+    // "overdue" is the Tâches tab pill: Danger text on the soft surface, named "3 en retard".
+    const danger = name === "overdue";
+    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}" role="img" hidden></span>`;
   }
 
   function setBadge(name, count) {
@@ -344,7 +437,8 @@
     document.querySelectorAll(`[data-badge="${name}"]`).forEach((node) => {
       node.textContent = String(value);
       node.hidden = value === 0;
-      node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
+      if (name === "overdue") node.setAttribute("aria-label", `${value} en retard`);
+      else node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
     });
   }
 
@@ -383,6 +477,7 @@
   // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
   function setTaskBadge(tasks) {
     setBadge("tasks", tasks.filter((task) => task.status === "open").length);
+    setBadge("overdue", tasks.filter(isOverdue).length);
   }
   function loadTaskCount() {
     optionalApi("/api/tasks?view=all&recent_done=true").then((tasks) => { if (Array.isArray(tasks)) setTaskBadge(tasks); }).catch(() => {});
@@ -396,6 +491,7 @@
     loadHealthDot();
     root.innerHTML = `
       <div class="app-shell">
+        <a class="skip-link" href="#pageView">Aller au contenu</a>
         <aside class="side-rail" aria-label="Navigation principale">
           <div class="brand">
             <span class="brand-mark">${icons.helix}</span>
@@ -416,7 +512,7 @@
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
-          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher…</span><kbd>Ctrl K</kbd></button>
+          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
             <div class="account-line">
@@ -444,11 +540,12 @@
             <span><strong>Serveur inaccessible.</strong> Vérifie Tailscale ou l’ordinateur qui héberge Helix.</span>
             <button class="btn btn-small" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
           </div>
-          <div class="page-main"><div class="page-view" id="pageView"><div class="skeleton" aria-label="Chargement de Helix"></div></div></div>
+          <div class="page-main"><div class="page-view" id="pageView" tabindex="-1"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helix…</span></div></div></div>
         </main>
+        <button class="quick-fab" type="button" onclick="HelixUI.openTaskComposer()" aria-label="Nouvelle tâche" title="Nouvelle tâche">${icons.add}</button>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
-          ${navButton("tasks", "Tâches", "tasks")}
+          ${navButton("tasks", "Tâches", "tasks", "", "overdue")}
           ${navButton("calendar", "Agenda", "calendar")}
           ${navButton("inbox", "Boîte", "inbox", "", true)}
           <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}${healthDotHtml()}</button>
@@ -456,7 +553,7 @@
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
         <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
-        <div class="toast" id="helixToast" role="status" aria-live="polite"></div>
+        <div class="toast" id="helixToast" role="status" aria-live="polite" popover="manual"></div>
       </div>`;
 
     root.querySelectorAll("[data-view]").forEach((button) => {
@@ -530,8 +627,8 @@
       if (startY === null) return;
       const dx = event.touches[0].clientX - startX;
       const dy = event.touches[0].clientY - startY;
-      // Abandon on a sideways or upward gesture, or once the page has scrolled.
-      if (main.scrollTop > 0 || dy <= 0 || Math.abs(dx) > dy) {
+      // Abandon on a sideways or upward gesture, or once the page has scrolled. Pull only when down beats sideways.
+      if (main.scrollTop > 0 || dy <= 0 || Math.abs(dx) >= dy) {
         startY = null;
         show(0);
         return;
@@ -581,6 +678,7 @@
     commitPendingAction();
     closeDocument(); // the document viewer belongs to the Documents view
     state.view = view;
+    root.dataset.currentView = view;
     // With problems pending, Réglages opens on État du hub (the dot's target).
     if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
     root.querySelectorAll("[data-view]").forEach((button) => {
@@ -649,7 +747,11 @@
         renderError(failure);
       }
     } finally {
-      if (seq === state.refreshSeq) state.quietRefresh = false;
+      if (seq === state.refreshSeq) {
+        state.quietRefresh = false;
+        clearTimeout(skeletonTimer);
+        skeletonTimer = null;
+      }
     }
   }
 
@@ -783,6 +885,29 @@
     return '<span class="tag">À faire</span>';
   }
 
+  // Markdown from items and descriptions shows as plain text until it is opened; then the server renders it
+  // (same sanitizer as the notes preview). A description nobody opens costs no request.
+  // Last rendered HTML per source text, so a live refresh that leaves the body unchanged sends no request.
+  const markdownCache = new Map();
+  async function hydrateMarkdown(root) {
+    for (const el of root.querySelectorAll("[data-md]")) {
+      el.removeAttribute("data-md");
+      const source = el.textContent;
+      try {
+        let html = markdownCache.get(source);
+        if (html === undefined) {
+          ({ html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: source }) }));
+          if (markdownCache.size >= 100) markdownCache.delete(markdownCache.keys().next().value);
+          markdownCache.set(source, html);
+        }
+        el.innerHTML = html;
+      } catch { /* keep the plain text */ }
+    }
+  }
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches?.("details.desc")) hydrateMarkdown(event.target);
+  }, true);
+
   // Description of a task or event. Blank runs are collapsed; long text is clamped to 2 lines behind a native
   // <details> until expanded. With no text, a quiet one-line fallback built from fields the row already has.
   // key ("task-3", "event-7") lets an opened description stay open across live refreshes.
@@ -791,7 +916,7 @@
     if (!value) return fallback ? `<p class="desc is-fallback">${esc(fallback)}</p>` : "";
     if (value.length <= 140 && !value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
     const preview = value.replace(/\s+/g, " ");
-    return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><p>${esc(value)}</p></details>`;
+    return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><div class="doc-rendered" data-md>${esc(value)}</div></details>`;
   }
 
   // Fallback for a task: only the category and due date the row already shows.
@@ -886,9 +1011,28 @@
     </article>`;
   }
 
+  // Phrase de synchro pour Aujourd'hui : du texte, en plus de la couleur (PRODUCT: statut honnête).
+  function relativeAgo(value) {
+    const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+    if (!Number.isFinite(minutes)) return "";
+    if (!(minutes >= 1)) return "à l’instant";
+    if (minutes < 60) return `il y a ${minutes} min`;
+    const hours = Math.round(minutes / 60);
+    return hours < 24 ? `il y a ${hours} h` : `il y a ${Math.round(hours / 24)} j`;
+  }
+
+  function syncStatusLine(errorCount, warningCount, latestSync) {
+    if (errorCount) {
+      return { cls: "is-danger", html: `${plural(errorCount, "source en erreur", "sources en erreur")} · <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('settings')">Voir dans Réglages</button>` };
+    }
+    if (!latestSync) return { cls: "", html: "Pas encore de synchronisation" };
+    if (warningCount) return { cls: "is-warn", html: `Synchro OK, avec avertissement · ${relativeAgo(latestSync)}` };
+    return { cls: "is-good", html: `Synchro OK · ${relativeAgo(latestSync)}` };
+  }
+
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement de la vue du jour");
+    showSkeleton(page, "Chargement de la vue du jour", "today");
     const [dashboard, tasks, allEvents, sources, notices, notifyStatus, allPastEvents] = await Promise.all([
       api("/api/dashboard"),
       api("/api/tasks?view=active&recent_done=true"),
@@ -924,8 +1068,15 @@
       return time >= tomorrow.getTime() && time < weekEnd.getTime();
     });
     const unscheduled = tasks.filter((task) => task.status === "open" && !task.due_at);
-    // Done in the last 24 h: stays struck through in the day timeline, then leaves the list.
-    const doneToday = tasks.filter((task) => task.status === "done" && task.due_at && sameDay(task.due_at, now));
+    // Done today = finished today (done_at). The API keeps tasks finished in the last 24 h, which covers the whole
+    // local day (local midnight is never more than 24 h ago), so none is missing.
+    const doneTodayRows = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now));
+    const doneCount = doneTodayRows.length;
+    // Restantes = due today + overdue open tasks (the overdue ones are also counted on their own, "dont N en retard").
+    const remainingCount = dueToday.length + needsDecision.length;
+    const planned = doneCount + remainingCount;
+    // Struck through in the day timeline at the time it was finished; then leaves the list.
+    const doneToday = doneTodayRows.map((task) => ({ ...task, due_at: task.done_at }));
     // Recurring events come expanded: each occurrence carries its own occurrence_start.
     const todayEvents = events.filter((event) => !event.hidden && eventOnDay(event, now));
     const nextEvent = events
@@ -938,6 +1089,7 @@
       ? `${sourceErrors.length} source${sourceErrors.length === 1 ? "" : "s"} à vérifier`
       : `${sources.filter((source) => source.enabled).length} source${sources.filter((source) => source.enabled).length === 1 ? "" : "s"} connectée${sources.filter((source) => source.enabled).length === 1 ? "" : "s"}`;
     const latestSync = sources.map((source) => source.last_sync_at).filter(Boolean).sort().at(-1);
+    const syncLine = syncStatusLine(sourceErrors.length, sourceWarnings.length, latestSync);
     const recent = dashboard.recent.slice(0, 5);
     const linkedItemIds = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const todayRows = [
@@ -955,6 +1107,7 @@
         <div class="page-actions">
           <button class="btn btn-primary new-task-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
           <button class="btn" type="button" onclick="HelixUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
+          <button class="btn btn-quiet" type="button" onclick="HelixUI.openShutdown()">${icons.check}<span>Clore la journée</span></button>
         </div>
       </header>
       <nav class="overview-strip ${decideTotal + dueToday.length + todayEvents.length === 0 ? "is-empty" : ""}" aria-label="Résumé du jour">
@@ -971,6 +1124,11 @@
           <span class="overview-value">${todayEvents.length}</span>
         </button>
       </nav>
+
+      ${planned ? `<div class="today-progress">
+        <p class="today-progress-text"><strong class="is-done">${plural(doneCount, "faite", "faites")}</strong> · ${plural(remainingCount, "restante", "restantes")}${needsDecision.length ? ` · dont ${needsDecision.length} en retard` : ""}</p>
+        <div class="today-progress-track" role="progressbar" aria-label="Tâches faites aujourd’hui" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${doneCount}" aria-valuetext="${doneCount} sur ${planned} faites"><span style="width: ${Math.round((doneCount / planned) * 100)}%"></span></div>
+      </div>` : ""}
 
       <div class="today-grid">
         <div class="today-primary">
@@ -992,7 +1150,7 @@
               <div><h2 class="panel-title" id="weekHeading">Les prochains jours</h2><p class="panel-description">Échéances des 7 prochains jours.</p></div>
               <span class="panel-count">${dueWeek.length}</span>
             </header>
-            <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueLabel(task, { weekday: "short", day: "numeric", month: "short" })}</time><div class="week-copy"><strong>${esc(task.title)}</strong><span>${esc(task.category || "Sans catégorie")}</span></div>${taskRowAction(task)}</div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine.</strong><p>Tu peux planifier une tâche sans date et la compléter plus tard.</p></div>'}</div>
+            <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueChip(task, now, { weekday: "short", day: "numeric", month: "short" })}</time><div class="week-copy"><strong>${esc(task.title)}</strong><span>${esc(task.category || "Sans catégorie")}</span></div>${taskRowAction(task)}</div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine.</strong><p>Tu peux planifier une tâche sans date et la compléter plus tard.</p></div>'}</div>
           </section>
         </div>
 
@@ -1001,7 +1159,7 @@
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
+              <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description sync-line ${syncLine.cls}">${syncLine.html}</p></div>
               <span class="status-pill ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : sourceWarnings.length ? "Avertissement" : "À jour"}</span>
             </header>
             ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
@@ -1031,7 +1189,7 @@
 
           <section class="panel" aria-labelledby="recentHeading">
             <header class="panel-header"><div><h2 class="panel-title" id="recentHeading">Récemment reçu</h2><p class="panel-description">${plural(dashboard.totals.items, "élément")} dans ton hub.</p></div><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('inbox')">Tout voir</button></header>
-            <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || '<p class="activity-empty">Aucun élément pour le moment.</p>'}</div>
+            <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml("Rien de reçu pour l’instant.", "Les éléments de tes sources arrivent ici après une synchro.", "Voir les sources", () => navigate("settings"))}</div>
             <div class="stats-line"><span><strong>${Number(dashboard.totals.documents) || 0}</strong> ${Number(dashboard.totals.documents) > 1 ? "documents" : "document"}</span><span><strong>${Number(dashboard.totals.unread) || 0}</strong> ${Number(dashboard.totals.unread) > 1 ? "non lus" : "non lu"}</span></div>
           </section>
         </aside>
@@ -1237,7 +1395,7 @@
       ${timedEvents.length || timedTasks.length
         ? `<div class="tl-grid" style="height:${(last - first) * HOUR_PX + 8}px">${hours.join("")}<div class="tl-track">${eventBlocks}${taskMarks}${nowLine}</div></div>
           <div class="tl-list list">${list}</div>`
-        : `<div class="empty-inline"><span>La journée est dégagée.<span class="visually-hidden"> Ajoute une tâche ou un événement pour la remplir.</span></span><button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Ajouter une tâche</span></button></div>`}
+        : emptyHtml("La journée est dégagée.", "Ajoute une tâche ou un événement pour la remplir.", "Ajouter une tâche", () => openTaskComposer())}
     </section>`;
   }
 
@@ -1306,6 +1464,27 @@
     return task.due_all_day
       ? formatDate(task.due_at, { ...options, dateOnly: true })
       : formatDate(task.due_at, options);
+  }
+
+  // Relative label for due chips: "dans 2 h", "demain 14:00", "lundi 09:00". Overdue dates and dates a week or more
+  // away keep the absolute label (fallbackOptions), so red stays reserved for overdue.
+  function dueChip(task, now = new Date(), fallbackOptions = {}) {
+    if (!task.due_at) return "";
+    const due = new Date(task.due_at);
+    if (Number.isNaN(due.getTime())) return dueLabel(task, fallbackOptions);
+    const days = Math.round((startOfLocalDay(due) - startOfLocalDay(now)) / 86400000);
+    // An all-day task is due on its day, so it is only overdue from the next day on.
+    if (task.due_all_day ? days < 0 : due.getTime() < now.getTime()) return dueLabel(task, fallbackOptions);
+    const time = task.due_all_day ? "" : ` ${due.toLocaleTimeString("fr-CH", { hour: "2-digit", minute: "2-digit" })}`;
+    if (days === 0 && !task.due_all_day) {
+      const minutes = Math.round((due - now) / 60000);
+      if (minutes < 60) return `dans ${Math.max(1, minutes)} min`;
+      if (minutes < 360) return `dans ${Math.round(minutes / 60)} h`;
+    }
+    if (days === 0) return `aujourd’hui${time}`;
+    if (days === 1) return `demain${time}`;
+    if (days < 7) return `${new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(due)}${time}`;
+    return dueLabel(task, fallbackOptions);
   }
 
   function isoDate(date) {
@@ -1389,7 +1568,7 @@
     const bucket = taskBucket(task);
     const done = task.status === "done";
     const due = task.due_at
-      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
+      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueChip(task, new Date(), { weekday: "short" })}</time>`
       : '<span class="task-card-due is-none">Sans date</span>';
     const moveTargets = BOARD_COLUMNS.filter(([key]) => key !== bucket && key !== "overdue");
     return `<article class="task-card ${done ? "is-done" : ""} ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
@@ -1633,16 +1812,13 @@
     if (!target) return;
     const tasks = (state.allTasks || []).filter((task) => taskMatchesFilter(task, state.taskFilter) && taskPassesFilters(task));
     if (!tasks.length) {
-      const emptyText = state.taskFilter === "today"
-        ? ["Rien d’autre prévu aujourd’hui.", "Les tâches avec une échéance aujourd’hui apparaissent ici."]
-        : state.taskFilter === "review"
-          ? ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture."]
-          : state.taskFilter === "done"
-            ? ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille."]
-            : state.taskFilter === "dismissed"
-              ? ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte."]
-              : ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète."];
-      target.innerHTML = `<div class="empty-state"><strong>${emptyText[0]}</strong><p>${emptyText[1]}</p>${state.taskFilter === "active" ? `<button class="btn btn-primary empty-action" type="button" onclick="HelixUI.openTaskComposer()">${icons.add}<span>Créer une tâche</span></button>` : ""}</div>`;
+      const [title, hint, label, action] = {
+        today: ["Rien d’autre prévu aujourd’hui.", "Les tâches avec une échéance aujourd’hui apparaissent ici.", "Voir toutes les tâches", () => setTaskFilter("active")],
+        review: ["Aucune échéance à décider.", "Si une date passe, Helix te demandera quoi faire à la prochaine ouverture.", "Voir les tâches actives", () => setTaskFilter("active")],
+        done: ["Aucune tâche terminée pour l’instant.", "Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille.", "Ouvrir la Corbeille", () => navigate("trash")],
+        dismissed: ["Aucune tâche retirée.", "Retirer une tâche la masque seulement dans Helix ; la source reste intacte.", "Ouvrir la Corbeille", () => navigate("trash")],
+      }[state.taskFilter] || ["Ta liste est vide.", "Ajoute une tâche, ou transforme un événement du calendrier en action concrète.", "Créer une tâche", () => openTaskComposer()];
+      target.replaceChildren(emptyState(title, hint, label, action));
       return;
     }
     target.innerHTML = tasks.map((task) => taskRow(task)).join("");
@@ -1832,8 +2008,8 @@
     </div>`;
   }
 
-  function checklistEditor(task) {
-    const items = Array.isArray(task.checklist) ? [...task.checklist].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
+  function checklistEditor(task, removing = new Map()) {
+    const items = Array.isArray(task.checklist) ? [...task.checklist].filter((item) => !removing.has(item.id)).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
     return `<section class="sheet-section" aria-labelledby="checklistHeading">
       <h3 id="checklistHeading">Liste de contrôle ${items.length ? `<span class="checklist-count">${items.filter((i) => i.done).length}/${items.length}</span>` : ""}</h3>
       <ul class="checklist" id="checklistItems">${items.map((item, index) => `<li data-check-id="${Number(item.id)}">
@@ -1849,6 +2025,7 @@
   }
 
   async function openTaskDetail(id) {
+    const removing = new Map(); // checklist items hidden until their undo window ends
     let task = (state.allTasks || []).find((entry) => Number(entry.id) === Number(id));
     try {
       const fresh = await optionalApi(`/api/tasks/${Number(id)}`);
@@ -1899,7 +2076,7 @@
           ${editable && (state.tagList || []).length ? `<div class="tag-suggestions" aria-label="Étiquettes fréquentes">${state.tagList.slice(0, 8).map((entry) => `<button type="button" data-add-tag="${esc(entry.tag)}">#${esc(entry.tag)}</button>`).join("")}</div>` : ""}
           <p class="field-hint">Sépare les étiquettes par des virgules.</p></section>` : ""}
         ${caps.description ? `<section class="sheet-section"><label class="form-field">Notes<textarea name="description" rows="4" maxlength="4000" placeholder="Détails, liens, étapes…">${esc(task.description || "")}</textarea></label></section>` : ""}
-        ${caps.checklist ? checklistEditor(task) : ""}
+        ${caps.checklist ? checklistEditor(task, removing) : ""}
         ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence" ${editable ? "" : "disabled"}>
           ${recurrenceOptions(task.recurrence)}
         </select></label>
@@ -1992,13 +2169,37 @@
         const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
         if (updated && updated.id) Object.assign(task, updated);
         const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-        if (section) section.outerHTML = checklistEditor(task);
+        if (section) section.outerHTML = checklistEditor(task, removing);
         bindChecklist();
         changed = true;
         status.textContent = label;
+        return true;
       } catch (failure) {
         error.textContent = failure.message;
+        return false;
       }
+    };
+    // Removal is deferred: the row hides at once, DELETE is sent when the 5 s undo window ends (or on another toast or page leave).
+    const rerenderChecklist = () => {
+      if (!sheet.isConnected) return;
+      const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
+      if (section) section.outerHTML = checklistEditor(task, removing);
+      bindChecklist();
+    };
+    const undoRemovals = () => { removing.clear(); rerenderChecklist(); status.textContent = "Rétabli."; };
+    const commitRemovals = async () => {
+      const ids = [...removing.keys()];
+      if (!ids.length) return;
+      for (const id of ids) {
+        try {
+          Object.assign(task, await api(`/api/tasks/${task.id}/checklist/${id}`, { method: "DELETE" }));
+        } catch (failure) {
+          toast(failure.message);
+        }
+      }
+      ids.forEach((id) => removing.delete(id));
+      changed = true;
+      if (sheet.isConnected) { rerenderChecklist(); status.textContent = "Élément supprimé."; } else refresh();
     };
     const bindChecklist = () => {
       const list = sheet.querySelector("#checklistItems");
@@ -2007,8 +2208,16 @@
         event.stopPropagation();
         checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? "Coché." : "Décoché.");
       }));
-      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () =>
-        checklistCall(`/${button.dataset.checkRemove}`, { method: "DELETE" }, "Élément supprimé.")));
+      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () => {
+        const id = Number(button.dataset.checkRemove);
+        const item = (task.checklist || []).find((entry) => entry.id === id);
+        if (!item || removing.has(id)) return; // already hidden: a second click does nothing
+        removing.set(id, item);
+        rerenderChecklist();
+        const count = removing.size;
+        const label = count === 1 ? `« ${item.text} »` : plural(count, "élément");
+        toast(`${label} supprimé${count > 1 ? "s" : ""}.`, { key: `checklist-${task.id}`, label: "Annuler", run: undoRemovals, commit: commitRemovals });
+      }));
       list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
         const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
         const from = ids.indexOf(Number(button.dataset.checkMove));
@@ -2684,7 +2893,8 @@
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelixUI.toggleHiddenEvents(this.checked)"><span>Montrer ${plural(hiddenCount, "événement masqué", "événements masqués")}</span></label>` : ""}
       </div>
       ${calendarFilterBar(calendarFilters(events))}
-      <div class="agenda agenda-${mode}">${allCalendarsHidden ? '<section class="panel"><div class="empty-state"><strong>Tous les agendas sont masqués.</strong><p>Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.</p><button class="btn btn-small" type="button" onclick="HelixUI.showAllCalendars()">Tout afficher</button></div></section>' : body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
+      <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
+    bindAgendaSwipe(page);
     if (state.focusEvent) {
       const id = state.focusEvent;
       state.focusEvent = null;
@@ -2692,6 +2902,27 @@
       if (card) highlightRow(card);
       openEventDialog(id);
     }
+  }
+
+  // Phone agenda: a horizontal swipe moves one week, like the arrows. Mostly-vertical moves still scroll the page.
+  function bindAgendaSwipe(page) {
+    const agenda = page.querySelector(".agenda");
+    if (!agenda || !window.matchMedia("(max-width: 800px)").matches) return;
+    let start = null;
+    agenda.addEventListener("touchstart", (event) => {
+      const touch = event.touches.length === 1 ? event.touches[0] : null;
+      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre") ? { x: touch.clientX, y: touch.clientY } : null;
+    }, { passive: true });
+    agenda.addEventListener("touchcancel", () => { start = null; }, { passive: true });
+    agenda.addEventListener("touchend", (event) => {
+      if (!start) return;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      start = null;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 2) return;
+      shiftAgenda(dx < 0 ? 1 : -1);
+    }, { passive: true });
   }
 
   function shiftAgenda(direction) {
@@ -2883,7 +3114,7 @@
       dialog.innerHTML = `<div class="dialog-panel">
         <header class="dialog-head"><div><h2>${esc(item.title)}</h2><p>${esc(item.category || "À trier")} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""}</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="this.closest('dialog').close();this.closest('dialog').remove()">${icons.close}<span>Fermer</span></button></header>
         <div class="dialog-body">
-          <div class="prose">${esc(item.body_md || item.summary || "Pas de contenu détaillé.")}</div>
+          <div class="prose doc-rendered" data-md>${esc(item.body_md || item.summary || "Pas de contenu détaillé.")}</div>
           ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
           ${detail.documents?.length ? `<h3 class="panel-title">Documents</h3>${detail.documents.map((document) => `<p><a href="/api/documents/${Number(document.id)}/file" target="_blank" rel="noreferrer">${esc(document.title)}</a> · ${Math.round(document.size / 1024)} Ko</p>`).join("")}` : ""}
           ${detail.tasks?.length ? `<p class="panel-description">Une tâche est déjà liée à cet élément.</p>` : `<button class="btn btn-primary" type="button" onclick="HelixUI.createTaskFromItem(${Number(item.id)});this.closest('dialog').close();this.closest('dialog').remove()">${icons.add}<span>Créer une tâche depuis cet élément</span></button>`}
@@ -2892,6 +3123,7 @@
         </div>
       </div>`;
       document.body.appendChild(dialog);
+      hydrateMarkdown(dialog);
       dialog.addEventListener("click", (event) => {
         if (event.target === dialog) {
           dialog.close();
@@ -2977,9 +3209,9 @@
       </div>
       <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="reopen">Rouvrir</button></div>
     </article>`;
-    const section = (id, title, description, count, body, empty) => `<section class="panel" aria-labelledby="${id}">
+    const section = (id, title, description, count, body, empty, action) => `<section class="panel" aria-labelledby="${id}">
       <header class="panel-header"><div><h2 class="panel-title" id="${id}">${title}</h2><p class="panel-description">${description}</p></div><span class="panel-count">${count}</span></header>
-      ${count ? `<div class="list">${body}</div>` : `<div class="empty-state"><strong>${empty[0]}</strong><p>${empty[1]}</p></div>`}
+      ${count ? `<div class="list">${body}</div>` : emptyHtml(empty[0], empty[1], action[0], action[1])}
     </section>`;
     const actions = deleted.length
       ? '<button class="btn btn-quiet source-remove" type="button" data-trash-empty>Vider la corbeille</button>'
@@ -2989,13 +3221,13 @@
       <div class="trash-sections">
         ${section("trashDeletedHeading", "Supprimés", "Restaure-les, ou supprime-les pour de bon.", deleted.length,
           deleted.map(trashRow).join(""),
-          ["Rien dans la corbeille.", "Les tâches et événements que tu supprimes arrivent ici."])}
+          ["Rien dans la corbeille.", "Les tâches et événements que tu supprimes arrivent ici."], ["Voir les tâches", () => navigate("tasks")])}
         ${section("trashArchivedHeading", "Événements archivés", "Passés et mis de côté. Ils ne sont plus dans l’agenda.", archived.length,
           archived.map(archivedRow).join(""),
-          ["Aucun événement archivé.", "Un événement passé que tu archives reste ici."])}
+          ["Aucun événement archivé.", "Un événement passé que tu archives reste ici."], ["Ouvrir l’agenda", () => navigate("calendar")])}
         ${section("trashDoneHeading", "Terminées", "Tâches terminées il y a plus de 24 h.", done.length,
           done.map(doneRow).join(""),
-          ["Aucune tâche terminée ici.", "Une tâche terminée disparaît des listes après 24 h et reste visible ici."])}
+          ["Aucune tâche terminée ici.", "Une tâche terminée disparaît des listes après 24 h et reste visible ici."], ["Voir les tâches", () => navigate("tasks")])}
       </div>`;
     page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
       const row = button.closest("[data-trash-id]");
@@ -3139,7 +3371,7 @@
     return `<article class="inbox-preview" data-preview="${Number(item.id)}">
       <header><h2 class="inbox-preview-title">${esc(item.title)}</h2>
         <p class="inbox-preview-meta">${esc(item.source_name || "Autres")} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""} · ${esc(formatDate(item.fetched_at))}${item.due_at ? ` · échéance ${esc(formatDate(item.due_at))}` : ""}</p></header>
-      <div class="prose inbox-preview-body">${esc(body)}</div>
+      <div class="prose doc-rendered inbox-preview-body" data-md>${esc(body)}</div>
       ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
       ${sheet ? `<div class="inbox-actions is-sheet" data-id="${Number(item.id)}">
         ${unread ? '<button class="btn" type="button" data-act="read">Lu</button>' : ""}
@@ -3165,7 +3397,7 @@
       : "Rien à trier.";
     if (!data.counts.total) {
       page.innerHTML = `${pageHeader("Boîte de réception", sub)}
-        <section class="panel"><div class="empty-state inbox-zero">${icons.check}<strong>Tout est trié</strong><p>Ce qui arrive de tes sources apparaîtra ici.</p></div></section>`;
+        <section class="panel">${emptyHtml("Tout est trié", "Ce qui arrive de tes sources apparaîtra ici.", "Voir les sources", () => navigate("settings"), icons.check, "inbox-zero")}</section>`;
       return;
     }
     const groups = data.sources.map((src) => ({ src, rows: inbox.items.filter((i) => (i.source_id ?? null) === src.id) })).filter((g) => g.rows.length);
@@ -3202,7 +3434,7 @@
       document.getElementById("inboxSel").textContent = n ? plural(n, "choisi") : "Tout choisir";
       document.getElementById("inboxAll").checked = n === inbox.items.length;
       const item = find(inbox.active);
-      if (inboxWide()) side.innerHTML = item ? inboxPreview(item) : '<p class="panel-description">Choisis un élément pour le lire.</p>';
+      if (inboxWide()) { side.innerHTML = item ? inboxPreview(item) : '<p class="panel-description">Choisis un élément pour le lire.</p>'; hydrateMarkdown(side); }
       inbox.index = Math.max(0, inbox.items.findIndex((i) => i.id === inbox.active));
     };
     const openSheet = (item) => {
@@ -3213,6 +3445,7 @@
       dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item, true)}</div>
         <div class="inbox-sheet-foot"><button class="btn btn-quiet" type="button" data-close>Fermer</button></div></div>`;
       document.body.appendChild(dialog);
+      hydrateMarkdown(dialog);
       dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
       dialog.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
         const id = Number(b.closest("[data-id]").dataset.id);
@@ -3263,7 +3496,7 @@
       document.querySelectorAll(".inbox-row").forEach((r) => r.setAttribute("aria-current", String(Number(r.dataset.id) === inbox.active)));
       document.querySelector(`.inbox-row[data-id="${inbox.active}"]`)?.scrollIntoView({ block: "nearest" });
       const side = document.getElementById("inboxSide");
-      if (side && inboxWide()) side.innerHTML = inboxPreview(inbox.items[next]);
+      if (side && inboxWide()) { side.innerHTML = inboxPreview(inbox.items[next]); hydrateMarkdown(side); }
       inbox.index = next;
     } else if (event.key === "x") {
       if (inbox.active == null) return false;
@@ -3327,7 +3560,7 @@
 
   async function viewDocuments(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des documents");
+    showSkeleton(page, "Chargement des documents", "cards");
     const docs = await api("/api/documents");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.documents = docs;
@@ -3378,7 +3611,7 @@
         button.setAttribute("aria-pressed", String(button.dataset.docFilter === state.documentKind));
       });
       document.getElementById("documentList").innerHTML = found.map(documentCard).join("")
-        || `<div class="empty-state docs-empty"><strong>Aucun document ne correspond.</strong><p>Essaie un autre mot ou retire le filtre de type.</p><button class="btn" type="button" onclick="document.getElementById('documentSearch').value='';HelixUI.setDocumentFilter('all')">Tout afficher</button></div>`;
+        || emptyHtml("Aucun document ne correspond.", "Essaie un autre mot ou retire le filtre de type.", "Tout afficher", () => { document.getElementById("documentSearch").value = ""; setDocumentFilter("all"); }, "", "docs-empty");
     };
 
     document.getElementById("documentSearch").addEventListener("input", render);
@@ -3410,6 +3643,7 @@
   // Document viewer: a side panel on wide screens, full screen on phones.
   // Previews come from /api/documents/{id}/view (sanitized on the server).
   let docViewerKeys = null;
+  let docViewerOpener = null; // the element that opened the viewer: focus goes back there on close
 
   function closeDocument() {
     const panel = document.querySelector(".doc-viewer");
@@ -3418,11 +3652,16 @@
     const hadFocus = panel.contains(document.activeElement);
     panel.remove();
     if (hadFocus) {
-      const main = document.querySelector(".app-main");
-      if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+      const opener = docViewerOpener;
+      if (opener?.isConnected) { opener.focus({ preventScroll: true }); }
+      else {
+        const main = document.querySelector(".app-main");
+        if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+      }
     }
     if (docViewerKeys) document.removeEventListener("keydown", docViewerKeys);
     docViewerKeys = null;
+    docViewerOpener = null;
   }
 
   function docSheet(sheet) {
@@ -3462,7 +3701,7 @@
     } else if (kind === "xlsx" || kind === "csv") {
       const sheets = view.sheets || [];
       if (!sheets.length) return void (body.innerHTML = fallback);
-      body.innerHTML = `${note}<div class="doc-sheet-tabs" role="tablist"></div><div class="doc-sheet-wrap"></div>`;
+      body.innerHTML = `${note}<div class="doc-sheet-tabs"></div><div class="doc-sheet-wrap"></div>`;
       const tabs = body.querySelector(".doc-sheet-tabs");
       const wrap = body.querySelector(".doc-sheet-wrap");
       const show = (index) => {
@@ -3474,13 +3713,12 @@
           info.textContent = `Affichage limité à ${sheet.rows.length} lignes. Télécharge le fichier pour tout voir.`;
           wrap.appendChild(info);
         }
-        tabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
+        tabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
       };
       sheets.forEach((sheet, index) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "doc-sheet-tab";
-        button.setAttribute("role", "tab");
         button.textContent = sheet.name;
         button.addEventListener("click", () => show(index));
         tabs.appendChild(button);
@@ -3501,7 +3739,24 @@
     }
   }
 
-  // Table of contents from h1–h3; [[wikilinks]] open a document with the same name, if one exists.
+  // [[name]] in a note or a document: the server resolves it (note first, then document, file name without extension,
+  // case-insensitive) and the reader opens it. Unknown names get a short message.
+  async function openWikilink(name) {
+    const { match } = await api(`/api/links/resolve?name=${encodeURIComponent(name)}`);
+    if (!match) return toast(`Pas de note ni de document « ${name} ».`);
+    if (match.kind === "note") {
+      notesUI.active = match.id;
+      notesUI.tab = "preview";
+      return navigate("notes");
+    }
+    const docs = state.documents || await api("/api/documents");
+    state.documents = docs;
+    if (state.view === "documents") return openDocument(match.id);
+    navigate("documents");
+    setTimeout(() => openDocument(match.id), 300);
+  }
+
+  // Table of contents from h1–h3; [[wikilinks]] open the note or document they name.
   function wireDocMarkdown(body) {
     const rendered = body.querySelector(".doc-rendered");
     const headings = [...rendered.querySelectorAll("h1, h2, h3")];
@@ -3523,13 +3778,7 @@
       const link = event.target.closest(".doc-wikilink");
       if (!link) return;
       event.preventDefault();
-      const target = link.dataset.wikilink.trim().toLocaleLowerCase("fr");
-      const match = (state.documents || []).find((item) => {
-        const name = item.title.replace(/\.[^.]+$/, "").toLocaleLowerCase("fr");
-        return name === target;
-      });
-      if (match) openDocument(match.id);
-      else toast(`Pas de document « ${link.dataset.wikilink} » dans Documents.`);
+      openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
     });
   }
 
@@ -3539,7 +3788,10 @@
     const kind = documentKind(doc);
     const meta = DOCUMENT_KINDS[kind];
     const fileUrl = `/api/documents/${Number(doc.id)}/file`;
+    // Remember the opener from the first open; switching between documents keeps the same opener.
+    const opener = document.querySelector(".doc-viewer") ? docViewerOpener : document.activeElement;
     closeDocument();
+    docViewerOpener = opener;
     const panel = document.createElement("aside");
     panel.className = "doc-viewer";
     panel.setAttribute("role", "dialog");
@@ -3586,7 +3838,7 @@
 
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "write" };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "preview" };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
@@ -3742,8 +3994,8 @@
   function noteListHtml() {
     if (!notesUI.notes.length) {
       return notesUI.q || notesUI.tag
-        ? '<div class="empty-state"><strong>Aucune note trouvée.</strong><p>Essaie un autre mot ou retire le filtre.</p></div>'
-        : '<div class="empty-state"><strong>Pas encore de notes.</strong><p>Crée une note pour garder une décision ou une idée importante.</p></div>';
+        ? emptyHtml("Aucune note trouvée.", "Essaie un autre mot ou retire le filtre.", "Nouvelle note", () => document.getElementById("noteNew")?.click())
+        : emptyHtml("Pas encore de notes.", "Crée une note pour garder une décision ou une idée importante.", "Nouvelle note", () => document.getElementById("noteNew")?.click());
     }
     return notesUI.notes.map((note) => {
       const excerpt = noteExcerpt(note.body_md);
@@ -3756,7 +4008,7 @@
   }
 
   function noteEditorHtml(note) {
-    if (!note) return '<div class="empty-state note-empty"><strong>Choisis une note</strong><p>Ou crée-en une avec « Nouvelle note ».</p></div>';
+    if (!note) return emptyHtml("Choisis une note", "Ou crée-en une avec « Nouvelle note ».", "Nouvelle note", () => document.getElementById("noteNew")?.click(), "", "note-empty");
     return `<div class="note-editor" data-id="${Number(note.id)}">
       <div class="note-editor-bar">
         <button class="btn btn-quiet note-back" type="button" id="noteBack">← Notes</button>
@@ -3768,14 +4020,15 @@
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${esc(note.title)}" placeholder="Titre de la note">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
       <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="Étiquettes, séparées par des virgules">
-      <div class="note-tabs" role="tablist" aria-label="Écrire ou aperçu">
-        <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">Écrire</button>
-        <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">Aperçu</button>
+      <div class="note-tabs" role="tablist" aria-label="Lire ou modifier">
+        <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">Lire</button>
+        <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">Modifier</button>
       </div>
       <div class="note-panes" data-tab="${notesUI.tab}">
         <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="Contenu en Markdown" placeholder="Écris en Markdown. [[Titre]] relie une autre note.">${esc(note.body_md)}</textarea>
         <div id="notePreview" class="note-preview doc-rendered" aria-label="Aperçu"></div>
       </div>
+      <section class="note-backlinks" id="noteBacklinks" aria-label="Mentionné dans"></section>
     </div>`;
   }
 
@@ -3876,21 +4129,31 @@
         const link = event.target.closest(".doc-wikilink");
         if (!link) return;
         event.preventDefault();
-        const name = link.dataset.wikilink.trim().toLocaleLowerCase("fr");
-        const target = notesUI.notes.find((n) => n.title.trim().toLocaleLowerCase("fr") === name);
-        if (target) return open(target.id);
-        const docs = state.documents || await api("/api/documents").catch(() => []);
-        const doc = docs.find((d) => d.title.replace(/\.[^.]+$/, "").toLocaleLowerCase("fr") === name);
-        if (doc) { state.documents = docs; navigate("documents"); setTimeout(() => openDocument(doc.id), 300); }
-        else toast(`Pas de note ni de document « ${link.dataset.wikilink} ».`);
+        openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
       });
       renderNotePreview(body.value);
+      loadBacklinks(note.id);
+    };
+    // Notes that link to this one. Loaded when the note opens; a late answer for another note is dropped.
+    const loadBacklinks = async (id) => {
+      try {
+        const { notes: found } = await api(`/api/notes/${id}/backlinks`);
+        const panel = document.getElementById("noteBacklinks");
+        if (!panel || notesUI.active !== id) return;
+        panel.innerHTML = `<h3 class="panel-title">Mentionné dans</h3>${found.length
+          ? `<ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(n.title)}</button></li>`).join("")}</ul>`
+          : '<p class="panel-description">Aucune autre note ne renvoie ici.</p>'}`;
+        panel.addEventListener("click", (event) => {
+          const button = event.target.closest("[data-id]");
+          if (button) open(Number(button.dataset.id));
+        });
+      } catch { /* the panel stays empty */ }
     };
     paintList();
     if (notesUI.active != null) await open(notesUI.active); else main.innerHTML = noteEditorHtml(null);
     list.addEventListener("click", (event) => {
       const row = event.target.closest(".note-row");
-      if (row) open(Number(row.dataset.id));
+      if (row) { notesUI.tab = "preview"; open(Number(row.dataset.id)); }
     });
     document.getElementById("noteTagFilters").addEventListener("click", async (event) => {
       const button = event.target.closest("[data-tag]");
@@ -3911,6 +4174,7 @@
         notesUI.q = ""; notesUI.tag = "";
         document.getElementById("noteSearch").value = "";
         await reload();
+        notesUI.tab = "write";
         await open(note.id);
         document.getElementById("noteTitle")?.focus();
       } catch (failure) { toast(failure.message); }
@@ -4080,7 +4344,7 @@
 
   async function viewStats(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des statistiques");
+    showSkeleton(page, "Chargement des statistiques", "cards");
     const stats = await api("/api/stats");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const t = stats.tasks;
@@ -4763,7 +5027,9 @@
       ${navButton("stats", "Statistiques", "stats")}
       ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
+      <button class="nav-link" type="button" data-shutdown>${icons.check}<span>Clore la journée</span></button>
       <button class="logout-button" type="button" onclick="HelixUI.logout()">Se déconnecter</button>`;
+    dialog.querySelector("[data-shutdown]").addEventListener("click", () => { dialog.close(); openShutdown(); });
     dialog.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {
         dialog.close();
@@ -4795,7 +5061,7 @@
       </section>`;
       return;
     }
-    page.innerHTML = `<div class="error-state"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelixUI.refresh()">Réessayer</button></div>`;
+    page.innerHTML = `<div class="error-state" role="alert"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelixUI.refresh()">Réessayer</button></div>`;
   }
 
   // Deep links from ntfy: /?task=<id> highlights a task on Today, /?view=<name> opens a view.
@@ -5094,6 +5360,22 @@
     return target && (target.isContentEditable || target.matches?.("input, textarea, select"));
   }
 
+  const PALETTE_RECENT_KEY = "helix-palette-recent";
+  const GO_KEYS = { j: "today", t: "tasks", a: "calendar", b: "inbox", d: "documents", n: "notes", s: "stats", c: "trash", r: "settings" };
+  const GO_LABELS = [["j", "Aujourd’hui"], ["t", "Tâches"], ["a", "Agenda"], ["b", "Boîte de réception"], ["d", "Documents"], ["n", "Notes"], ["s", "Statistiques"], ["c", "Corbeille"], ["r", "Réglages"]];
+  let chordDeadline = 0; // "g" was pressed: the next key picks a page within 1.5 s
+
+  // Recents: the last five views or tasks opened from the palette, kept on this device.
+  const recordKey = (record) => (record.kind === "view" ? `view:${record.view}` : `task:${record.id}`);
+  function readRecent() {
+    try { return JSON.parse(localStorage.getItem(PALETTE_RECENT_KEY) || "[]").slice(0, 5); } catch { return []; }
+  }
+  function rememberRecent(record) {
+    const next = [record, ...readRecent().filter((item) => recordKey(item) !== recordKey(record))].slice(0, 5);
+    try { localStorage.setItem(PALETTE_RECENT_KEY, JSON.stringify(next)); } catch { /* private mode: recents are optional */ }
+  }
+  const recordAction = (record) => (record.kind === "view" ? () => navigate(record.view) : () => openTaskDetail(record.id));
+
   async function openPalette() {
     if (document.getElementById("palette")) return;
     const dialog = document.createElement("dialog");
@@ -5104,7 +5386,7 @@
       <label class="palette-search">${icons.search}<span class="visually-hidden">Rechercher</span>
         <input type="search" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" placeholder="Aller à, chercher une tâche, ou écrire une nouvelle tâche…" autocomplete="off"></label>
       <ul class="palette-list" id="paletteList" role="listbox"></ul>
-      <p class="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> ouvrir · <kbd>Échap</kbd> fermer · <kbd>n</kbd> nouvelle tâche</p>
+      <p class="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> ouvrir · <kbd>Échap</kbd> fermer · <kbd>?</kbd> raccourcis</p>
     </div>`;
     document.body.appendChild(dialog);
     const input = dialog.querySelector("input");
@@ -5114,26 +5396,43 @@
     let items = [];
     let index = 0;
     const run = (item) => {
+      if (item.record) rememberRecent(item.record);
       dialog.close();
       item.run();
     };
     const render = () => {
-      const query = fold(input.value.trim());
-      const views = PALETTE_VIEWS.filter(([, label]) => !query || fold(label).includes(query))
-        .map(([view, label, icon]) => ({ label, hint: "Aller à", icon, run: () => navigate(view) }));
-      const actions = [
-        { label: input.value.trim() ? `Nouvelle tâche : « ${input.value.trim()} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: input.value.trim() }) },
-        { label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
-        { label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
-      ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
+      const typed = input.value.trim();
+      const query = fold(typed);
+      const recents = query ? [] : readRecent().map((record) => ({
+        group: "Récents", label: record.label, hint: record.kind === "view" ? "Aller à" : "Tâche",
+        icon: record.kind === "view" ? record.view : "tasks", record, run: recordAction(record),
+      }));
       const found = query
         ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query))
           .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).slice(0, 6)
-          .map((task) => ({ label: task.title, hint: `${task.status === "done" ? "Terminée" : task.status === "late" ? "En retard" : "Tâche"}${task.due_at ? ` · ${dueLabel(task, { weekday: "short" })}` : ""}`, icon: task.status === "done" ? "check" : "tasks", run: () => openTaskDetail(task.id) }))
+          .map((task) => ({
+            group: "Tâches", label: task.title,
+            hint: `${task.status === "done" ? "Terminée" : task.status === "late" ? "En retard" : "Tâche"}${task.due_at ? ` · ${dueLabel(task, { weekday: "short" })}` : ""}`,
+            icon: task.status === "done" ? "check" : "tasks",
+            record: { kind: "task", id: task.id, label: task.title }, run: () => openTaskDetail(task.id),
+          }))
         : [];
-      items = query ? [...found, ...views, ...actions] : [...views, ...actions];
+      const views = PALETTE_VIEWS.filter(([, label]) => !query || fold(label).includes(query))
+        .map(([view, label, icon]) => ({ group: "Aller à", label, hint: "Aller à", icon, record: { kind: "view", view, label }, run: () => navigate(view) }));
+      const actions = [
+        { group: "Actions", label: typed ? `Nouvelle tâche : « ${typed} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) },
+        { group: "Actions", label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
+        { group: "Actions", label: "Clore la journée", hint: "Action", icon: "check", run: () => openShutdown() },
+        { group: "Actions", label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
+      ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
+      items = [...recents, ...found, ...views, ...actions];
       index = Math.min(index, Math.max(items.length - 1, 0));
-      list.innerHTML = items.map((item, i) => `<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`).join("")
+      let group = "";
+      list.innerHTML = items.map((item, i) => {
+        const heading = item.group !== group ? `<li class="palette-group" role="presentation">${esc(item.group)}</li>` : "";
+        group = item.group;
+        return `${heading}<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`;
+      }).join("")
         || '<li class="palette-empty" role="option" aria-disabled="true">Aucun résultat.</li>';
       input.setAttribute("aria-activedescendant", items.length ? `palette-${index}` : "");
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -5155,6 +5454,142 @@
     input.focus();
   }
 
+  // "?" opens this sheet; the same keys are listed for the user, so keep them in sync with bindShortcuts.
+  function showShortcuts() {
+    if (document.querySelector("dialog.shortcut-sheet")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "shortcut-sheet";
+    dialog.setAttribute("aria-labelledby", "shortcutTitle");
+    dialog.innerHTML = `<div class="dialog-panel">
+      <header class="dialog-head"><div><h2 id="shortcutTitle">Raccourcis clavier</h2><p>Valables partout, sauf quand tu écris dans un champ.</p></div><button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
+      <div class="dialog-body shortcut-body">
+        <section class="shortcut-group"><h3>Partout</h3>
+          <dl class="shortcut-list">
+            <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Rechercher ou aller à une page</dd></div>
+            <div><dt><kbd>/</kbd></dt><dd>Rechercher</dd></div>
+            <div><dt><kbd>n</kbd></dt><dd>Nouvelle tâche</dd></div>
+            <div><dt><kbd>Ctrl</kbd> <kbd>R</kbd> ou <kbd>F5</kbd></dt><dd>Synchroniser les sources</dd></div>
+            <div><dt><kbd>?</kbd></dt><dd>Afficher cette aide</dd></div>
+            <div><dt><kbd>Échap</kbd></dt><dd>Fermer la fenêtre en cours</dd></div>
+          </dl>
+        </section>
+        <section class="shortcut-group"><h3>Aller à une page</h3>
+          <p class="shortcut-hint">Tape <kbd>g</kbd>, puis une lettre dans la seconde qui suit.</p>
+          <dl class="shortcut-list">
+            ${GO_LABELS.map(([key, label]) => `<div><dt><kbd>g</kbd> <kbd>${key}</kbd></dt><dd>${esc(label)}</dd></div>`).join("")}
+          </dl>
+        </section>
+      </div>
+    </div>`;
+    document.body.appendChild(dialog);
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    dialog.querySelector("[data-close]").focus();
+  }
+
+  // ---------- Fin de journée: what got done, what moves to tomorrow, then a short close ----------
+  // Tomorrow keeps the task's clock time (09:00 for all-day tasks). Uses the existing reschedule action.
+  function tomorrowDueAt(task, now) {
+    const due = task.due_at && !task.due_all_day ? new Date(task.due_at) : null;
+    const when = addDays(now, 1);
+    when.setHours(due ? due.getHours() : 9, due ? due.getMinutes() : 0, 0, 0);
+    return when.toISOString();
+  }
+
+  function moveToTomorrow(task) {
+    return api(`/api/tasks/${task.id}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action: "reschedule", due_at: tomorrowDueAt(task, new Date()) }),
+    });
+  }
+
+  async function openShutdown() {
+    if (document.querySelector("dialog.shutdown-sheet")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "shutdown-sheet";
+    dialog.setAttribute("aria-labelledby", "shutdownTitle");
+    dialog.innerHTML = '<div class="dialog-panel"><p class="visually-hidden" role="status">Chargement de la fin de journée…</p></div>';
+    document.body.appendChild(dialog);
+    let moved = false;
+    let busy = false;
+    dialog.addEventListener("close", () => { dialog.remove(); if (moved) refresh({ quiet: true }); }, { once: true });
+    dialog.showModal();
+
+    let tasks;
+    try { tasks = await recentTasks(); } catch (failure) { dialog.close(); toast(failure.message); return; }
+    const now = new Date();
+    const dayStart = startOfLocalDay(now).getTime();
+    const pending = (task) => (task.status === "open" || task.status === "late") && task.due_at;
+    const done = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now));
+    // Still open today (overdue earlier today included); and overdue from earlier days, in their own group.
+    let open = tasks.filter((task) => pending(task) && sameDay(task.due_at, now));
+    let overdue = tasks.filter((task) => pending(task) && new Date(task.due_at).getTime() < dayStart);
+
+    const pendingRow = (task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><span class="shutdown-meta">${task.due_all_day ? "Toute la journée" : sameDay(task.due_at, now) ? timeLabel(task.due_at) : dueLabel(task, { weekday: "short", day: "numeric", month: "short" })}</span><button class="btn btn-small" type="button" data-tomorrow="${Number(task.id)}" aria-label="Reporter « ${esc(task.title)} » à demain">→ demain</button></li>`;
+    const section = (id, title, list, body) => `<section class="shutdown-group" aria-labelledby="${id}">
+        <h3 id="${id}">${title} <span class="panel-count">${list.length}</span></h3>
+        ${body}
+      </section>`;
+    const paint = () => {
+      const left = open.length + overdue.length;
+      const closing = left
+        ? `${plural(left, "tâche reste", "tâches restent")} ouvertes pour demain${overdue.length ? ` (dont ${overdue.length} en retard)` : ""}. Bonne soirée.`
+        : done.length
+          ? `Journée close : ${plural(done.length, "tâche faite", "tâches faites")}. Bonne soirée.`
+          : "Rien d’ouvert pour aujourd’hui. Bonne soirée.";
+      const list = (items) => `<ul class="shutdown-list">${items.map(pendingRow).join("")}</ul>`;
+      dialog.innerHTML = `<div class="dialog-panel">
+        <header class="dialog-head"><div><h2 id="shutdownTitle">Fin de journée</h2><p>${esc(capitalize(formatDay(now)))}</p></div><button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
+        <div class="dialog-body shutdown-body">
+          ${section("shutdownDoneHeading", "Faites aujourd’hui", done, done.length
+            ? `<ul class="shutdown-list">${done.map((task) => `<li class="shutdown-row"><span class="shutdown-title">${esc(task.title)}</span><time class="shutdown-meta" datetime="${esc(task.done_at)}">${timeLabel(task.done_at)}</time></li>`).join("")}</ul>`
+            : '<p class="shutdown-empty">Rien de coché aujourd’hui pour l’instant.</p>')}
+          ${section("shutdownOpenHeading", "Encore ouvertes", open, open.length ? list(open) : '<p class="shutdown-empty">Aucune tâche ouverte pour aujourd’hui.</p>')}
+          ${overdue.length ? section("shutdownOverdueHeading", "En retard", overdue, list(overdue)) : ""}
+          ${left ? `<button class="btn" type="button" data-all-tomorrow>Tout reporter à demain</button>` : ""}
+          <p class="shutdown-close" role="status">${closing}</p>
+        </div>
+      </div>`;
+    };
+
+    const moveOne = async (task) => {
+      await moveToTomorrow(task);
+      moved = true;
+      open = open.filter((entry) => entry.id !== task.id);
+      overdue = overdue.filter((entry) => entry.id !== task.id);
+    };
+    dialog.addEventListener("click", async (event) => {
+      if (event.target === dialog || event.target.closest("[data-close]")) { dialog.close(); return; }
+      if (busy) return;
+      const one = event.target.closest("[data-tomorrow]");
+      const all = event.target.closest("[data-all-tomorrow]");
+      if (!one && !all) return;
+      busy = true;
+      try {
+        if (one) {
+          const task = [...open, ...overdue].find((entry) => String(entry.id) === one.dataset.tomorrow);
+          if (task) await moveOne(task);
+        } else {
+          const batch = open.length + overdue.length;
+          const failures = [];
+          for (const task of [...open, ...overdue]) {
+            try { await moveOne(task); } catch (failure) { failures.push(failure.message); }
+          }
+          if (failures.length) toast(`${plural(failures.length, "tâche n’a", "tâches n’ont")} pas pu être reportée : ${failures[0]}`);
+          else toast(`${plural(batch, "tâche reportée", "tâches reportées")} à demain.`);
+        }
+      } catch (failure) {
+        toast(failure.message);
+      } finally {
+        busy = false;
+        paint();
+      }
+    });
+    paint();
+  }
+
   function bindShortcuts() {
     document.addEventListener("keydown", (event) => {
       if (!state.user) return;
@@ -5174,13 +5609,23 @@
         return;
       }
       if (typing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
-      if (event.key === "/") { event.preventDefault(); openPalette(); }
+      const chording = chordDeadline > Date.now();
+      chordDeadline = 0;
+      if (chording) {
+        const target = GO_KEYS[event.key];
+        if (target) { event.preventDefault(); navigate(target); }
+        return;
+      }
+      if (event.key === "g") { event.preventDefault(); chordDeadline = Date.now() + 1500; }
+      else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
+      else if (event.key === "/") { event.preventDefault(); openPalette(); }
       else if (state.view === "inbox" && inboxKey(event)) event.preventDefault();
-      else if (event.key === "n") { event.preventDefault(); openTaskComposer(); }
+      else if (event.key === "n" && !event.target.closest?.(".doc-rendered, .prose, #notePreview")) { event.preventDefault(); openTaskComposer(); }
     });
   }
 
   window.HelixUI = {
+    openShutdown,
     openSettings,
     showSettingsSection,
     addNote,

@@ -8,6 +8,7 @@ use helix_core::db;
 use helix_core::models::Note;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const MAX_BODY: usize = 200_000;
 const MAX_TAGS: usize = 20;
@@ -241,11 +242,132 @@ pub struct RenderReq {
     body_md: String,
 }
 
+/// Escapes LIKE wildcards so a name is matched literally (used with `ESCAPE '\'`).
+fn like_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Names a `[[link]]` may resolve to: every note title and document title (file names).
+/// A body without `[[` has no links, so it skips the title query.
+pub async fn link_names(pool: &sqlx::SqlitePool, body: &str) -> Result<HashSet<String>, AppError> {
+    if !body.contains("[[") {
+        return Ok(HashSet::new());
+    }
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM notes UNION ALL SELECT title FROM documents")
+            .fetch_all(pool)
+            .await?;
+    Ok(documents_view::known_link_names(
+        titles.iter().map(String::as_str),
+    ))
+}
+
 /// Sanitized HTML of a draft, same renderer as the docs viewer (wikilinks included).
-pub async fn render(Json(req): Json<RenderReq>) -> Result<Json<Value>, AppError> {
+pub async fn render(
+    State(state): State<AppState>,
+    Json(req): Json<RenderReq>,
+) -> Result<Json<Value>, AppError> {
     clean_body(&req.body_md)?;
+    let known = link_names(&state.pool, &req.body_md).await?;
+    Ok(Json(json!({
+        "html": documents_view::render_markdown(&req.body_md, Some(&known))
+    })))
+}
+
+/// Notes that link to this one (`[[title]]`, any alias or heading), newest first.
+pub async fn backlinks(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    let note = load(&state, id).await?;
+    let mut found = Vec::new();
+    let stem = documents_view::link_search_stem(&note.title);
+    if !stem.is_empty() {
+        // SQL keeps only notes whose body contains the name (LIKE is ASCII case-insensitive, which matches
+        // link matching); the exact check then reads the links. A non-ASCII name cannot be folded in SQL,
+        // so it scans every note that has a link.
+        let candidates: Vec<(i64, String, String)> = if stem.is_ascii() {
+            sqlx::query_as(
+                "SELECT id, title, body_md FROM notes
+                 WHERE id != ? AND body_md LIKE '%[[%' AND body_md LIKE ? ESCAPE '\\'
+                 ORDER BY julianday(updated_at) DESC, id DESC",
+            )
+            .bind(id)
+            .bind(format!("%{}%", like_escape(&stem)))
+            .fetch_all(&state.pool)
+            .await?
+        } else {
+            sqlx::query_as(
+                "SELECT id, title, body_md FROM notes
+                 WHERE id != ? AND body_md LIKE '%[[%'
+                 ORDER BY julianday(updated_at) DESC, id DESC",
+            )
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?
+        };
+        for (other, title, body) in candidates {
+            let links = documents_view::link_target_keys(&body);
+            if links
+                .iter()
+                .any(|key| documents_view::link_matches(key, &note.title))
+            {
+                found.push(json!({ "id": other, "title": title }));
+            }
+        }
+    }
+    Ok(Json(json!({ "notes": found })))
+}
+
+/// Longest `[[name]]` the resolver accepts.
+const MAX_LINK_NAME: usize = 200;
+
+#[derive(Deserialize)]
+pub struct ResolveQuery {
+    name: String,
+}
+
+/// Where a `[[name]]` points: a note first, then a document (file name, case-insensitive).
+pub async fn resolve(
+    State(state): State<AppState>,
+    Query(q): Query<ResolveQuery>,
+) -> Result<Json<Value>, AppError> {
+    // Longer names cannot be a note or file title (titles are capped at 160 characters).
+    if q.name.chars().count() > MAX_LINK_NAME {
+        return Ok(Json(json!({ "match": null })));
+    }
+    let key = documents_view::link_key(&q.name);
+    if key.is_empty() {
+        return Ok(Json(json!({ "match": null })));
+    }
+    // One query over notes then documents. Every title that matches contains the key's stem, so SQL keeps
+    // only those rows; the exact rule (full name or file name without extension) runs on them, notes first.
+    let stem = documents_view::link_search_stem(&key);
+    let pattern = if stem.is_ascii() {
+        format!("%{}%", like_escape(&stem))
+    } else {
+        "%".to_string()
+    };
+    let rows: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT kind, id, title FROM (
+             SELECT 'note' AS kind, id, title FROM notes
+             UNION ALL SELECT 'document' AS kind, id, title FROM documents
+         ) WHERE title LIKE ? ESCAPE '\\'
+         ORDER BY CASE kind WHEN 'note' THEN 0 ELSE 1 END, id",
+    )
+    .bind(pattern)
+    .fetch_all(&state.pool)
+    .await?;
     Ok(Json(
-        json!({ "html": documents_view::render_markdown(&req.body_md) }),
+        match rows
+            .iter()
+            .find(|(_, _, title)| documents_view::link_matches(&key, title))
+        {
+            Some((kind, id, _)) => json!({ "match": { "kind": kind, "id": id } }),
+            None => json!({ "match": null }),
+        },
     ))
 }
 
