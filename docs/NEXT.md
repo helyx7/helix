@@ -23,7 +23,7 @@ Open items are GitHub issues: `gh issue list -R helyx7/helix --state open`
   #45 re-clone the PC and the server afterwards · #46 regenerate the Moodle
   export token · #48 grow the CT 101 disk
 - #38 off-site backup: PR #61 (vault + documents included, USB drop-in) —
-  merge, deploy on CT 101, then the vault lands in the next off-site copy
+  merge, deploy on `<CT>`, then the vault lands in the next off-site copy
 - Older server items: #2 checklist (CT 101) · #3 ntfy account + Android ·
   #4 Moodle ICS · #5 Microsoft Graph (employer approval) ·
   #13 PC notes/documents copied to the server · #14 off-disk backup, update alerts, ports

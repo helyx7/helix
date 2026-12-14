@@ -199,7 +199,7 @@ le journal (il ne tombe pas en échec).
 | Cible | `RESTIC_REPOSITORY` | Remarque |
 |---|---|---|
 | kDrive (WebDAV) | `rclone:kdrive:helix` | rclone configuré dans `/etc/helix/rclone.conf` |
-| Disque USB branché sur l'hôte Proxmox | `/mnt/usb/restic` | à monter dans le CT 101 (point de montage) |
+| Disque USB branché sur l'hôte Proxmox | `/mnt/usb/restic` | à monter dans le conteneur (point de montage) |
 | Autre machine | `sftp:utilisateur@hôte:/chemin` | clé SSH dédiée, hors du dépôt |
 
 **Recommandé : dépôt en ajout seul (append-only).** Un dépôt où l'écrivain ne peut
