@@ -215,7 +215,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 32px;
+  min-height: 40px;
   padding: 5px var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -810,7 +810,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 /* Réglages view: section menu + one section of aligned rows (label and help left, control right). */
 .settings-layout { display: grid; max-width: 1040px; grid-template-columns: 220px minmax(0, 1fr); align-items: start; gap: var(--space-7); }
 .settings-nav { position: sticky; top: 0; display: grid; gap: 2px; }
-.settings-nav-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-2); min-width: 0; min-height: 32px; padding: 5px var(--space-2); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 540; text-align: start; }
+.settings-nav-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-2); min-width: 0; min-height: 40px; padding: 5px var(--space-2); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 540; text-align: start; }
 .settings-nav-item:hover { background: var(--surface-hover); color: var(--text); }
 /* Same active style as the rail (.nav-link). */
 .settings-nav-item[aria-current="true"] { background: var(--accent-soft); color: var(--text); }
