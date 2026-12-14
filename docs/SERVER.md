@@ -281,8 +281,10 @@ cp "$(ls -1t $R/data/backups/helix-*.db | head -1)" /srv/helix/data/helix.db
 tar -C /srv/helix/data -xzf "$(ls -1t $R/data/backups/blobs-*.tar.gz | head -1)"
 cp $R/config.toml /srv/helix/config.toml
 [ -d $R/davmail ] && cp -a $R/davmail /srv/helix/
+[ -d $R/vault ] && cp -a $R/vault /srv/helix/
+[ -d $R/data/documents ] && cp -a $R/data/documents /srv/helix/data/
 
-chown -R helix:helix /srv/helix/data /srv/helix/config.toml
+chown -R helix:helix /srv/helix/data /srv/helix/vault /srv/helix/config.toml
 chmod 600 /srv/helix/config.toml /srv/helix/data/helix.db
 systemctl start helix                                      # 4. redémarrer
 sudo -u helix env HELIX_CONFIG=/srv/helix/config.toml HELIX_DATA_DIR=/srv/helix/data \

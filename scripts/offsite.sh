@@ -34,6 +34,17 @@ if ! restic_env_complete; then
   exit 1
 fi
 
+# Refuse to write the "off-site" copy onto this CT's own disk: if the target is the USB
+# key, it must be mounted (otherwise /mnt/usb is an empty directory on the CT).
+case "$RESTIC_REPOSITORY" in
+  /mnt/usb|/mnt/usb/*)
+    if ! mountpoint -q /mnt/usb; then
+      echo "!! clé USB non montée sur /mnt/usb : copie hors site annulée" >&2
+      exit 1
+    fi
+    ;;
+esac
+
 echo "==> copie hors site (restic)"
 # Each path must resolve to itself: a symlink anywhere in it would make root back up
 # other files. Only the resolved path (the same string) goes to restic.

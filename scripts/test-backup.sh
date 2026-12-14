@@ -32,6 +32,10 @@ if [ "$1" = -c ] && [ "$2" = '%u %g %a' ]; then
 fi
 exec /usr/bin/stat "$@"
 STUB
+cat > "$t/stub/mountpoint" <<'STUB'
+#!/bin/sh
+[ "${FAKEMOUNT:-0}" = 1 ]
+STUB
 cat > "$t/stub/restic" <<'STUB'
 #!/bin/sh
 echo "restic $*" >> "$LOG"
@@ -158,6 +162,19 @@ grep -q "incomplet" "$t/out" || fail "offsite partial: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite partial: restic must not run"
 ok "offsite.sh: incomplete credentials file fails the unit"
 
+# 6c2. USB target not mounted: refused before restic, so the copy never lands on the CT disk.
+clean
+printf 'touch "%s/env-sourced"\nRESTIC_REPOSITORY=/mnt/usb/restic\nRESTIC_PASSWORD=%s\n' "$t" "$secret" > "$t/usb.env"
+chmod 600 "$t/usb.env"
+if offsite "$t/usb.env" FAKEMOUNT=0; then fail "offsite usb: unmounted key must be refused"; fi
+grep -q "clé USB non montée" "$t/out" || fail "offsite usb: reason missing"
+[ ! -e "$t/restic.log" ] || fail "offsite usb: restic must not run"
+nothing_secret || fail "offsite usb: secret printed"
+clean
+offsite "$t/usb.env" FAKEMOUNT=1 || fail "offsite usb: mounted key should run"
+[ -e "$t/restic.log" ] || fail "offsite usb: restic should run when mounted"
+ok "offsite.sh: USB target refused when /mnt/usb is not mounted"
+
 # 6e. Symlinked DATA dir: refused before restic runs (realpath must equal the path).
 clean
 ln -sfn "$t/data" "$t/data-link"
@@ -240,6 +257,10 @@ grep -q 'restic' "$d/helix-backup.service" && fail "units: local unit must not m
 grep -q 'install -d -o root -g root -m 755 "$DATA"' "$repo_root/scripts/install.sh" || fail "install: /srv/helix must be root-owned 755"
 grep -q 'install -d -o helix -g helix -m 750 "$DATA/data"' "$repo_root/scripts/install.sh" || fail "install: only data/ is helix-owned"
 grep -q 'helix-offsite.service' "$repo_root/scripts/install.sh" || fail "install: offsite unit not installed"
+dropin="$d/helix-offsite.service.d/usb-readwrite.conf"
+[ -f "$dropin" ] || fail "units: USB drop-in missing"
+grep -q '^ReadWritePaths=-/mnt/usb$' "$dropin" || fail "units: drop-in must use ReadWritePaths=-/mnt/usb (optional path)"
+grep -q 'helix-offsite.service.d' "$repo_root/scripts/install.sh" || fail "install: drop-in directory not installed"
 grep -q 'offsite.sh' "$repo_root/scripts/install.sh" || fail "install: offsite script not installed"
 ok "units: local unit runs as helix, starts offsite on success; credentials read by offsite.sh only"
 
