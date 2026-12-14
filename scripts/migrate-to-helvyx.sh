@@ -123,7 +123,7 @@ db_rewrite() {
 syncthing_rewrite() {
   local from=$1 to=$2 cfg key work ids id newpath c
   cfg=""
-  for c in "${SYNCTHING_CONFIG:-}" "$(p /root/.local/state/syncthing/config.xml)" "$(p /root/.config/syncthing/config.xml)"; do
+  for c in "${SYNCTHING_CONFIG:-}" "$(p /var/lib/syncthing/.local/state/syncthing/config.xml)" "$(p /root/.local/state/syncthing/config.xml)" "$(p /root/.config/syncthing/config.xml)"; do
     if [ -n "$c" ] && [ -r "$c" ]; then cfg=$c; break; fi
   done
   if [ -z "$cfg" ]; then say "  Syncthing : config.xml introuvable, dossiers non modifies"; return 0; fi
@@ -155,7 +155,7 @@ syncthing_rewrite() {
 # Retour arriere : remet l'ancien etat. Appele seulement apres l'arret, si la migration echoue.
 rollback() {
   say "!! echec : retour a l'ancien etat"
-  act systemctl stop helvyx.service helvyx-backup.timer helvyx-update.timer 2>/dev/null || true
+  act systemctl stop helvyx.service helvyx-backup.timer helvyx-update.timer davmail.service 2>/dev/null || true
   act systemctl disable helvyx.service helvyx-backup.timer helvyx-update.timer 2>/dev/null || true
   # Dans l'ordre inverse : d'abord les textes et la base (chemins encore au nouvel emplacement).
   rewrite /srv/helvyx/config.toml "$REV_SED"
@@ -163,6 +163,7 @@ rollback() {
     [ -f "$f" ] && { act sed -i -e "$REV_SED" -e 's/^HELVYX_/HELIX_/' "$f"; } || true
   done
   rewrite /srv/helvyx/davmail/davmail.properties "$REV_SED"
+  if [ -e "$(p /usr/local/bin/davmail-check)" ]; then rewrite /usr/local/bin/davmail-check "$REV_SED"; fi
   db_rewrite /srv/helvyx /srv/helix
   syncthing_rewrite /srv/helvyx /srv/helix
   local i f m
@@ -180,6 +181,7 @@ rollback() {
   act rm -rf "$(p /etc/systemd/system/helvyx-offsite.service.d)"
   act systemctl daemon-reload
   act systemctl enable --now helix.service helix-backup.timer helix-update.timer 2>/dev/null || true
+  act systemctl start davmail.service 2>/dev/null || true
   say "!! ancien service relance. Sauvegarde conservee : $bk"
 }
 
@@ -216,6 +218,8 @@ done
 say "== arret des services helix"
 act systemctl disable --now helix-update.timer helix-backup.timer 2>/dev/null || true
 act systemctl stop helix-update.service helix-backup.service helix-offsite.service helix.service 2>/dev/null || true
+# DavMail tourne sous le compte helix : sans cet arret, usermod refuse de le renommer.
+act systemctl stop davmail.service 2>/dev/null || true
 act systemctl disable helix.service 2>/dev/null || true
 if [ "$DRY" = 0 ]; then
   for _ in $(seq 30); do systemctl is-active --quiet helix.service || break; sleep 1; done
@@ -253,6 +257,7 @@ say "== chemins dans la configuration"
 rewrite /srv/helvyx/config.toml "$PATHS_SED"
 rewrite_env
 rewrite /srv/helvyx/davmail/davmail.properties "$PATHS_SED"
+if [ -e "$(p /usr/local/bin/davmail-check)" ]; then rewrite /usr/local/bin/davmail-check "$PATHS_SED"; fi
 if [ -e "$(p /etc/systemd/system/davmail.service)" ]; then
   rewrite /etc/systemd/system/davmail.service "$PATHS_SED; s/^User=helix\$/User=helvyx/; s/^Group=helix\$/Group=helvyx/"
 fi
@@ -280,6 +285,7 @@ PORT=${PORT:-8787}
 act systemctl enable helvyx.service helvyx-backup.timer helvyx-update.timer
 act systemctl restart helvyx.service
 act systemctl start helvyx-backup.timer helvyx-update.timer
+act systemctl start davmail.service 2>/dev/null || true
 if [ "$DRY" = 0 ]; then
   healthy=0
   for _ in $(seq 30); do
