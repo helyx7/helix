@@ -143,7 +143,7 @@ Journal : `journalctl -u helix-update`.
 
 La compilation ne tourne pas en root : elle part d'une copie du tag, sous le
 compte `helix-build` (sans droits, dossier `/var/lib/helix-build`, créé par
-`install.sh system`). Une fois, sur CT 101, installer la toolchain Rust de ce
+`install.sh system`). Une fois, dans le conteneur, installer la toolchain Rust de ce
 compte :
 
 ```bash
