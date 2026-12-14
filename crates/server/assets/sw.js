@@ -4,11 +4,12 @@
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes.
 
-const CACHE = 'helvyx-shell-v2';
+const CACHE = 'helvyx-shell-v3';
 const SHELL = [
   '/',
   '/app.css',
   '/app.js',
+  '/numerals.js',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
@@ -46,7 +47,7 @@ self.addEventListener('fetch', (event) => {
 
   // Shell code is network first, so a deploy reaches an installed app without a cache-name bump.
   // Only ok responses are cached; a 5xx or an offline network falls back to the last good copy.
-  if (url.pathname === '/app.js' || url.pathname === '/app.css') {
+  if (url.pathname === '/app.js' || url.pathname === '/app.css' || url.pathname === '/numerals.js') {
     event.respondWith(
       fetch(request)
         .then((response) => {

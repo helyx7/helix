@@ -91,15 +91,19 @@
   /* Type — fluid, readable from phone to 4K */
   --font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --fs-label: clamp(11px, .1vw + 10.6px, 12px);  /* uppercase nav labels and tab captions only */
-  --fs-2xs: clamp(12px, .1vw + 11.6px, 13px);     /* smallest readable text: meta, hints, tags */
-  --fs-xs: clamp(12.5px, .1vw + 12.1px, 13.5px);
-  --fs-sm: clamp(12.5px, .16vw + 12px, 14px);
-  --fs-md: clamp(14px, .18vw + 13.4px, 16px);
-  --fs-lg: clamp(15.5px, .25vw + 14.6px, 18.5px);
-  --fs-xl: clamp(19px, .5vw + 17px, 24px);
-  --fs-2xl: clamp(26px, 1.6vw + 19px, 42px);
-  --fs-stat: clamp(20px, 1vw + 16px, 32px);
+  /* Chronos type scale (design spec §4). Phone values live in the ≤ 800px block below. */
+  --font-display: "Space Grotesk", var(--font);
+  --fs-2xl: 28px;   /* page titles */
+  --fs-xl: 16px;    /* panel titles */
+  --fs-lg: 14.5px;  /* task names */
+  --fs-md: 13.5px;  /* body, deadlines */
+  --fs-sm: 12.5px;  /* sub text */
+  --fs-2xs: 12.5px; /* times, course codes */
+  --fs-label: 11px; /* uppercase captions and tags */
+  --fs-xs: 12.5px;  /* = --fs-sm: kept for existing rules */
+  --fs-stat: 22px;  /* counts */
+  --ledoff: #1c1c1c;   /* unlit LED segment */
+  --unlit: #262626;    /* unlit dot: decorative only */
 
   /* Lines and depth */
   --hairline: 1px;
@@ -124,6 +128,31 @@
   background: var(--bg);
   color: var(--text);
 }
+
+@media (max-width: 800px) {
+  :root {
+    --fs-2xl: 23px;
+    --fs-xl: 15px;
+    --fs-lg: 14px;
+    --fs-md: 13px;
+    --fs-sm: 12px;
+    --fs-2xs: 12px;
+    --fs-label: 10.5px;
+    --fs-xs: 12px;
+    --fs-stat: 18px;
+  }
+}
+
+/* Numerals from numerals.js (spec §5). Sizes: 4px phone strip, 7px desktop strip, 10px hero. */
+.dnum { --dot: 7px; --dotgap: 2px; display: inline-flex; gap: calc(var(--dot) * 2); vertical-align: middle; }
+.dnum[data-dot="4"] { --dot: 4px; --dotgap: 1px; }
+.dnum[data-dot="10"] { --dot: 10px; --dotgap: 3px; }
+.dch { display: inline-grid; grid-template-columns: repeat(5, var(--dot)); grid-auto-rows: var(--dot); gap: var(--dotgap); }
+.dch i { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--unlit); }
+.dch i.on { background: var(--accent); }
+.led { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.led polygon.on, .led rect.on { fill: var(--accent); }
+.led polygon.off { fill: var(--ledoff); }
 
 /* Sharp hairlines on HiDPI: half-pixel row separators stay crisp. */
 @media (min-resolution: 2dppx) {
