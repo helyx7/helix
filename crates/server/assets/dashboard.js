@@ -157,6 +157,14 @@
     pendingUndo = null;
     pending.commit?.();
   }
+  // The toast is a manual popover, so it sits in the top layer above an open <dialog> (the task sheet). Without popover support it stays a normal fixed element.
+  const toastOpen = (node) => Boolean(node.showPopover) && node.matches(":popover-open");
+  function hideToastNode(node) {
+    node.classList.remove("is-visible");
+    setTimeout(() => {
+      if (!node.classList.contains("is-visible") && toastOpen(node)) node.hidePopover();
+    }, 200); // after the fade
+  }
   function toast(message, action = null) {
     const node = document.getElementById("helixToast");
     if (!node) return;
@@ -176,16 +184,17 @@
       button.className = "toast-action";
       button.textContent = action.label;
       button.addEventListener("click", () => {
-        node.classList.remove("is-visible");
+        hideToastNode(node);
         if (pendingUndo === pending) pendingUndo = null;
         action.run();
       }, { once: true });
       node.append(button);
     }
     node.classList.add("is-visible");
+    if (node.showPopover && !toastOpen(node)) node.showPopover();
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => {
-      node.classList.remove("is-visible");
+      hideToastNode(node);
       // Expired: the action button leaves the DOM, so it cannot be reached by keyboard while hidden.
       if (action) {
         node.querySelector(".toast-action")?.remove();
@@ -544,7 +553,7 @@
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="Autres pages"></dialog>
         <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
-        <div class="toast" id="helixToast" role="status" aria-live="polite"></div>
+        <div class="toast" id="helixToast" role="status" aria-live="polite" popover="manual"></div>
       </div>`;
 
     root.querySelectorAll("[data-view]").forEach((button) => {
@@ -5526,7 +5535,7 @@
       else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
       else if (event.key === "/") { event.preventDefault(); openPalette(); }
       else if (state.view === "inbox" && inboxKey(event)) event.preventDefault();
-      else if (event.key === "n") { event.preventDefault(); openTaskComposer(); }
+      else if (event.key === "n" && !event.target.closest?.(".doc-rendered, .prose, #notePreview")) { event.preventDefault(); openTaskComposer(); }
     });
   }
 
