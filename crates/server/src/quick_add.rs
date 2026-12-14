@@ -181,7 +181,7 @@ fn repeat_step(rule: &Recurrence, from: NaiveDate) -> NaiveDate {
             .unwrap_or(from + Duration::days(7)),
         Freq::Monthly => rule
             .month_day
-            .and_then(|md| day_of_month(u32::from(md), from + Duration::days(1)))
+            .map(|md| month_day_clamped(u32::from(md), from + Duration::days(1)))
             .unwrap_or(from + Duration::days(1)),
     }
 }
@@ -331,10 +331,13 @@ fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         if !(1..=31).contains(&day_no) {
             return None;
         }
-        let start = day_of_month(day_no, today);
+        let start = month_day_clamped(day_no, today);
         return Some((
             used,
-            Piece::Repeat(rule(Freq::Monthly, 1, vec![], Some(day_no as u8)), start),
+            Piece::Repeat(
+                rule(Freq::Monthly, 1, vec![], Some(day_no as u8)),
+                Some(start),
+            ),
         ));
     }
     // "du lundi au vendredi".
@@ -513,7 +516,29 @@ fn full_date(day_no: u32, month: u32, year: Option<i32>, today: NaiveDate) -> Op
 }
 
 /// Day of the current month, or of next month when that day has passed.
-/// "le 31" in February, or "le 30" when the month is short, goes to the next month that has it.
+/// A repeat's monthly day, on or after `from`: clamped to the last day of a short month (28 Feb),
+/// the same rule as the task recurrence.
+fn month_day_clamped(day_no: u32, from: NaiveDate) -> NaiveDate {
+    let (mut y, mut m) = (from.year(), from.month());
+    for _ in 0..2 {
+        let last = days_in_month(y, m);
+        let d = NaiveDate::from_ymd_opt(y, m, day_no.min(last));
+        if let Some(d) = d.filter(|d| *d >= from) {
+            return d;
+        }
+        (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    }
+    from
+}
+
+fn days_in_month(y: i32, m: u32) -> u32 {
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    NaiveDate::from_ymd_opt(ny, nm, 1)
+        .and_then(|d| d.pred_opt())
+        .map_or(28, |d| d.day())
+}
+
+/// A one-off "le 31": the next month that has that day (February has no 31st).
 fn day_of_month(day_no: u32, today: NaiveDate) -> Option<NaiveDate> {
     let (mut y, mut m) = (today.year(), today.month());
     // This month, then up to 12 more: every day from 1 to 31 exists within a year.
@@ -856,6 +881,21 @@ mod tests {
         // Refused: start day outside the repeated days, or monthly day not the start date.
         assert!(ok(r#"{"freq":"weekly","weekdays":[2]}"#, mon).is_err());
         assert!(ok(r#"{"freq":"monthly","month_day":31}"#, mon).is_err());
+    }
+
+    #[test]
+    fn monthly_repeat_clamps_short_months_one_off_skips() {
+        // Now: 1 Feb 2027, 10:00 Zurich.
+        let feb = DateTime::parse_from_rfc3339("2027-02-01T09:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let rep = parse_quick_add("Payer le 31 du mois", feb, TZ);
+        assert_eq!(
+            show(&rep),
+            "task | Payer | 2027-02-28 rep[Monthly x1 [] md Some(31)]"
+        );
+        let once = parse_quick_add("Payer le 31", feb, TZ);
+        assert_eq!(show(&once), "task | Payer | 2027-03-31");
     }
 
     #[test]
