@@ -2638,6 +2638,7 @@
       </div>
       ${calendarFilterBar(calendarFilters(events))}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? '<section class="panel"><div class="empty-state"><strong>Tous les agendas sont masqués.</strong><p>Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.</p><button class="btn btn-small" type="button" onclick="HelixUI.showAllCalendars()">Tout afficher</button></div></section>' : body || '<section class="panel"><div class="empty-state"><strong>Rien de prévu cette semaine.</strong><p>Les calendriers Moodle et Outlook apparaissent après leur synchronisation.</p></div></section>'}</div>`;
+    bindAgendaSwipe(page);
     if (state.focusEvent) {
       const id = state.focusEvent;
       state.focusEvent = null;
@@ -2645,6 +2646,28 @@
       if (card) highlightRow(card);
       openEventDialog(id);
     }
+  }
+
+  // Phone agenda: a horizontal swipe moves one week, like the arrows. Mostly-vertical moves still scroll the page.
+  function bindAgendaSwipe(page) {
+    const agenda = page.querySelector(".agenda");
+    if (!agenda || !window.matchMedia("(max-width: 800px)").matches) return;
+    if (document.documentElement.classList.contains("reduce-motion") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let start = null;
+    agenda.addEventListener("touchstart", (event) => {
+      const touch = event.touches.length === 1 ? event.touches[0] : null;
+      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .doc-sheet-wrap, pre") ? { x: touch.clientX, y: touch.clientY } : null;
+    }, { passive: true });
+    agenda.addEventListener("touchcancel", () => { start = null; }, { passive: true });
+    agenda.addEventListener("touchend", (event) => {
+      if (!start) return;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      start = null;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 2) return;
+      shiftAgenda(dx < 0 ? 1 : -1);
+    }, { passive: true });
   }
 
   function shiftAgenda(direction) {
