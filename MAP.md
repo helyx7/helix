@@ -22,6 +22,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helix` binary (serve, user, source, sync, doctor, notify, connect)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34)
+- `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = invariants de `AGENTS.md` (#31)
 - `deploy/` — `helix.service` (system), `helix-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
 - `docs/` — DAVMAIL (passerelle Microsoft 365, test #34), SPEC-trash-decide (À décider / Corbeille contract), ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
 - `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
