@@ -2021,3 +2021,101 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .doc-code-colored pre { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--code-bg); color: var(--tok-text); font: var(--fs-2xs)/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .doc-code-colored code { padding: 0; background: transparent; font: inherit; }
 .doc-code.doc-code-colored { padding: 0; border: 0; background: none; }
+
+/* ---------- WP-A: shell, phone add button, palette v2, shortcut sheet ---------- */
+.skip-link {
+  position: absolute;
+  z-index: 200;
+  top: var(--space-2);
+  inset-inline-start: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-active);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  transform: translateY(-200%);
+  transition: transform var(--dur) var(--ease);
+}
+.skip-link:focus { transform: none; }
+#pageView:focus { outline: none; }
+
+/* Rail on tablets (801–1199px): icons only, labels kept for screen readers and as tooltips. */
+@media (min-width: 801px) and (max-width: 1199.98px) {
+  .app-shell { --rail: 76px; }
+  .side-rail { padding-inline: var(--space-2); }
+  .side-rail .brand { justify-content: center; padding: 2px 0; }
+  .side-rail .brand-name, .side-rail .brand-caption, .side-rail .nav-label, .side-rail .account-copy,
+  .side-rail .palette-trigger-label, .side-rail .palette-trigger kbd, .side-rail .nav-link > span:not(.nav-badge) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .side-rail .nav-link { justify-content: center; padding-inline: 0; }
+  .side-rail .nav-link .nav-badge { position: absolute; top: 2px; inset-inline-end: 4px; }
+  .side-rail .palette-trigger { justify-content: center; padding: 0; }
+  .side-rail .account-line { flex-direction: column; gap: var(--space-2); }
+  .side-rail .sidebar-foot { padding-inline: 0; }
+}
+
+/* Phone: one red add button, always in the thumb zone above the tab bar. It hides on pages that need the full height. */
+.quick-fab { display: none; }
+@media (max-width: 800px) {
+  .quick-fab {
+    position: fixed;
+    z-index: 46;
+    right: calc(var(--space-4) + var(--safe-right));
+    bottom: calc(78px + var(--safe-bottom));
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-ink);
+    box-shadow: var(--shadow-sm);
+    transition: background-color var(--dur) var(--ease), transform var(--dur) var(--ease);
+  }
+  .quick-fab:hover { background: var(--accent-hover); }
+  .quick-fab:active { transform: translateY(1px); }
+  .quick-fab svg { width: 24px; height: 24px; }
+  #root[data-current-view="documents"] .quick-fab,
+  #root[data-current-view="notes"] .quick-fab,
+  #root[data-current-view="stats"] .quick-fab,
+  #root[data-current-view="trash"] .quick-fab,
+  #root[data-current-view="settings"] .quick-fab { display: none; }
+  /* The header add button moves to the FAB on phone; tablets keep it. */
+  #topbarPrimary { display: none; }
+}
+
+/* Palette v2: group headings inside the list. */
+.palette-list .palette-group {
+  display: block;
+  min-height: 0;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+  font-weight: 650;
+  cursor: default;
+}
+
+/* Shortcut sheet (?). */
+.shortcut-sheet .dialog-panel { width: min(560px, calc(100vw - 28px)); }
+.shortcut-body { justify-items: stretch; gap: var(--space-5); }
+.shortcut-group { display: grid; gap: var(--space-2); }
+.shortcut-group h3 { margin: 0; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 680; }
+.shortcut-hint { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.shortcut-list { display: grid; margin: 0; }
+.shortcut-list > div { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: var(--space-4); align-items: center; min-height: var(--tap); padding: var(--space-1) 0; border-top: var(--hairline) solid var(--line-soft); }
+.shortcut-list > div:first-child { border-top: 0; }
+.shortcut-list dt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+.shortcut-list dd { margin: 0; color: var(--muted); font-size: var(--fs-sm); }

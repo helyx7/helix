@@ -410,6 +410,7 @@
     loadHealthDot();
     root.innerHTML = `
       <div class="app-shell">
+        <a class="skip-link" href="#pageView">Aller au contenu</a>
         <aside class="side-rail" aria-label="Navigation principale">
           <div class="brand">
             <span class="brand-mark">${icons.helix}</span>
@@ -430,7 +431,7 @@
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
-          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()">${icons.search}<span>Rechercher…</span><kbd>Ctrl K</kbd></button>
+          <button class="palette-trigger" type="button" onclick="HelixUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
             <div class="account-line">
@@ -458,8 +459,9 @@
             <span><strong>Serveur inaccessible.</strong> Vérifie Tailscale ou l’ordinateur qui héberge Helix.</span>
             <button class="btn btn-small" type="button" onclick="HelixUI.retryConnection(this)">Réessayer</button>
           </div>
-          <div class="page-main"><div class="page-view" id="pageView"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helix…</span></div></div></div>
+          <div class="page-main"><div class="page-view" id="pageView" tabindex="-1"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helix…</span></div></div></div>
         </main>
+        <button class="quick-fab" type="button" onclick="HelixUI.openTaskComposer()" aria-label="Nouvelle tâche" title="Nouvelle tâche">${icons.add}</button>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
           ${navButton("tasks", "Tâches", "tasks", "", "overdue")}
@@ -595,6 +597,7 @@
     commitPendingAction();
     closeDocument(); // the document viewer belongs to the Documents view
     state.view = view;
+    root.dataset.currentView = view;
     // With problems pending, Réglages opens on État du hub (the dot's target).
     if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
     root.querySelectorAll("[data-view]").forEach((button) => {
@@ -5103,6 +5106,22 @@
     return target && (target.isContentEditable || target.matches?.("input, textarea, select"));
   }
 
+  const PALETTE_RECENT_KEY = "helix-palette-recent";
+  const GO_KEYS = { j: "today", t: "tasks", a: "calendar", b: "inbox", d: "documents", n: "notes", s: "stats", c: "trash", r: "settings" };
+  const GO_LABELS = [["j", "Aujourd’hui"], ["t", "Tâches"], ["a", "Agenda"], ["b", "Boîte de réception"], ["d", "Documents"], ["n", "Notes"], ["s", "Statistiques"], ["c", "Corbeille"], ["r", "Réglages"]];
+  let chordDeadline = 0; // "g" was pressed: the next key picks a page within 1.5 s
+
+  // Recents: the last five views or tasks opened from the palette, kept on this device.
+  const recordKey = (record) => (record.kind === "view" ? `view:${record.view}` : `task:${record.id}`);
+  function readRecent() {
+    try { return JSON.parse(localStorage.getItem(PALETTE_RECENT_KEY) || "[]").slice(0, 5); } catch { return []; }
+  }
+  function rememberRecent(record) {
+    const next = [record, ...readRecent().filter((item) => recordKey(item) !== recordKey(record))].slice(0, 5);
+    try { localStorage.setItem(PALETTE_RECENT_KEY, JSON.stringify(next)); } catch { /* private mode: recents are optional */ }
+  }
+  const recordAction = (record) => (record.kind === "view" ? () => navigate(record.view) : () => openTaskDetail(record.id));
+
   async function openPalette() {
     if (document.getElementById("palette")) return;
     const dialog = document.createElement("dialog");
@@ -5113,7 +5132,7 @@
       <label class="palette-search">${icons.search}<span class="visually-hidden">Rechercher</span>
         <input type="search" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" placeholder="Aller à, chercher une tâche, ou écrire une nouvelle tâche…" autocomplete="off"></label>
       <ul class="palette-list" id="paletteList" role="listbox"></ul>
-      <p class="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> ouvrir · <kbd>Échap</kbd> fermer · <kbd>n</kbd> nouvelle tâche</p>
+      <p class="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> ouvrir · <kbd>Échap</kbd> fermer · <kbd>?</kbd> raccourcis</p>
     </div>`;
     document.body.appendChild(dialog);
     const input = dialog.querySelector("input");
@@ -5123,26 +5142,42 @@
     let items = [];
     let index = 0;
     const run = (item) => {
+      if (item.record) rememberRecent(item.record);
       dialog.close();
       item.run();
     };
     const render = () => {
-      const query = fold(input.value.trim());
-      const views = PALETTE_VIEWS.filter(([, label]) => !query || fold(label).includes(query))
-        .map(([view, label, icon]) => ({ label, hint: "Aller à", icon, run: () => navigate(view) }));
-      const actions = [
-        { label: input.value.trim() ? `Nouvelle tâche : « ${input.value.trim()} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: input.value.trim() }) },
-        { label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
-        { label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
-      ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
+      const typed = input.value.trim();
+      const query = fold(typed);
+      const recents = query ? [] : readRecent().map((record) => ({
+        group: "Récents", label: record.label, hint: record.kind === "view" ? "Aller à" : "Tâche",
+        icon: record.kind === "view" ? record.view : "tasks", record, run: recordAction(record),
+      }));
       const found = query
         ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query))
           .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).slice(0, 6)
-          .map((task) => ({ label: task.title, hint: `${task.status === "done" ? "Terminée" : task.status === "late" ? "En retard" : "Tâche"}${task.due_at ? ` · ${dueLabel(task, { weekday: "short" })}` : ""}`, icon: task.status === "done" ? "check" : "tasks", run: () => openTaskDetail(task.id) }))
+          .map((task) => ({
+            group: "Tâches", label: task.title,
+            hint: `${task.status === "done" ? "Terminée" : task.status === "late" ? "En retard" : "Tâche"}${task.due_at ? ` · ${dueLabel(task, { weekday: "short" })}` : ""}`,
+            icon: task.status === "done" ? "check" : "tasks",
+            record: { kind: "task", id: task.id, label: task.title }, run: () => openTaskDetail(task.id),
+          }))
         : [];
-      items = query ? [...found, ...views, ...actions] : [...views, ...actions];
+      const views = PALETTE_VIEWS.filter(([, label]) => !query || fold(label).includes(query))
+        .map(([view, label, icon]) => ({ group: "Aller à", label, hint: "Aller à", icon, record: { kind: "view", view, label }, run: () => navigate(view) }));
+      const actions = [
+        { group: "Actions", label: typed ? `Nouvelle tâche : « ${typed} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) },
+        { group: "Actions", label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
+        { group: "Actions", label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
+      ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
+      items = [...recents, ...found, ...views, ...actions];
       index = Math.min(index, Math.max(items.length - 1, 0));
-      list.innerHTML = items.map((item, i) => `<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`).join("")
+      let group = "";
+      list.innerHTML = items.map((item, i) => {
+        const heading = item.group !== group ? `<li class="palette-group" role="presentation">${esc(item.group)}</li>` : "";
+        group = item.group;
+        return `${heading}<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`;
+      }).join("")
         || '<li class="palette-empty" role="option" aria-disabled="true">Aucun résultat.</li>';
       input.setAttribute("aria-activedescendant", items.length ? `palette-${index}` : "");
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -5164,6 +5199,41 @@
     input.focus();
   }
 
+  // "?" opens this sheet; the same keys are listed for the user, so keep them in sync with bindShortcuts.
+  function showShortcuts() {
+    if (document.querySelector("dialog.shortcut-sheet")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "shortcut-sheet";
+    dialog.setAttribute("aria-labelledby", "shortcutTitle");
+    dialog.innerHTML = `<div class="dialog-panel">
+      <header class="dialog-head"><div><h2 id="shortcutTitle">Raccourcis clavier</h2><p>Valables partout, sauf quand tu écris dans un champ.</p></div><button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
+      <div class="dialog-body shortcut-body">
+        <section class="shortcut-group"><h3>Partout</h3>
+          <dl class="shortcut-list">
+            <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Rechercher ou aller à une page</dd></div>
+            <div><dt><kbd>/</kbd></dt><dd>Rechercher</dd></div>
+            <div><dt><kbd>n</kbd></dt><dd>Nouvelle tâche</dd></div>
+            <div><dt><kbd>Ctrl</kbd> <kbd>R</kbd> ou <kbd>F5</kbd></dt><dd>Synchroniser les sources</dd></div>
+            <div><dt><kbd>?</kbd></dt><dd>Afficher cette aide</dd></div>
+            <div><dt><kbd>Échap</kbd></dt><dd>Fermer la fenêtre en cours</dd></div>
+          </dl>
+        </section>
+        <section class="shortcut-group"><h3>Aller à une page</h3>
+          <p class="shortcut-hint">Tape <kbd>g</kbd>, puis une lettre dans la seconde qui suit.</p>
+          <dl class="shortcut-list">
+            ${GO_LABELS.map(([key, label]) => `<div><dt><kbd>g</kbd> <kbd>${key}</kbd></dt><dd>${esc(label)}</dd></div>`).join("")}
+          </dl>
+        </section>
+      </div>
+    </div>`;
+    document.body.appendChild(dialog);
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    dialog.querySelector("[data-close]").focus();
+  }
+
   function bindShortcuts() {
     document.addEventListener("keydown", (event) => {
       if (!state.user) return;
@@ -5183,7 +5253,16 @@
         return;
       }
       if (typing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
-      if (event.key === "/") { event.preventDefault(); openPalette(); }
+      const chording = chordDeadline > Date.now();
+      chordDeadline = 0;
+      if (chording) {
+        const target = GO_KEYS[event.key];
+        if (target) { event.preventDefault(); navigate(target); }
+        return;
+      }
+      if (event.key === "g") { event.preventDefault(); chordDeadline = Date.now() + 1500; }
+      else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
+      else if (event.key === "/") { event.preventDefault(); openPalette(); }
       else if (state.view === "inbox" && inboxKey(event)) event.preventDefault();
       else if (event.key === "n") { event.preventDefault(); openTaskComposer(); }
     });
