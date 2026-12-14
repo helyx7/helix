@@ -186,7 +186,7 @@ catégorie.
 - Le tenant scolaire peut refuser l'enregistrement d'app Microsoft Graph et le
   consentement admin. Le plan B est le flux ICS + liens de synchronisation
   SharePoint, déjà supporté pour ICS.
-- `gh` doit être authentifié sur **helyx7**, pas sur le compte `kodix75` dont la
+- `gh` doit être authentifié sur **helyx7**, pas sur un autre compte GitHub dont la
   clé SSH est présente sur cette machine.
 - Le port 8787 peut déjà être pris par un autre projet (un simple
   `python3 -m http.server`). `scripts/install.sh` le détecte et refuse de
