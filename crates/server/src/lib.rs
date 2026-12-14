@@ -293,6 +293,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/documents/{id}/view", get(document_view))
         .route("/api/notes", get(notes::list).post(notes::create))
         .route("/api/notes/render", post(notes::render))
+        .route("/api/notes/{id}/backlinks", get(notes::backlinks))
+        .route("/api/links/resolve", get(notes::resolve))
         .route(
             "/api/notes/settings",
             get(notes::get_settings).put(notes::put_settings),
@@ -1191,12 +1193,17 @@ async fn document_view(
     };
     let kind_owned = kind.to_string();
     let title_owned = doc.title.clone();
+    let known = if kind == "markdown" {
+        Some(notes::link_names(&state.pool, &String::from_utf8_lossy(&bytes)).await?)
+    } else {
+        None
+    };
     let rendered = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             // The permit lives as long as the parser, even after the timeout below gives up on it.
             let _permit = permit;
-            documents_view::render(&kind_owned, &title_owned, &bytes)
+            documents_view::render(&kind_owned, &title_owned, &bytes, known.as_ref())
         }),
     )
     .await
