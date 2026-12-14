@@ -984,6 +984,9 @@
       return time >= tomorrow.getTime() && time < weekEnd.getTime();
     });
     const unscheduled = tasks.filter((task) => task.status === "open" && !task.due_at);
+    // Done today counts by finish time (the API keeps every task finished in the last 24 h, so none is missing).
+    const doneCount = tasks.filter((task) => task.status === "done" && task.done_at && sameDay(task.done_at, now)).length;
+    const planned = doneCount + dueToday.length;
     // Done in the last 24 h: stays struck through in the day timeline, then leaves the list.
     const doneToday = tasks.filter((task) => task.status === "done" && task.due_at && sameDay(task.due_at, now));
     // Recurring events come expanded: each occurrence carries its own occurrence_start.
@@ -1033,6 +1036,11 @@
         </button>
       </nav>
 
+      ${planned ? `<div class="today-progress">
+        <p class="today-progress-text"><strong class="is-done">${plural(doneCount, "faite", "faites")}</strong> · ${plural(dueToday.length, "restante", "restantes")}</p>
+        <div class="today-progress-track" role="progressbar" aria-label="Tâches faites aujourd’hui" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${doneCount}" aria-valuetext="${doneCount} sur ${planned} faites"><span style="width: ${Math.round((doneCount / planned) * 100)}%"></span></div>
+      </div>` : ""}
+
       <div class="today-grid">
         <div class="today-primary">
           ${nextEvent && isSoon(nextEvent, now) ? nextEventPanel(nextEvent, now) : ""}
@@ -1053,7 +1061,7 @@
               <div><h2 class="panel-title" id="weekHeading">Les prochains jours</h2><p class="panel-description">Échéances des 7 prochains jours.</p></div>
               <span class="panel-count">${dueWeek.length}</span>
             </header>
-            <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueLabel(task, { weekday: "short", day: "numeric", month: "short" })}</time><div class="week-copy"><strong>${esc(task.title)}</strong><span>${esc(task.category || "Sans catégorie")}</span></div>${taskRowAction(task)}</div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine.</strong><p>Tu peux planifier une tâche sans date et la compléter plus tard.</p></div>'}</div>
+            <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueChip(task, now, { weekday: "short", day: "numeric", month: "short" })}</time><div class="week-copy"><strong>${esc(task.title)}</strong><span>${esc(task.category || "Sans catégorie")}</span></div>${taskRowAction(task)}</div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine.</strong><p>Tu peux planifier une tâche sans date et la compléter plus tard.</p></div>'}</div>
           </section>
         </div>
 
@@ -1369,6 +1377,25 @@
       : formatDate(task.due_at, options);
   }
 
+  // Relative label for due chips: "dans 2 h", "demain 14:00", "lundi 09:00". Overdue dates and dates a week or more
+  // away keep the absolute label (fallbackOptions), so red stays reserved for overdue.
+  function dueChip(task, now = new Date(), fallbackOptions = {}) {
+    if (!task.due_at) return "";
+    const due = new Date(task.due_at);
+    if (Number.isNaN(due.getTime()) || due.getTime() < now.getTime()) return dueLabel(task, fallbackOptions);
+    const time = task.due_all_day ? "" : ` ${due.toLocaleTimeString("fr-CH", { hour: "2-digit", minute: "2-digit" })}`;
+    const days = Math.round((startOfLocalDay(due) - startOfLocalDay(now)) / 86400000);
+    if (days === 0 && !task.due_all_day) {
+      const minutes = Math.round((due - now) / 60000);
+      if (minutes < 60) return `dans ${Math.max(1, minutes)} min`;
+      if (minutes < 360) return `dans ${Math.round(minutes / 60)} h`;
+    }
+    if (days === 0) return `aujourd’hui${time}`;
+    if (days === 1) return `demain${time}`;
+    if (days < 7) return `${capitalize(new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(due))}${time}`;
+    return dueLabel(task, fallbackOptions);
+  }
+
   function isoDate(date) {
     return localDateTimeValue(date).slice(0, 10);
   }
@@ -1450,7 +1477,7 @@
     const bucket = taskBucket(task);
     const done = task.status === "done";
     const due = task.due_at
-      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueLabel(task, { weekday: "short" })}</time>`
+      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueChip(task, new Date(), { weekday: "short" })}</time>`
       : '<span class="task-card-due is-none">Sans date</span>';
     const moveTargets = BOARD_COLUMNS.filter(([key]) => key !== bucket && key !== "overdue");
     return `<article class="task-card ${done ? "is-done" : ""} ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
