@@ -239,7 +239,11 @@ pub fn router(state: AppState) -> Router {
         .route("/icon-192.png", get(icon_192))
         .route("/icon-512.png", get(icon_512))
         .route("/icon-maskable-512.png", get(icon_maskable))
-        .route("/apple-touch-icon.png", get(apple_touch_icon))
+        .route("/apple-touch-180.png", get(apple_touch_icon))
+        .route("/favicon.svg", get(favicon_svg))
+        .route("/favicon.ico", get(favicon_ico))
+        .route("/favicon-16.png", get(favicon_16))
+        .route("/favicon-32.png", get(favicon_32))
         .route("/api/login", post(login))
         // Token-authenticated like the ICS feed: single-use ntfy buttons.
         .route("/api/notifications/action", post(notification_action))
@@ -461,7 +465,37 @@ async fn icon_maskable() -> Response {
 }
 
 async fn apple_touch_icon() -> Response {
-    png(include_bytes!("../assets/apple-touch-icon.png"))
+    png(include_bytes!("../assets/apple-touch-180.png"))
+}
+
+async fn favicon_svg() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        include_str!("../assets/favicon.svg"),
+    )
+        .into_response()
+}
+
+async fn favicon_ico() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        include_bytes!("../assets/favicon.ico").as_slice(),
+    )
+        .into_response()
+}
+
+async fn favicon_16() -> Response {
+    png(include_bytes!("../assets/favicon-16.png"))
+}
+
+async fn favicon_32() -> Response {
+    png(include_bytes!("../assets/favicon-32.png"))
 }
 
 #[derive(Deserialize)]
