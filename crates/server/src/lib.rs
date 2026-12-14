@@ -1148,7 +1148,7 @@ async fn document_view(
     let kind_owned = kind.to_string();
     let title_owned = doc.title.clone();
     let known = if kind == "markdown" {
-        Some(notes::link_names(&state.pool).await?)
+        Some(notes::link_names(&state.pool, &String::from_utf8_lossy(&bytes)).await?)
     } else {
         None
     };

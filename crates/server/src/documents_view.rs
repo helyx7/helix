@@ -528,6 +528,12 @@ pub fn known_link_names<'a>(titles: impl IntoIterator<Item = &'a str>) -> HashSe
     known
 }
 
+/// The part of a name every link to it contains: the lowercase key without its extension.
+/// SQL pre-filters on this (see `notes::backlinks` and `notes::resolve`).
+pub fn link_search_stem(name: &str) -> String {
+    link_stem(&link_key(name)).to_string()
+}
+
 /// Whether a link key points at a title (full name, or file name without extension).
 pub fn link_matches(key: &str, title: &str) -> bool {
     let name = link_key(title);
