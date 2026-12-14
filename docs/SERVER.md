@@ -151,6 +151,9 @@ runuser -u helix-build -- env HOME=/var/lib/helix-build CARGO_HOME=/var/lib/heli
 ```
 
 Root vérifie la signature du tag, copie le binaire compilé et le installe.
+Prérequis sur CT 101 : `fs.protected_hardlinks = 1` (sysctl, par exemple dans
+`/etc/sysctl.d/90-helix.conf`). Sans lui, le compte de build pourrait lier un
+fichier lisible par root dans son dossier ; le script avertit si la valeur est 0.
 
 Mise en place, une fois :
 
