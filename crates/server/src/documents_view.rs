@@ -103,6 +103,9 @@ pub fn sanitizer() -> ammonia::Builder<'static> {
         "mark",
         "details",
         "summary",
+        "dl",
+        "dt",
+        "dd",
     ]
     .into_iter()
     .collect();
@@ -127,7 +130,7 @@ pub fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("span", &["data-wikilink"])
         .add_tag_attributes("div", &["data-callout"])
         .add_tag_attributes("details", &["data-callout", "open"])
-        .add_allowed_classes("span", &["doc-wikilink", "is-image", "tag"])
+        .add_allowed_classes("span", &["doc-wikilink", "is-image", "is-missing", "tag"])
         .add_allowed_classes("span", &crate::highlight::TOKEN_CLASSES)
         .add_allowed_classes(
             "div",
@@ -136,9 +139,11 @@ pub fn sanitizer() -> ammonia::Builder<'static> {
                 "callout-title",
                 "callout-content",
                 "footnote-definition",
+                "property",
             ],
         )
         .add_allowed_classes("details", &["callout"])
+        .add_allowed_classes("dl", &["properties"])
         .add_allowed_classes("summary", &["callout-title"])
         .add_allowed_classes("sup", &["footnote-reference", "footnote-definition-label"]);
     builder
@@ -153,8 +158,11 @@ pub fn sanitize_html(html: &str) -> String {
 /// with Obsidian syntax: `[[wikilinks]]`, `![[embeds]]`, `==highlights==`, `#tags`,
 /// `%%comments%%` and `> [!note]` callouts. Code is never touched by the Obsidian
 /// rules. The result is sanitized before it is returned.
-pub fn render_markdown(source: &str) -> String {
-    let source = strip_frontmatter(source);
+/// With `known` (see `known_link_names`), a `[[link]]` to a name that is not there
+/// gets the `is-missing` class. `None` marks nothing.
+pub fn render_markdown(source: &str, known: Option<&HashSet<String>>) -> String {
+    let (yaml, source) = split_frontmatter(source);
+    let mut html = yaml.map(properties_html).unwrap_or_default();
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_TASKLISTS);
@@ -179,12 +187,15 @@ pub fn render_markdown(source: &str) -> String {
         events: &mut Vec<Event>,
         in_comment: &mut bool,
         last: &mut char,
+        known: Option<&HashSet<String>>,
     ) {
         if pending.is_empty() {
             return;
         }
         let text = std::mem::take(pending);
-        events.push(Event::Html(obsidian_text(&text, in_comment, *last).into()));
+        events.push(Event::Html(
+            obsidian_text(&text, in_comment, *last, known).into(),
+        ));
         if let Some(end) = text.chars().last() {
             *last = end;
         }
@@ -225,7 +236,7 @@ pub fn render_markdown(source: &str) -> String {
             continue;
         }
         if let Event::Start(Tag::CodeBlock(kind)) = &event {
-            flush(&mut pending, &mut events, &mut in_comment, &mut last);
+            flush(&mut pending, &mut events, &mut in_comment, &mut last, known);
             let lang = match kind {
                 pulldown_cmark::CodeBlockKind::Fenced(info) => {
                     info.split([' ', ',', '{']).next().unwrap_or("").to_string()
@@ -239,18 +250,17 @@ pub fn render_markdown(source: &str) -> String {
             Event::Text(text) if !in_code => pending.push_str(&text),
             // Images would fetch from elsewhere; keep the alt text only.
             Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => {
-                flush(&mut pending, &mut events, &mut in_comment, &mut last);
+                flush(&mut pending, &mut events, &mut in_comment, &mut last, known);
                 last = '\0';
             }
             other => {
-                flush(&mut pending, &mut events, &mut in_comment, &mut last);
+                flush(&mut pending, &mut events, &mut in_comment, &mut last, known);
                 last = boundary_char(&other);
                 events.push(other);
             }
         }
     }
-    flush(&mut pending, &mut events, &mut in_comment, &mut last);
-    let mut html = String::new();
+    flush(&mut pending, &mut events, &mut in_comment, &mut last, known);
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
     sanitize_html(&html)
 }
@@ -405,16 +415,141 @@ fn callout_style(kind: &str) -> (&'static str, String) {
     (family, title.to_string())
 }
 
-/// Drop a leading `---` YAML frontmatter block (Obsidian properties).
-fn strip_frontmatter(source: &str) -> &str {
+/// Splits a leading `---` YAML frontmatter block (Obsidian properties) from the body.
+fn split_frontmatter(source: &str) -> (Option<&str>, &str) {
     let trimmed = source.trim_start_matches('\u{feff}');
     let rest = trimmed
         .strip_prefix("---\n")
         .or_else(|| trimmed.strip_prefix("---\r\n"));
-    match rest.and_then(|rest| rest.find("\n---").map(|end| &rest[end + 4..])) {
-        Some(after) => after.trim_start_matches(['\r', '\n']),
-        None => trimmed,
+    match rest.and_then(|rest| {
+        rest.find("\n---")
+            .map(|end| (&rest[..end], &rest[end + 4..]))
+    }) {
+        Some((yaml, after)) => (Some(yaml), after.trim_start_matches(['\r', '\n'])),
+        None => (None, trimmed),
     }
+}
+
+/// Properties block from frontmatter: `key: value`, `key: [a, b]`, or `key:` followed by `- item` lines.
+/// Tags (and any list) show as chips. Nested mappings are skipped. Empty when there is nothing to show.
+fn properties_html(yaml: &str) -> String {
+    let mut rows: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in yaml.lines() {
+        if let Some(item) = line.trim_start().strip_prefix("- ") {
+            if let Some((_, items)) = rows.last_mut() {
+                items.push(unquote(item));
+            }
+            continue;
+        }
+        if line.starts_with([' ', '\t']) {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let items = match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(inner) => inner
+                .split(',')
+                .map(unquote)
+                .filter(|v| !v.is_empty())
+                .collect(),
+            None if value.is_empty() => Vec::new(),
+            None => vec![unquote(value)],
+        };
+        rows.push((key, items));
+    }
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut html = String::from("<dl class=\"properties\">");
+    for (key, items) in rows {
+        html.push_str(&format!(
+            "<div class=\"property\"><dt>{}</dt><dd>",
+            escape_html(key)
+        ));
+        if key == "tags" || items.len() > 1 {
+            for item in items.iter().filter(|v| !v.is_empty()) {
+                html.push_str(&format!(
+                    "<span class=\"tag\">{}</span> ",
+                    escape_html(item)
+                ));
+            }
+        } else {
+            html.push_str(&escape_html(items.first().copied().unwrap_or("")));
+        }
+        html.push_str("</dd></div>");
+    }
+    html.push_str("</dl>\n");
+    html
+}
+
+fn unquote(value: &str) -> &str {
+    let value = value.trim();
+    value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+        .unwrap_or(value)
+        .trim()
+}
+
+/// File extensions that Obsidian drops when it matches a link to a file name.
+const LINK_EXTENSIONS: [&str; 15] = [
+    "md", "markdown", "txt", "pdf", "docx", "xlsx", "csv", "odt", "ods", "png", "jpg", "jpeg",
+    "gif", "webp", "svg",
+];
+
+/// Match key of a link target or a file name: the part after the last `/`, trimmed, lowercase.
+pub fn link_key(name: &str) -> String {
+    name.rsplit('/').next().unwrap_or("").trim().to_lowercase()
+}
+
+/// `cours.md` → `cours`; names without a known extension are returned as they are.
+fn link_stem(key: &str) -> &str {
+    match key.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && LINK_EXTENSIONS.contains(&ext) => stem,
+        _ => key,
+    }
+}
+
+/// Every name a `[[link]]` may resolve to: each title, and its file name without extension.
+pub fn known_link_names<'a>(titles: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+    let mut known = HashSet::new();
+    for title in titles {
+        let key = link_key(title);
+        known.insert(link_stem(&key).to_string());
+        known.insert(key);
+    }
+    known
+}
+
+/// Whether a link key points at a title (full name, or file name without extension).
+pub fn link_matches(key: &str, title: &str) -> bool {
+    let name = link_key(title);
+    key == name || key == link_stem(&name)
+}
+
+/// Keys of every `[[link]]` in a Markdown source (embeds included), for backlinks.
+pub fn link_target_keys(source: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut rest = source;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else {
+            break;
+        };
+        let key = link_key(link_target(&after[..end]).as_str());
+        if !key.is_empty() {
+            keys.push(key);
+        }
+        rest = &after[end + 2..];
+    }
+    keys
 }
 
 /// The character that counts as "before" the next text: a space after a
@@ -434,7 +569,12 @@ fn boundary_char(event: &Event) -> char {
 
 /// Escaped text with Obsidian rules. `%%comments%%` are dropped; the state carries
 /// over, so a comment can span paragraphs. `before` is the character before `text`.
-fn obsidian_text(text: &str, in_comment: &mut bool, before: char) -> String {
+fn obsidian_text(
+    text: &str,
+    in_comment: &mut bool,
+    before: char,
+    known: Option<&HashSet<String>>,
+) -> String {
     let mut out = String::with_capacity(text.len());
     for (index, part) in text.split("%%").enumerate() {
         if index > 0 {
@@ -443,19 +583,19 @@ fn obsidian_text(text: &str, in_comment: &mut bool, before: char) -> String {
         if !*in_comment {
             // Text after a `%%` delimiter follows a `%`.
             let part_before = if index == 0 { before } else { '%' };
-            out.push_str(&inline_html(part, part_before));
+            out.push_str(&inline_html(part, part_before, known));
         }
     }
     out
 }
 
 /// Escaped text where `[[link]]`, `![[embed]]`, `==mark==` and `#tag` become HTML.
-fn inline_html(text: &str, before: char) -> String {
+fn inline_html(text: &str, before: char, known: Option<&HashSet<String>>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while let Some(ch) = text[index..].chars().next() {
         let prev = text[..index].chars().next_back().unwrap_or(before);
-        match inline_token(&text[index..], prev) {
+        match inline_token(&text[index..], prev, known) {
             Some((html, used)) => {
                 out.push_str(&html);
                 index += used;
@@ -471,20 +611,32 @@ fn inline_html(text: &str, before: char) -> String {
 
 /// The Obsidian token at the start of `at`: its HTML and its length in bytes.
 /// `before` is the character before it (a tag needs a space or punctuation there).
-fn inline_token(at: &str, before: char) -> Option<(String, usize)> {
+fn inline_token(
+    at: &str,
+    before: char,
+    known: Option<&HashSet<String>>,
+) -> Option<(String, usize)> {
     if let Some(inner) = at.strip_prefix("![[") {
         let end = close_within(inner, "]]")?;
         let target = link_target(&inner[..end]);
-        let class = if is_image_name(&target) {
-            "doc-wikilink is-image"
-        } else {
-            "doc-wikilink"
-        };
-        return Some((wikilink_span(&inner[..end], class), 3 + end + 2));
+        let mut class = String::from("doc-wikilink");
+        if is_image_name(&target) {
+            class.push_str(" is-image");
+        }
+        if known.is_some_and(|names| !names.contains(&link_key(&target))) {
+            class.push_str(" is-missing");
+        }
+        return Some((wikilink_span(&inner[..end], &class), 3 + end + 2));
     }
     if let Some(inner) = at.strip_prefix("[[") {
         let end = close_within(inner, "]]")?;
-        return Some((wikilink_span(&inner[..end], "doc-wikilink"), 2 + end + 2));
+        let target = link_target(&inner[..end]);
+        let class = if known.is_some_and(|names| !names.contains(&link_key(&target))) {
+            "doc-wikilink is-missing"
+        } else {
+            "doc-wikilink"
+        };
+        return Some((wikilink_span(&inner[..end], class), 2 + end + 2));
     }
     if let Some(inner) = at.strip_prefix("==") {
         let end = close_within(inner, "==")?;
@@ -920,12 +1072,19 @@ pub fn is_active_content(title: &str, mime: &str) -> bool {
 }
 
 /// Render one document for the viewer. Runs on a blocking thread; the caller sets the timeout.
-pub fn render(kind: &str, title: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+/// Preview of a file. `known` is the name set for `[[links]]` (Markdown only).
+pub fn render(
+    kind: &str,
+    title: &str,
+    bytes: &[u8],
+    known: Option<&HashSet<String>>,
+) -> Result<serde_json::Value, String> {
     use serde_json::json;
     match kind {
         "markdown" => {
             let (text, truncated) = text_preview(bytes);
-            Ok(json!({ "kind": kind, "html": render_markdown(&text), "truncated": truncated }))
+            let html = render_markdown(&text, known);
+            Ok(json!({ "kind": kind, "html": html, "truncated": truncated }))
         }
         "text" => {
             let (text, truncated) = text_preview(bytes);
@@ -1013,7 +1172,7 @@ mod tests {
 
     #[test]
     fn markdown_strips_scripts_handlers_and_unsafe_urls() {
-        let html = render_markdown(MALICIOUS_MD);
+        let html = render_markdown(MALICIOUS_MD, None);
         let lower = html.to_lowercase();
         assert!(!lower.contains("<script"), "{html}");
         assert!(!lower.contains("<iframe"), "{html}");
@@ -1031,7 +1190,7 @@ mod tests {
 
     #[test]
     fn markdown_keeps_wikilinks_but_not_inside_code() {
-        let html = render_markdown(MALICIOUS_MD);
+        let html = render_markdown(MALICIOUS_MD, None);
         assert!(html.contains("data-wikilink=\"Cours Physique\""), "{html}");
         assert!(html.contains(">physique</span>"), "{html}");
         assert!(html.contains("data-wikilink=\"Note\""), "{html}");
@@ -1041,11 +1200,83 @@ mod tests {
     #[test]
     fn markdown_tables_tasks_and_frontmatter() {
         let src = "---\ntags: [cours]\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] fait\n- [ ] reste\n";
-        let html = render_markdown(src);
+        let html = render_markdown(src, None);
         assert!(html.contains("<table>"), "{html}");
         assert!(html.contains("<td>1</td>"), "{html}");
         assert!(html.contains("type=\"checkbox\""), "{html}");
-        assert!(!html.contains("cours"), "frontmatter leaked: {html}");
+        assert!(!html.contains("tags: ["), "frontmatter leaked: {html}");
+    }
+
+    #[test]
+    fn checkbox_items_render_checked_or_not_and_stay_disabled() {
+        let html = render_markdown("- [x] fait\n- [ ] reste\n", None);
+        assert_eq!(html.matches("type=\"checkbox\"").count(), 2, "{html}");
+        assert_eq!(html.matches("disabled=\"\"").count(), 2, "{html}");
+        assert_eq!(html.matches("checked=\"\"").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn frontmatter_becomes_a_properties_block_with_tag_chips() {
+        let src = "---\ntitle: \"Cours 3\"\ntags: [physique, \"ondes\"]\naliases:\n  - ph3\n  - waves\nstatus: brouillon\n---\n\nCorps\n";
+        let html = render_markdown(src, None);
+        assert!(html.starts_with("<dl class=\"properties\">"), "{html}");
+        assert!(html.contains("<dt>title</dt><dd>Cours 3</dd>"), "{html}");
+        assert!(
+            html.contains("<span class=\"tag\">physique</span>"),
+            "{html}"
+        );
+        assert!(html.contains("<span class=\"tag\">ondes</span>"), "{html}");
+        assert!(html.contains("<span class=\"tag\">ph3</span>"), "{html}");
+        assert!(html.contains("<dd>brouillon</dd>"), "{html}");
+        assert!(html.contains("<p>Corps</p>"), "{html}");
+        // Values are escaped, and a script in a property is not kept.
+        let evil = render_markdown("---\nx: \"<script>alert(1)</script>\"\n---\nok", None);
+        assert!(!evil.contains("<script"), "{evil}");
+    }
+
+    #[test]
+    fn wikilinks_resolve_case_insensitively_and_missing_ones_are_marked() {
+        let known = known_link_names(["Cours Physique.md", "Note"]);
+        let html = render_markdown(
+            "[[cours physique]] [[NOTE#x|alias]] [[Absent]] [[cours physique.md]] [[dossier/Note]]",
+            Some(&known),
+        );
+        assert!(
+            html.contains("<span class=\"doc-wikilink\" data-wikilink=\"cours physique\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<span class=\"doc-wikilink\" data-wikilink=\"NOTE\">alias</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<span class=\"doc-wikilink is-missing\" data-wikilink=\"Absent\">Absent</span>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-wikilink=\"cours physique.md\""),
+            "{html}"
+        );
+        assert!(
+            !html.contains("is-missing\" data-wikilink=\"Note"),
+            "{html}"
+        );
+        // Without names (no resolver) nothing is marked missing.
+        assert!(!render_markdown("[[Absent]]", None).contains("is-missing"));
+    }
+
+    #[test]
+    fn link_targets_and_names_follow_obsidian_matching() {
+        assert_eq!(
+            link_target_keys("a [[Note#h|x]] b [[dossier/Cours.md]] ![[photo.png]]"),
+            vec!["note", "cours.md", "photo.png"]
+        );
+        assert!(link_matches("cours", "Cours.md"));
+        assert!(link_matches("cours.md", "Cours.md"));
+        assert!(!link_matches("cours", "Cours 2.1"));
+        assert!(link_matches("cours 2.1", "Cours 2.1"));
     }
 
     #[test]
@@ -1322,7 +1553,7 @@ mod tests {
     #[test]
     fn fenced_code_is_colored_and_still_sanitized() {
         let md = "```rust\nfn main() { let x = 1; } // </span><script>alert(1)</script>\n```\n\n```\nplain <b>x</b>\n```\n\n```cobol\nMOVE 1\n```";
-        let html = render_markdown(md);
+        let html = render_markdown(md, None);
         assert!(html.contains("<span class=\"tok-kw\">fn</span>"), "{html}");
         assert!(html.contains("<span class=\"tok-num\">1</span>"), "{html}");
         assert!(!html.contains("<script") && !html.contains("<b>"), "{html}");
@@ -1334,6 +1565,7 @@ mod tests {
         // A hand-written span with another class or a style is stripped.
         let h = render_markdown(
             "<span class=\"evil\" style=\"x:y\">a</span> <span class=\"tok-kw\" onclick=\"x()\">b</span>",
+            None,
         );
         assert!(
             !h.contains("evil") && !h.contains("style") && !h.contains("onclick"),
@@ -1343,46 +1575,55 @@ mod tests {
 
     #[test]
     fn text_documents_get_a_colored_copy_by_extension() {
-        let v = render("text", "conf.toml", b"[a]\nport = 1\n").unwrap();
+        let v = render("text", "conf.toml", b"[a]\nport = 1\n", None).unwrap();
         assert!(v["html"].as_str().unwrap().contains("tok-key"), "{v}");
         assert_eq!(v["text"], "[a]\nport = 1\n");
-        let v = render("text", "notes.txt", b"hello").unwrap();
+        let v = render("text", "notes.txt", b"hello", None).unwrap();
         assert!(v["html"].is_null());
-        let v = render("text", "x.rs", b"let s = \"<img src=x onerror=alert(1)>\";").unwrap();
+        let v = render(
+            "text",
+            "x.rs",
+            b"let s = \"<img src=x onerror=alert(1)>\";",
+            None,
+        )
+        .unwrap();
         assert!(!v["html"].as_str().unwrap().contains("<img"), "{v}");
     }
 
     #[test]
     fn callouts_plain_folded_open_and_default_titles() {
-        let html = render_markdown("> [!note] Titre\n> Corps **gras**\n");
+        let html = render_markdown("> [!note] Titre\n> Corps **gras**\n", None);
         assert!(
             html.contains("<div class=\"callout\" data-callout=\"note\"><div class=\"callout-title\">Titre</div><div class=\"callout-content\">\n<p>Corps <strong>gras</strong></p>"),
             "{html}"
         );
-        let html = render_markdown("> [!tip]\n> Un conseil\n");
+        let html = render_markdown("> [!tip]\n> Un conseil\n", None);
         assert!(
             html.contains("data-callout=\"tip\"><div class=\"callout-title\">Astuce</div>"),
             "{html}"
         );
-        let html = render_markdown("> [!warning]- Attention\n> Caché\n");
+        let html = render_markdown("> [!warning]- Attention\n> Caché\n", None);
         assert!(
             html.contains("<details class=\"callout\" data-callout=\"warning\"><summary class=\"callout-title\">Attention</summary><div class=\"callout-content\">\n<p>Caché</p>"),
             "{html}"
         );
-        let html = render_markdown("> [!question]+ Ouvert\n> Oui\n");
+        let html = render_markdown("> [!question]+ Ouvert\n> Oui\n", None);
         assert!(
             html.contains("<details class=\"callout\" data-callout=\"question\" open=\"\">"),
             "{html}"
         );
         // Plain quotes and unknown markers stay blockquotes; markup in a title is escaped.
-        let html = render_markdown("> citation\n\n> [!nope?] x\n\n> [!note] <script>x</script>\n");
+        let html = render_markdown(
+            "> citation\n\n> [!nope?] x\n\n> [!note] <script>x</script>\n",
+            None,
+        );
         assert_eq!(html.matches("<blockquote>").count(), 2, "{html}");
         assert!(!html.contains("<script"), "{html}");
     }
 
     #[test]
     fn highlights_are_marks_but_not_in_code() {
-        let html = render_markdown("Texte ==surligné== ici, `==pas==` et ==== vide.");
+        let html = render_markdown("Texte ==surligné== ici, `==pas==` et ==== vide.", None);
         assert!(html.contains("<mark>surligné</mark>"), "{html}");
         assert!(html.contains("<code>==pas==</code>"), "{html}");
         assert!(!html.contains("<mark>pas"), "{html}");
@@ -1390,7 +1631,10 @@ mod tests {
 
     #[test]
     fn tags_need_a_letter_and_a_boundary() {
-        let html = render_markdown("# Titre\n\nTâche #cours/physique-2 et a#b, `#code`, #2026.\n");
+        let html = render_markdown(
+            "# Titre\n\nTâche #cours/physique-2 et a#b, `#code`, #2026.\n",
+            None,
+        );
         assert!(
             html.contains("<span class=\"tag\">#cours/physique-2</span>"),
             "{html}"
@@ -1403,7 +1647,7 @@ mod tests {
 
     #[test]
     fn footnotes_render_as_references_and_definitions() {
-        let html = render_markdown("Une phrase[^1].\n\n[^1]: La source.\n");
+        let html = render_markdown("Une phrase[^1].\n\n[^1]: La source.\n", None);
         assert!(html.contains("footnote-reference"), "{html}");
         assert!(html.contains("footnote-definition"), "{html}");
         assert!(html.contains("La source."), "{html}");
@@ -1411,7 +1655,10 @@ mod tests {
 
     #[test]
     fn comments_are_hidden_inline_and_in_blocks() {
-        let html = render_markdown("Avant %%caché%% après.\n\n%%\nbloc secret\n\nsuite\n%%\n\nFin");
+        let html = render_markdown(
+            "Avant %%caché%% après.\n\n%%\nbloc secret\n\nsuite\n%%\n\nFin",
+            None,
+        );
         assert!(html.contains("Avant  après."), "{html}");
         assert!(
             !html.contains("caché") && !html.contains("secret") && !html.contains("suite"),
@@ -1422,7 +1669,7 @@ mod tests {
 
     #[test]
     fn embeds_show_images_as_labels_and_other_files_as_links() {
-        let html = render_markdown("![[photo.PNG]] ![[Cours]] ![[doc.pdf|Sujet]]");
+        let html = render_markdown("![[photo.PNG]] ![[Cours]] ![[doc.pdf|Sujet]]", None);
         assert!(
             html.contains(
                 "<span class=\"doc-wikilink is-image\" data-wikilink=\"photo.PNG\">photo.PNG</span>"
@@ -1442,7 +1689,7 @@ mod tests {
 
     #[test]
     fn tags_skip_colours_code_glued_words_c_sharp_and_urls() {
-        let html = render_markdown("Couleurs #fff, #ffe5e8, #ff000080 et #cafe.");
+        let html = render_markdown("Couleurs #fff, #ffe5e8, #ff000080 et #cafe.", None);
         assert!(
             !html.contains("tag\">#fff")
                 && !html.contains("tag\">#ffe5e8")
@@ -1451,15 +1698,15 @@ mod tests {
         );
         assert!(html.contains("<span class=\"tag\">#cafe</span>"), "{html}");
         // A tag needs a space (or the start of the paragraph) before it: code and words glued to # are not tags.
-        let html = render_markdown("`code`#x et a#b et C#");
+        let html = render_markdown("`code`#x et a#b et C#", None);
         assert!(
             !html.contains("tag\">#x") && !html.contains("tag\">#b"),
             "{html}"
         );
         assert!(html.contains("C#"), "{html}");
-        let html = render_markdown("Voir https://x.y/#frag ici.");
+        let html = render_markdown("Voir https://x.y/#frag ici.", None);
         assert!(!html.contains("tag\">#frag"), "{html}");
-        let html = render_markdown("#début de paragraphe");
+        let html = render_markdown("#début de paragraphe", None);
         assert!(html.contains("<span class=\"tag\">#début</span>"), "{html}");
     }
 }

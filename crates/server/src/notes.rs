@@ -8,6 +8,7 @@ use helix_core::db;
 use helix_core::models::Note;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const MAX_BODY: usize = 200_000;
 const MAX_TAGS: usize = 20;
@@ -241,11 +242,93 @@ pub struct RenderReq {
     body_md: String,
 }
 
+/// Names a `[[link]]` may resolve to: every note title and document title (file names).
+pub async fn link_names(pool: &sqlx::SqlitePool) -> Result<HashSet<String>, AppError> {
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM notes UNION ALL SELECT title FROM documents")
+            .fetch_all(pool)
+            .await?;
+    Ok(documents_view::known_link_names(
+        titles.iter().map(String::as_str),
+    ))
+}
+
 /// Sanitized HTML of a draft, same renderer as the docs viewer (wikilinks included).
-pub async fn render(Json(req): Json<RenderReq>) -> Result<Json<Value>, AppError> {
+pub async fn render(
+    State(state): State<AppState>,
+    Json(req): Json<RenderReq>,
+) -> Result<Json<Value>, AppError> {
     clean_body(&req.body_md)?;
+    let known = link_names(&state.pool).await?;
+    Ok(Json(json!({
+        "html": documents_view::render_markdown(&req.body_md, Some(&known))
+    })))
+}
+
+/// Notes that link to this one (`[[title]]`, any alias or heading), newest first.
+pub async fn backlinks(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    let note = load(&state, id).await?;
+    let mut found = Vec::new();
+    if !note.title.trim().is_empty() {
+        // A cheap LIKE narrows the rows; the exact check reads the links themselves.
+        let candidates: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT id, title, body_md FROM notes
+             WHERE id != ? AND body_md LIKE '%[[%'
+             ORDER BY julianday(updated_at) DESC, id DESC",
+        )
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+        for (other, title, body) in candidates {
+            let links = documents_view::link_target_keys(&body);
+            if links
+                .iter()
+                .any(|key| documents_view::link_matches(key, &note.title))
+            {
+                found.push(json!({ "id": other, "title": title }));
+            }
+        }
+    }
+    Ok(Json(json!({ "notes": found })))
+}
+
+#[derive(Deserialize)]
+pub struct ResolveQuery {
+    name: String,
+}
+
+/// Where a `[[name]]` points: a note first, then a document (file name, case-insensitive).
+pub async fn resolve(
+    State(state): State<AppState>,
+    Query(q): Query<ResolveQuery>,
+) -> Result<Json<Value>, AppError> {
+    let key = documents_view::link_key(&q.name);
+    if key.is_empty() {
+        return Ok(Json(json!({ "match": null })));
+    }
+    let notes: Vec<(i64, String)> = sqlx::query_as("SELECT id, title FROM notes ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
+    if let Some((id, _)) = notes
+        .iter()
+        .find(|(_, title)| documents_view::link_matches(&key, title))
+    {
+        return Ok(Json(json!({ "match": { "kind": "note", "id": id } })));
+    }
+    let docs: Vec<(i64, String)> = sqlx::query_as("SELECT id, title FROM documents ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
     Ok(Json(
-        json!({ "html": documents_view::render_markdown(&req.body_md) }),
+        match docs
+            .iter()
+            .find(|(_, title)| documents_view::link_matches(&key, title))
+        {
+            Some((id, _)) => json!({ "match": { "kind": "document", "id": id } }),
+            None => json!({ "match": null }),
+        },
     ))
 }
 
