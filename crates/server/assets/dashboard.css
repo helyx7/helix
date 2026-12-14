@@ -532,6 +532,9 @@ span.task-mark.is-decide { border-color: var(--danger-line); background: var(--d
 .source-copy { display: grid; min-width: 0; }
 .source-name { overflow: hidden; color: var(--text); font-size: var(--fs-sm); font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
 .source-status { color: var(--muted); font-size: var(--fs-2xs); }
+.sync-line.is-good { color: var(--good); }
+.sync-line.is-warn { color: var(--warn); }
+.sync-line.is-danger { color: var(--danger); }
 .source-status.is-error { color: #ffb0b0; }
 .source-status.is-warn { color: var(--warn); }
 .source-dot { width: 9px; height: 9px; flex: 0 0 9px; margin-top: 4px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px rgba(130, 223, 173, .14); }
@@ -1640,6 +1643,7 @@ kbd { white-space: nowrap; }
   font-variant-numeric: tabular-nums;
 }
 .nav-badge[hidden] { display: none; }
+.nav-badge.is-danger { color: var(--danger); }
 .mobile-nav [data-more] { position: relative; }
 .mobile-nav [data-more] .nav-badge { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 18px; height: 18px; padding: 0 5px; font-size: var(--fs-2xs); }
 .trash-note { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--fs-sm); }

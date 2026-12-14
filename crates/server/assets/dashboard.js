@@ -338,13 +338,16 @@
   }
 
   function navButton(view, label, icon, extra = "", withCount = false) {
-    const badge = view === "trash" || withCount ? badgeHtml(view) : view === "settings" ? healthDotHtml() : "";
+    // withCount: true = the view's own count, or a badge name (e.g. "overdue" on the phone Tâches tab).
+    const badge = view === "trash" || withCount ? badgeHtml(typeof withCount === "string" ? withCount : view) : view === "settings" ? healthDotHtml() : "";
     return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
   // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
   function badgeHtml(name) {
-    return `<span class="nav-badge" data-badge="${name}" hidden></span>`;
+    // "overdue" is the Tâches tab pill: Danger text on the soft surface, named "3 en retard".
+    const danger = name === "overdue";
+    return `<span class="nav-badge${danger ? " is-danger" : ""}" data-badge="${name}" role="img" hidden></span>`;
   }
 
   function setBadge(name, count) {
@@ -353,7 +356,8 @@
     document.querySelectorAll(`[data-badge="${name}"]`).forEach((node) => {
       node.textContent = String(value);
       node.hidden = value === 0;
-      node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
+      if (name === "overdue") node.setAttribute("aria-label", `${value} en retard`);
+      else node.setAttribute("aria-label", name === "inbox" ? plural(value, "nouvel élément", "nouveaux éléments") : plural(value, "élément") + (name === "trash" ? " dans la corbeille" : ""));
     });
   }
 
@@ -392,6 +396,7 @@
   // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
   function setTaskBadge(tasks) {
     setBadge("tasks", tasks.filter((task) => task.status === "open").length);
+    setBadge("overdue", tasks.filter(isOverdue).length);
   }
   function loadTaskCount() {
     optionalApi("/api/tasks?view=all&recent_done=true").then((tasks) => { if (Array.isArray(tasks)) setTaskBadge(tasks); }).catch(() => {});
@@ -457,7 +462,7 @@
         </main>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
-          ${navButton("tasks", "Tâches", "tasks")}
+          ${navButton("tasks", "Tâches", "tasks", "", "overdue")}
           ${navButton("calendar", "Agenda", "calendar")}
           ${navButton("inbox", "Boîte", "inbox", "", true)}
           <button type="button" data-more aria-label="Plus de pages">${icons.more}<span>Plus</span>${badgeHtml("trash")}${healthDotHtml()}</button>
@@ -899,6 +904,25 @@
     </article>`;
   }
 
+  // Phrase de synchro pour Aujourd'hui : du texte, en plus de la couleur (PRODUCT: statut honnête).
+  function relativeAgo(value) {
+    const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+    if (!Number.isFinite(minutes)) return "";
+    if (!(minutes >= 1)) return "à l’instant";
+    if (minutes < 60) return `il y a ${minutes} min`;
+    const hours = Math.round(minutes / 60);
+    return hours < 24 ? `il y a ${hours} h` : `il y a ${Math.round(hours / 24)} j`;
+  }
+
+  function syncStatusLine(errorCount, warningCount, latestSync) {
+    if (errorCount) {
+      return { cls: "is-danger", html: `${plural(errorCount, "source en erreur", "sources en erreur")} · <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('settings')">Voir dans Réglages</button>` };
+    }
+    if (!latestSync) return { cls: "", html: "Pas encore de synchronisation" };
+    if (warningCount) return { cls: "is-warn", html: `Synchro OK, avec avertissement · ${relativeAgo(latestSync)}` };
+    return { cls: "is-good", html: `Synchro OK · ${relativeAgo(latestSync)}` };
+  }
+
   async function viewToday(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, "Chargement de la vue du jour");
@@ -951,6 +975,7 @@
       ? `${sourceErrors.length} source${sourceErrors.length === 1 ? "" : "s"} à vérifier`
       : `${sources.filter((source) => source.enabled).length} source${sources.filter((source) => source.enabled).length === 1 ? "" : "s"} connectée${sources.filter((source) => source.enabled).length === 1 ? "" : "s"}`;
     const latestSync = sources.map((source) => source.last_sync_at).filter(Boolean).sort().at(-1);
+    const syncLine = syncStatusLine(sourceErrors.length, sourceWarnings.length, latestSync);
     const recent = dashboard.recent.slice(0, 5);
     const linkedItemIds = new Set(tasks.map((task) => task.item_id).filter(Boolean));
     const todayRows = [
@@ -1014,7 +1039,7 @@
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")} <button class="btn btn-small btn-quiet" type="button" onclick="HelixUI.navigate('calendar')">Voir l’agenda</button></p>` : ""}
           <section class="panel" aria-labelledby="sourceHealthHeading">
             <header class="panel-header">
-              <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description">${latestSync ? `Dernière mise à jour · ${formatDate(latestSync)}` : "Pas encore de synchronisation"}</p></div>
+              <div><h2 class="panel-title" id="sourceHealthHeading">Synchronisation</h2><p class="panel-description sync-line ${syncLine.cls}">${syncLine.html}</p></div>
               <span class="status-pill ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : "is-good"}"><span class="source-dot ${sourceErrors.length ? "is-error" : sourceWarnings.length ? "is-warn" : ""}" aria-hidden="true"></span>${sourceErrors.length ? "À vérifier" : sourceWarnings.length ? "Avertissement" : "À jour"}</span>
             </header>
             ${sources.length ? `<div class="source-row"><div class="source-copy"><div class="source-name">${esc(sourceSummary)}</div><div class="source-status">${sourceErrors.length ? "Ouvre Réglages pour voir les erreurs." : dashboard.sync?.next_sync_at ? `Prochaine synchro : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}.` : "Prochaine mise à jour automatique selon le planning."}</div></div><button class="btn btn-small" type="button" onclick="HelixUI.navigate('settings')">Détails</button></div>` : sourcesEmptyState()}
