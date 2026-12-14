@@ -78,7 +78,7 @@ async fn assetlinks_lists_package_and_fingerprint_when_set() {
 async fn assetlinks_drops_malformed_fingerprints() {
     let mut cfg = Config::default();
     cfg.android.package_name = "ch.helvyx.app".into();
-    cfg.android.sha256_cert_fingerprints = vec!["89:30:3D".into(), "not a fingerprint".into()];
+    cfg.android.sha256_cert_fingerprints = vec!["AA:BB:CC".into(), "not a fingerprint".into()];
     let r = get_public(cfg, "/.well-known/assetlinks.json").await;
     assert_eq!(body_json(r).await, json!([]));
 }
