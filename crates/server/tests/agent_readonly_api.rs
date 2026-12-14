@@ -28,9 +28,18 @@ impl Drop for TestDir {
 }
 
 async fn send(app: &axum::Router, method: &str, uri: &str, bearer: Option<&str>) -> Response<Body> {
+    send_auth(app, method, uri, bearer.map(|t| format!("Bearer {t}"))).await
+}
+
+async fn send_auth(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    authorization: Option<String>,
+) -> Response<Body> {
     let mut request = Request::builder().method(method).uri(uri);
-    if let Some(token) = bearer {
-        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(value) = authorization {
+        request = request.header(header::AUTHORIZATION, value);
     }
     app.clone()
         .oneshot(request.body(Body::empty()).expect("valid request"))
@@ -142,4 +151,94 @@ async fn token_is_stored_hashed_only() {
         .expect("one row");
     assert_ne!(stored.0, token);
     assert_eq!(stored.0, auth::token_hash(&token));
+}
+
+#[tokio::test]
+async fn agent_never_receives_the_calendar_feed_url() {
+    let temp = TestDir::new();
+    let (pool, app) = app_with_user(&temp).await;
+    let token = auth::create_agent_token(&pool).await.expect("create token");
+
+    let agent = send(&app, "GET", "/api/config", Some(&token)).await;
+    assert_eq!(agent.status(), StatusCode::OK);
+    let body = to_string(agent).await;
+    assert!(
+        !body.contains("calendar_url"),
+        "agent got the feed URL: {body}"
+    );
+    assert!(
+        !body.contains("test-calendar-token"),
+        "feed token leaked: {body}"
+    );
+
+    // The owner's own session still gets it.
+    let login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"username":"test-user","password":"test-password-123"}"#,
+                ))
+                .expect("valid request"),
+        )
+        .await
+        .expect("login response");
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .expect("cookie")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string();
+    let owner = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/config")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("valid request"),
+        )
+        .await
+        .expect("config response");
+    assert!(to_string(owner).await.contains("calendar_url"));
+}
+
+#[tokio::test]
+async fn bearer_scheme_is_case_insensitive_and_wrong_token_post_is_401() {
+    let temp = TestDir::new();
+    let (pool, app) = app_with_user(&temp).await;
+    let token = auth::create_agent_token(&pool).await.expect("create token");
+
+    let lower = send_auth(
+        &app,
+        "GET",
+        "/api/dashboard",
+        Some(format!("bearer {token}")),
+    )
+    .await;
+    assert_eq!(lower.status(), StatusCode::OK);
+    let no_space = send_auth(
+        &app,
+        "GET",
+        "/api/dashboard",
+        Some(format!("Bearer{token}")),
+    )
+    .await;
+    assert_eq!(no_space.status(), StatusCode::UNAUTHORIZED);
+
+    // A wrong token is refused before the method check: 401, not 403.
+    let post = send(&app, "POST", "/api/tasks", Some("not-the-token")).await;
+    assert_eq!(post.status(), StatusCode::UNAUTHORIZED);
+}
+
+async fn to_string(response: Response<Body>) -> String {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    String::from_utf8(bytes.to_vec()).expect("utf8")
 }

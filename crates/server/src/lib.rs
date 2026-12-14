@@ -8,7 +8,7 @@ mod tasks;
 mod trash;
 
 use axum::body::Body;
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::extract::{Extension, FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -172,6 +172,11 @@ impl From<anyhow::Error> for AppError {
 
 #[derive(Clone, Debug)]
 pub struct CurrentUser(pub User);
+
+/// Set on a request authenticated by the agent token (#6). Such a request never
+/// gets secrets, such as the calendar feed URL, which carries the feed token.
+#[derive(Clone, Copy, Debug)]
+pub struct AgentRequest;
 
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = AppError;
@@ -349,8 +354,9 @@ async fn auth_mw(
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim())
         .filter(|t| !t.is_empty())
         .map(str::to_owned);
     let Some(bearer) = bearer else {
@@ -367,6 +373,7 @@ async fn auth_mw(
         return Err(AppError::unauthorized());
     };
     req.extensions_mut().insert(CurrentUser(user));
+    req.extensions_mut().insert(AgentRequest);
     Ok(next.run(req).await)
 }
 
@@ -494,10 +501,12 @@ async fn me(CurrentUser(user): CurrentUser) -> Json<Value> {
     Json(json!({ "id": user.id, "username": user.username }))
 }
 
-async fn config_info(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({
+async fn config_info(
+    State(state): State<AppState>,
+    agent: Option<Extension<AgentRequest>>,
+) -> Json<Value> {
+    let mut config = json!({
         "base_url": state.cfg.server.base_url,
-        "calendar_url": format!("{}/cal/{}/helix.ics", state.cfg.server.base_url.trim_end_matches('/'), state.cfg.calendar.token),
         "timezone": state.cfg.calendar.timezone,
         // « À propos » (#27): version of this binary and the last automatic update run.
         "version": helix_core::BUILD_VERSION,
@@ -507,7 +516,16 @@ async fn config_info(State(state): State<AppState>) -> Json<Value> {
             .await
             .map(|s| s.interval_minutes)
             .unwrap_or(state.cfg.sync.interval_minutes),
-    }))
+    });
+    // The feed URL carries the calendar token: the people's own dashboard only, never an agent.
+    if agent.is_none() {
+        config["calendar_url"] = json!(format!(
+            "{}/cal/{}/helix.ics",
+            state.cfg.server.base_url.trim_end_matches('/'),
+            state.cfg.calendar.token
+        ));
+    }
+    Json(config)
 }
 
 /// Auto-setup of ntfy: the Settings page calls this to generate a
