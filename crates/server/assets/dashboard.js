@@ -179,16 +179,15 @@
   }
 
   // Skeleton only when a view opens, and only if loading takes over 200 ms: a fast render never flashes it.
-  // The timer checks the page is still empty, so a view that rendered first is never overwritten.
+  // Callers run inside refresh(), whose finally clears the timer, so if it fires the view is still loading.
   // Background refreshes re-render in place.
   let skeletonTimer = null;
   function showSkeleton(page, label) {
     if (state.quietRefresh) return;
     clearTimeout(skeletonTimer);
-    page.innerHTML = "";
     skeletonTimer = setTimeout(() => {
       skeletonTimer = null;
-      if (page.isConnected && !page.childElementCount) {
+      if (page.isConnected) {
         page.innerHTML = `<div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">${label}…</span></div>`;
       }
     }, 200);

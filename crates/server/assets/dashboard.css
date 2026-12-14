@@ -1951,8 +1951,9 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .mobile-nav .health-dot { position: absolute; top: 6px; left: 8px; margin: 0; }
 /* Tap targets on phone and touch (#30 P2): 44px minimum for buttons, filter tabs and row actions. */
 @media (max-width: 800px), (pointer: coarse) {
-  .btn-small, .filter-tab, .docs-filters .filter-tab, .move-menu-list button, .row-more > summary, .due-shortcuts button, .calendar-filter, .snooze-row button, .tag-suggestions button, .agenda-task, .segmented button, .segmented label, .doc-sheet-tab, .error-detail summary { min-height: var(--tap); }
+  .btn-small, .filter-tab, .docs-filters .filter-tab, .move-menu-list button, .row-more > summary, .task-card > .move-menu > summary, .due-shortcuts button, .calendar-filter, .snooze-row button, .tag-suggestions button, .agenda-task, .segmented button, .segmented label, .doc-sheet-tab, .error-detail summary { min-height: var(--tap); }
   .color-swatches label { width: var(--tap); height: var(--tap); }
+  .task-card > .move-menu > summary { min-width: var(--tap); }
 }
 /* Stats tiles and error rows sit inside a panel already: drop their own card frame (#30 P2). */
 .panel .stats-tile { border: 0; border-radius: 0; background: transparent; }
