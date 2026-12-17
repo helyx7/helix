@@ -1,0 +1,55 @@
+# Synchronisation
+
+Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Le déroulé technique est dans
+[ARCHITECTURE.md](../comprendre/ARCHITECTURE.md#flux-de-synchronisation), la recette d'une source
+dans [ADDING-A-SOURCE.md](../guides/ADDING-A-SOURCE.md). Code : `crates/ingest/src/`.
+
+## Identité et mise à jour
+
+- `(source_id, external_id)` identifie un élément ; `content_hash` (titre, résumé, corps, échéance,
+  début, case cochée) décide s'il a changé. Relire un flux identique doit donner
+  `inchangés=N`, pas `mis à jour=N`.
+- Un élément avec une échéance, autre qu'un événement, crée une tâche, une seule fois.
+- Ce que la synchro peut réécrire : [tasks.md](tasks.md#tâche-qui-suit-sa-source) pour les tâches,
+  [events.md](events.md#manuel-ou-synchronisé) pour les événements.
+
+## Ce qui disparaît de la source
+
+Seul un flux ICS lu en entier peut retirer des événements, et seulement des événements à venir.
+Helvyx garde ceux qui sont à la corbeille, archivés, masqués, annotés, ou liés à une
+tâche ou à une note. Un flux vide, partiellement illisible ou inchangé (304) ne retire rien.
+
+Si une échéance disparaît de l'élément source, la tâche `open` qui le suit perd la sienne.
+
+Retirer une source de Helvyx efface ses éléments, événements, documents et toutes les tâches liées
+à ces éléments, même créées à la main depuis la Boîte de réception. Cela ne passe pas par la corbeille.
+
+## Planification
+
+- Toutes les N minutes (15 min à 7 jours, 15 min par défaut) ou chaque jour à HH:MM :
+  `GET/PUT /api/sync/settings`. Le planificateur relit le réglage toutes les 30 s.
+- Une seule synchro à la fois, même entre processus : verrou dans `Engine` et fichier
+  `<data_dir>/sync.lock`, libéré par l'OS si le processus meurt. `helvyx sync` attend ; l'API
+  répond 409.
+- L'échec d'une source n'arrête pas les autres.
+
+## Sécurité des flux ICS
+
+- L'URL d'un flux contient un jeton : elle reste dans `sources.config`. L'API ne montre que
+  `hôte/…`, et les erreurs et journaux la masquent.
+- `https://` et `webcal://` seulement. Taille maximale : 20 Mo.
+- Une adresse privée (127.x, 10.x, 192.168.x, Tailscale 100.64/10, IPv6 locales) ou un nom local
+  (`localhost`, `*.lan`, `*.local`, `*.internal`, `*.home.arpa`, nom sans point…) est refusé à l'ajout
+  et au téléchargement, résolution DNS comprise. Pour un agenda du réseau local :
+  `[sources] allow_private_ics = true`.
+- Redirections : même hôte, nombre limité (`MAX_REDIRECTS`), jamais de https vers http.
+
+## Dossiers locaux
+
+Depuis le web, un dossier doit être sous `[sources] local_roots`, liens symboliques résolus.
+Sans cette clé, seule la CLI peut en ajouter ; elle n'a pas cette limite.
+
+Les notes Markdown donnent des tâches : lignes d'un tableau sous un titre « Échéances », et cases
+avec `📅 AAAA-MM-JJ` ou `@due(AAAA-MM-JJ)`. Les échéances de plus de 7 jours sont ignorées.
+Corriger la date met à jour la même tâche ; changer le titre en crée une autre.
+Format exact : `crates/ingest/src/sources/vault_tasks.rs`.
