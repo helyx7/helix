@@ -74,7 +74,7 @@ git checkout -q --detach "$head"
 # Hardlinks: without protected_hardlinks, the build account could link a file it can
 # read into its own tree, then have root act on it. Warn when it is off.
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || echo 0)" = 1 ] \
-  || echo "!! fs.protected_hardlinks n'est pas à 1 : mettre sysctl fs.protected_hardlinks=1 (docs/SERVER.md)" >&2
+  || echo "!! fs.protected_hardlinks n'est pas à 1 : mettre sysctl fs.protected_hardlinks=1 (docs/exploitation/SERVER.md)" >&2
 # L'archive est écrite et lue par root ; le compte de build n'a que la copie extraite.
 arch="$state/source.tar"
 git archive "$head" > "$arch"

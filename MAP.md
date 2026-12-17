@@ -1,5 +1,5 @@
 # MAP — Helvyx
-Updated: 2026-12-02 (task board/agenda merged, À décider inbox, Corbeille, Obsidian deadlines; migrations up to 0019)
+Updated: 2026-12-17 (docs/ sorted into folders, glossary, business rules in docs/domain/; migrations up to 0021)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -22,16 +22,22 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34)
-- `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = invariants de `AGENTS.md` (#31)
+- `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
 - `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
-- `docs/` — DAVMAIL (passerelle Microsoft 365, test #34), SPEC-trash-decide (À décider / Corbeille contract), ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
+- `docs/` — `GLOSSARY.md` (meaning of every domain word)
+  - `comprendre/` — ARCHITECTURE (crates, sync flow, schema, API, security)
+  - `domain/` — business rules, one file per subject: tasks, events, trash, sync
+  - `guides/` — ADDING-A-SOURCE, ANDROID, OUTLOOK, DAVMAIL (Microsoft 365 gateway, test #34), VERSIONS
+  - `exploitation/` — SERVER, NTFY, REMOTE-ACCESS (current Tailscale setup), HARDWARE (Proxmox deployment + Pi plan), MIGRATION-HELVYX, MEMORY
+  - `decisions/` — DECISIONS (ADR), DATABASE-CHOICE, SPEC-trash-decide (historical), AUDIT-2026-12-11 (design), NEXT
+  - `brand/`, `screenshots/` — images
 - `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
 
 ## Where to change things
-- new source kind → `crates/ingest/src/sources/<kind>.rs` + `sources/mod.rs` (recipe: `docs/ADDING-A-SOURCE.md`)
+- new source kind → `crates/ingest/src/sources/<kind>.rs` + `sources/mod.rs` (recipe: `docs/guides/ADDING-A-SOURCE.md`)
 - DB schema → new `crates/core/migrations/000N_*.sql`
 - Inbox triage (#24) → `crates/server/src/inbox.rs` + `crates/core/src/inbox.rs` (statuses, auto-archive, migration 0019); UI = `viewInbox` in `assets/dashboard.js`; delay = cleanup key `read_item_days`
-- Secrets (#33) → `crates/core/src/config.rs` (env > `secrets/*.env` > config.toml, redacted Debug), `scripts/calendar-token.sh` (migrate/rotate ICS token), `scripts/ntfy-token.sh`; steps in `docs/SERVER.md`
+- Secrets (#33) → `crates/core/src/config.rs` (env > `secrets/*.env` > config.toml, redacted Debug), `scripts/calendar-token.sh` (migrate/rotate ICS token), `scripts/ntfy-token.sh`; steps in `docs/exploitation/SERVER.md`
 - Réglages (#27) → `viewSettings` + `SETTINGS_SECTIONS`, `cleanupBlock` (all `/api/defaults` delays + morning hour), `appearancePane` (per-device prefs in localStorage), `aboutPane` (`/api/config` version + update status) in `assets/dashboard.js`
 - Sync errors in plain French (#28) → `crates/core/src/syncerr.rs` (`explain(raw) -> Friendly{code,message,action,detail}`), used by `core/src/mask.rs` (`mask_urls`, `url_hint`, re-exported by ingest/manage), `ingest/src/manage.rs` (SourceView.last_error_info), `core/src/health.rs` (problem detail + `technical`), `core/src/stats.rs` (errors[].friendly), `server` outcome_json (`error_info`); UI `friendlyError` in `assets/dashboard.js`
 - Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/dashboard.css`
@@ -54,14 +60,11 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - PC notifications: `~/.local/bin/helvyx-notify` + user service `helvyx-notify` (ntfy subscriber).
 
 ## Gotchas
-- No secrets in Git or docs: ntfy topic, tokens, passwords stay in `config.toml` / env on the server only.
-- `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_DATA_DIR` are never written back to `config.toml`.
-- Never expose 8787 publicly; no Tailscale Funnel (notification action endpoint must stay private).
-- PWA only installs over HTTPS (tailscale serve / Caddy), not `http://192.168.x.x`.
-- `notify-send` does not work from a system service: server uses ntfy only.
-- `helvyx user add` asks the password interactively; never pass it as an argument.
-- `gh` must be on account **helyx7**.
+Each one is written in a single place:
+- secrets, public exposure, `gh` account → `AGENTS.md`, « Garde-fous »
+- env variables, port, password, storage, PWA over HTTPS → `docs/exploitation/SERVER.md`, « Pièges connus »
+- ntfy, `notify-send`, action buttons → `docs/exploitation/NTFY.md`, « Pièges connus »
 
 ## History & next
 - Session history + decisions: Obsidian `~/vault/Work/Helvyx/Helvyx History.md` (this map is linked there as `Helvyx MAP.md`).
-- Open work: `docs/NEXT.md` (same list as `~/vault/Work/Helvyx/Helvyx Next.md`; issues labelled `next-session`).
+- Open work: `docs/decisions/NEXT.md` (same list as `~/vault/Work/Helvyx/Helvyx Next.md`; issues labelled `next-session`).

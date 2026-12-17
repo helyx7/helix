@@ -7,7 +7,7 @@ requests sont les bienvenues, même petites.
 
 - Pour un bug, ouvre une issue avec le modèle « Bug ». Pour une idée, le modèle « Idée ou demande ».
 - Pour une faille de sécurité, **n'ouvre pas d'issue** : voir [SECURITY.md](SECURITY.md).
-- Lis `AGENTS.md` (par où commencer, invariants) et `docs/ARCHITECTURE.md` (crates, flux, API).
+- Lis `AGENTS.md` (façon de travailler, garde-fous) et `docs/comprendre/ARCHITECTURE.md` (crates, flux, API).
 
 ## Construire et tester
 
@@ -35,7 +35,7 @@ pas de dépendance npm. Garde-le comme ça.
 ## Versions
 
 Les numéros suivent `X.Y.Z.W` (fichier `VERSION`). Les règles et le script de publication
-sont dans [docs/VERSIONS.md](docs/VERSIONS.md). Ne modifie pas `VERSION` dans une PR :
+sont dans [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md). Ne modifie pas `VERSION` dans une PR :
 c'est le mainteneur qui publie.
 
 ## Licence

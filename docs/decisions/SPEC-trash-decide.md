@@ -1,5 +1,7 @@
 # Spec — À décider, corbeille, tâches terminées (2026-12-02)
 
+> Historical spec, kept for context. Current rules: [trash.md](../domain/trash.md), [tasks.md](../domain/tasks.md), [events.md](../domain/events.md).
+
 User request (French UI, user is not technical):
 1. A **decider** for things whose date has passed: an inbox to choose what to do. Once a choice is made the
    item leaves the inbox.

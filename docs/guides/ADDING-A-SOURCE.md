@@ -180,7 +180,7 @@ SourceCmd::AddJsonFeed { name, url, category } => {
 }
 ```
 
-Ajouter aussi la variante dans l'aide et dans `docs/ARCHITECTURE.md` si le flux
+Ajouter aussi la variante dans l'aide et dans `docs/comprendre/ARCHITECTURE.md` si le flux
 change.
 
 ### 4. Tester
@@ -217,8 +217,8 @@ Vérifier dans l'UI (`/api/items`) et dans `helvyx doctor`.
 
 ### 5. Documenter
 
-- `docs/ADDING-A-SOURCE.md` : seulement si la recette change.
-- `docs/ARCHITECTURE.md` : si la source a un comportement particulier
+- `docs/guides/ADDING-A-SOURCE.md` : seulement si la recette change.
+- `docs/comprendre/ARCHITECTURE.md` : si la source a un comportement particulier
   (pagination, OAuth, delta).
 - `README.md` : la ligne d'état.
 

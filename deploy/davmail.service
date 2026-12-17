@@ -1,13 +1,13 @@
 [Unit]
 Description=DavMail (passerelle Microsoft 365 : IMAP 1143, CalDAV 1080, local)
-Documentation=https://github.com/helyx7/helvyx/blob/main/docs/DAVMAIL.md
+Documentation=https://github.com/helyx7/helvyx/blob/main/docs/guides/DAVMAIL.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=helvyx
 # Config : /srv/helvyx/davmail/davmail.properties (voir davmail.properties.example)
-# DavMail 7.1.0 installé à la main (voir docs/DAVMAIL.md, étape 1)
+# DavMail 7.1.0 installé à la main (voir docs/guides/DAVMAIL.md, étape 1)
 Environment=HOME=/srv/helvyx/davmail
 Environment=JAVA_TOOL_OPTIONS=-Djava.util.prefs.userRoot=/srv/helvyx/davmail/.java
 ExecStart=/usr/local/bin/davmail /srv/helvyx/davmail/davmail.properties

@@ -66,7 +66,7 @@ if [ -e "$VAULT" ] || [ -L "$VAULT" ]; then add_path "$VAULT"; fi
 if [ -e "$DOCUMENTS" ] || [ -L "$DOCUMENTS" ]; then add_path "$DOCUMENTS"; fi
 restic backup "${paths[@]}"
 # Retention deletes snapshots. With an append-only target (recommended, see
-# docs/SERVER.md) the writer cannot delete: set HELVYX_OFFSITE_PRUNE=no in restic.env
+# docs/exploitation/SERVER.md) the writer cannot delete: set HELVYX_OFFSITE_PRUNE=no in restic.env
 # and prune from an admin machine with other credentials.
 if [ "${HELVYX_OFFSITE_PRUNE:-yes}" = yes ]; then
   restic forget --keep-daily 7 --keep-weekly 4 --prune

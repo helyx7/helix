@@ -90,7 +90,7 @@ couverts par la licence : voir [TRADEMARKS.md](TRADEMARKS.md).
 | Ingestion dossier local + flux ICS | fonctionnel |
 | Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
-| Notifications ntfy + bureau | ntfy JSON avec priorité selon l'urgence (3→5), appui = ouvre l'élément, boutons « Terminer » / « Reporter d'un jour », résumé quotidien, aucun doublon (même après redémarrage), heures calmes dans le fuseau `calendar.timezone`, réglages et historique dans Réglages |
+| Notifications ntfy + bureau | ntfy JSON avec priorité selon l'urgence (3→5), appui = ouvre l'élément, boutons « Terminer » / « +1 h » / « Demain 8h », résumé quotidien, aucun doublon (même après redémarrage), heures calmes dans le fuseau `calendar.timezone`, réglages et historique dans Réglages |
 | Tâches | créer, filtrer, reporter, terminer, garder en retard ou retirer de Helvyx |
 | Interface PWA responsive | Today-first, thème rouge/noir, shell fixe, vue hors ligne ; interface UHD (jetons de design, icônes SVG nettes, contraste WCAG AA, mises en page larges jusqu'à 4K) |
 | Rappel d’échéance dépassée | notification ntfy verrouillage Android (serveur allumé requis) |
@@ -110,7 +110,7 @@ Déploiement actuel : conteneur LXC Debian 13 (CT `<CT>`) sur un hôte Proxmox V
 installé avec `./scripts/install.sh system` (binaire `/usr/local/bin/helvyx`,
 service `helvyx.service`, données + config dans `/srv/helvyx`). HTTPS par
 `tailscale serve` sur l'hôte Proxmox : `https://<machine>.<tailnet>.ts.net`
-(tailnet uniquement). Détails : `docs/HARDWARE.md`, `docs/REMOTE-ACCESS.md`
+(tailnet uniquement). Détails : `docs/exploitation/HARDWARE.md`, `docs/exploitation/REMOTE-ACCESS.md`
 et `MAP.md` (section « Live deployment »).
 
 Le script compile en release, installe le binaire, crée la config et la base,
@@ -197,20 +197,18 @@ cargo test --workspace
 
 ## Documentation
 
-- `MAP.md` — carte courte du dépôt, commandes, déploiement en cours
-- `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
-- `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
-- `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
-- `docs/ACCOUNTS.md` — quels comptes créer, quoi fournir, ce qui ne se partage jamais
-- `docs/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
-- `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
-- `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
-- `CHANGELOG.md` — ce qui change d’une version à l’autre
-- `CONTRIBUTING.md` — comment contribuer, construire, tester
-- `SECURITY.md` — signaler une faille en privé
-- `docs/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
-- `docs/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
-- `deploy/` — unité systemd, Caddyfile, modèle WireGuard
+- `MAP.md` : carte courte du dépôt, commandes, déploiement en cours
+- `AGENTS.md` : façon de travailler, garde-fous, quel document lire (humains et agents IA)
+- `docs/GLOSSARY.md` : le sens exact des mots de Helvyx
+- `docs/comprendre/` : architecture, flux de synchro, schéma, API, sécurité
+- `docs/domain/` : règles métier (tâches, événements, corbeille, synchro)
+- `docs/guides/` : ajouter une source, connecter le téléphone, Outlook, DavMail, versions
+- `docs/exploitation/` : serveur, ntfy, accès distant, matériel, migration
+- `docs/decisions/` : journal des choix (ADR), études, suite du travail
+- `CHANGELOG.md` : ce qui change d’une version à l’autre
+- `CONTRIBUTING.md` : comment contribuer, construire, tester
+- `SECURITY.md` : signaler une faille en privé
+- `deploy/` : unités systemd, Caddyfile, modèle WireGuard
 
 ## Licence
 

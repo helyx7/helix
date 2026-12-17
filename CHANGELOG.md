@@ -1,6 +1,6 @@
 # Journal des modifications
 
-Les versions suivent `X.Y.Z.W` (voir [docs/VERSIONS.md](docs/VERSIONS.md)). Les plus récentes
+Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
 ## 0.1.0.1 — Corrections des tâches
@@ -36,7 +36,7 @@ Première version publique, sous le nom **Helvyx** (ex-Helix).
   toutes les N semaines.
 - **Jetons agents en lecture seule** (`helvyx agent`) : un agent IA peut lire le hub, pas
   l'modifier.
-- **Kit DavMail** pour relier Outlook à Helvyx par ICS (`docs/DAVMAIL.md`).
+- **Kit DavMail** pour relier Outlook à Helvyx par ICS (`docs/guides/DAVMAIL.md`).
 - **Icône de notification ntfy** sur téléphone.
 - **Copie hors site** chiffrée des sauvegardes (`scripts/offsite.sh`, restic).
 - **Mise à jour signée** : le serveur n'installe que les tags signés à quatre chiffres.

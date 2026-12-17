@@ -24,9 +24,8 @@ Contraintes qui expliquent la plupart des choix :
 ```
 
 Le serveur et le planificateur tournent dans le même processus (`helvyx serve`).
-La synchro tourne toutes les `sync.interval_minutes` (15 min par défaut, toujours
-ramenée entre 15 et 30 min) ; le réglage `sync_interval_minutes` (`PUT /api/settings`)
-la remplace à chaud, sans redémarrage. Déclenchement manuel par source depuis l'UI ou la CLI.
+La synchro automatique suit un réglage modifiable à chaud ([sync.md](../domain/sync.md#planification)).
+Déclenchement manuel par source depuis l'UI ou la CLI.
 
 ## Crates
 
@@ -57,12 +56,10 @@ arrière.
    - écrit les fichiers dans `blobs/<sha256>` et une ligne `documents` ;
    - crée/met à jour `events` si `event_uid` est présent ;
    - crée/met à jour une `tasks` liée si `due_at` est présent et que ce n'est pas un événement ;
-     une tâche source suit les changements tant qu'elle est ouverte et non
-     modifiée par l'utilisateur ;
    - le worker de rappels crée séparément les notifications `pending` pour les
      tâches à échéance.
 5. Le run est clôturé (`ok` ou `error`), `sources.last_*` est mis à jour.
-6. Les échéances à moins de 7 jours déclenchent une notification immédiate.
+6. Un cycle de rappels tourne aussitôt ([Notifications](#notifications)).
 7. `broadcast` envoie `refresh` aux onglets ouverts via SSE.
 
 Propriétés importantes :
@@ -83,7 +80,7 @@ Propriétés importantes :
 | `annotations` | surlignage/note par page de document (schéma prêt, UI à faire) |
 | `notes` | notes personnelles Markdown, liées à un item ou un document |
 | `events` | calendrier, UID stable pour l'export ICS |
-| `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`), `remind_at`, `managed_by_source` ; `dismissed` masque la tâche sans effacer la source |
+| `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`), `remind_at`, `managed_by_source` |
 | `events` | titre, horaires, lieu, catégorie et `description` ICS conservée |
 | `notifications` | file d'envoi (canal, priorité, planification, `dedupe_key`, essais, erreur) |
 | `notification_actions` | jetons des boutons ntfy (SHA-256 seulement, usage unique) |
@@ -93,25 +90,14 @@ Propriétés importantes :
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
 | `items_fts` | index FTS5 maintenu par triggers |
 
-Migrations : `crates/core/migrations/0001_*.sql` à `0005_*.sql`, appliquées
+Migrations : `crates/core/migrations/*.sql`, appliquées
 par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
 
-## Cycle des tâches
+## Règles métier
 
-- `open` : tâche active. Si son échéance est passée, elle apparaît dans la
-  file de décision à chaque nouvelle ouverture de l'app.
-- `late` : l'utilisateur a choisi « Garder en retard ». Elle reste active,
-  mais ne redemande pas la même décision à chaque ouverture.
-- `done` : terminée, avec `done_at`.
-- `dismissed` : retirée de la liste Helvyx. L'élément importé, le document et la
-  source externe restent intacts.
-
-Reporter une tâche exige une date future, remet son statut à `open` et annule
-les rappels en attente liés à l'ancienne échéance. Une tâche reliée à une
-source (`managed_by_source = 1`) suit ses mises à jour tant qu'elle est ouverte;
-modifier son titre ou sa date la rend gérée par l'utilisateur, et la synchro
-ne l'écrase plus. Les rappels sont dédupliqués par tâche, échéance et nombre de
-jours d'avance.
+Le comportement des [tâches](../domain/tasks.md), des [événements](../domain/events.md), de la
+[corbeille](../domain/trash.md) et de la [synchro](../domain/sync.md) est décrit dans `docs/domain/`.
+Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md).
 
 ## API HTTP
 
@@ -142,13 +128,13 @@ Authentifiées (cookie) :
 | `POST /api/events/{id}/decide` | `{action: task\|archive\|trash, due_at?, title?}` ; `task` renvoie `{ok, task}` |
 | `POST /api/events/past/decide-all` | `{action: "archive"}` → `{count}` |
 | `DELETE /api/tasks/{id}`, `DELETE /api/events/{id}` | mettent à la corbeille (`{ok, trashed}`) |
-| `GET /api/trash` | `{tasks, events, archived, done, purge_days}` |
-| `POST /api/trash/{task\|event}/{id}/restore` | restaure |
-| `DELETE /api/trash/{task\|event}/{id}`, `DELETE /api/trash` | supprime pour de bon (pierre tombale pour les lignes synchronisées), vide → `{count}` |
-| `GET /api/tasks?view=active|review|late|done|dismissed|history|all&recent_done=true` | listes et files de décision ; `recent_done` ajoute les tâches finies depuis moins de 24 h |
+| `GET /api/trash` | `{tasks, events, items, archived, done, dismissed, purge_days}` |
+| `POST /api/trash/{task\|event\|item}/{id}/restore` | restaure |
+| `DELETE /api/trash/{task\|event\|item}/{id}`, `DELETE /api/trash` | supprime pour de bon ([trash.md](../domain/trash.md#supprimer-pour-de-bon)), vide → `{count}` |
+| `GET /api/tasks?view=active|review|late|reminders|done|dismissed|history|all&recent_done=true` | listes et files de décision ; `recent_done` ajoute les tâches finies récemment (`done_task_days`) |
 | `POST /api/tasks` | créer une tâche manuelle ou liée à un élément (`description` acceptée) |
 | `PATCH /api/tasks/{id}` | modifier une tâche active (`description` : `null` efface, 4000 caractères max) |
-| `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `dismiss` |
+| `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `cancel_reminder`, `dismiss` ([effets](../domain/tasks.md#actions-post-apitasksidaction)) |
 | `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents) |
@@ -169,7 +155,7 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 
 - **ntfy** : POST sur `{ntfy_url}/{topic}` avec `Title`, `Priority`, `Tags`,
   `Click`, `Actions` ; supporte un token bearer et un serveur auto-hébergé.
-- **bureau** : `notify-send` (Linux). Ne fonctionne pas en service système.
+- **bureau** : `notify-send` (Linux) ; limites dans [NTFY.md](../exploitation/NTFY.md#6-pièges-connus).
 - **heures calmes** : fenêtre `HH:MM` (fuseau `calendar.timezone`) qui peut
   traverser minuit ; **rien** ne part pendant la fenêtre, tout part à la fin.
   Seul le test manuel passe outre.
@@ -177,8 +163,8 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 Le worker (`helvyx_ingest::reminders::run_cycle`) tourne chaque minute dans
 `helvyx serve` :
 
-1. rappels `lead_days` (7/3/1 par défaut) + le jour même, et une notification
-   urgente (priorité 5) à la première échéance dépassée ;
+1. rappels des [tâches](../domain/tasks.md#notifications-dune-tâche) (`lead_days` : 7/3/1 par défaut)
+   et des [événements](../domain/events.md#rappels) ; échéance dépassée : priorité 5 ;
 2. résumé quotidien groupé (`digest_time`, 07:30 par défaut) : échéances du
    jour, retards, agenda. Généré au plus 4 h après l'heure prévue ;
 3. envoi des lignes `pending` dues, en JSON vers ntfy (`POST ntfy_url`,
@@ -189,7 +175,7 @@ Le worker (`helvyx_ingest::reminders::run_cycle`) tourne chaque minute dans
 4. purge des jetons d'action expirés.
 
 Dédup : chaque ligne a une `dedupe_key` unique (`task:<id>:<date>:<j>`,
-`task:<id>:<date>:overdue`, `digest:<AAAA-MM-JJ>`) et elle est réservée
+`event:<id>:<début>:<minutes>`, `digest:<AAAA-MM-JJ>`) et elle est réservée
 (`sending`) avant l'appel réseau. Un redémarrage ne renvoie donc rien. Un
 échec réseau est retenté 3 fois (10 puis 20 min), jamais après un succès.
 
@@ -232,8 +218,7 @@ systemd et préparation du téléphone.
 
 - Un compte, mot de passe argon2id, session en cookie `HttpOnly`, `SameSite=Lax`,
   `Secure` quand `server.secure_cookies = true`. Le mot de passe n'est saisi que
-  par `helvyx user add` (invite cachée, ou `--password-stdin`) ; aucune variable
-  d'environnement ne le porte. Le hash est vérifié par test (`$argon2id$`).
+  par `helvyx user add` ([SERVER.md](../exploitation/SERVER.md#pièges-connus)). Le hash est vérifié par test (`$argon2id$`).
 - `/api/login` : le corps de la requête n'est pas journalisé (le `TraceLayer`
   ne log que méthode, chemin et statut).
 - Le token ICS est un secret de lecture : 24 octets aléatoires, comparable en
@@ -252,12 +237,12 @@ systemd et préparation du téléphone.
   `ReadWritePaths=/srv/helvyx`).
 - `deploy/Caddyfile` : HTTPS public optionnel.
 - `deploy/wg0.conf.example` : modèle WireGuard.
-- `docs/REMOTE-ACCESS.md` : procédure complète, y compris `tailscale serve`
+- `docs/exploitation/REMOTE-ACCESS.md` : procédure complète, y compris `tailscale serve`
   pour obtenir un HTTPS valide et installer la PWA.
 
 ## Décisions
 
-Les choix et leurs raisons sont dans [`DECISIONS.md`](DECISIONS.md). En résumé :
+Les choix et leurs raisons sont dans [`DECISIONS.md`](../decisions/DECISIONS.md). En résumé :
 Rust + axum pour la robustesse et le coût mémoire, SQLite WAL pour la simplicité
 et les sauvegardes, blobs adressés par hash pour la déduplication, ntfy pour des
 notifications multi-appareils sans compte, WireGuard + Tailscale pour l'accès,
@@ -270,9 +255,6 @@ et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
 - Pas de préférence de notification par catégorie.
 - Pas d'export Obsidian.
 - `resolve_path` et `default_lead_days` sont inutilisés.
-- Une ligne restée `sending` après un crash pendant l'envoi est marquée
-  `failed` (« interrompu avant envoi ») au démarrage et jamais renvoyée
-  (choix : pas de doublon plutôt que pas de perte).
 - L'API des tâches a un test HTTP de cycle de vie; les autres routes n'ont pas
   encore de tests d'intégration dédiés.
 - `secrets` n'est pas encore branché.

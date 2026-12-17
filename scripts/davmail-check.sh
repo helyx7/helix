@@ -59,4 +59,4 @@ if (( fail )); then
 fi
 
 echo
-echo "Tout est OK. Prochaine étape : voir docs/DAVMAIL.md, section « Et ensuite »."
+echo "Tout est OK. Prochaine étape : voir docs/guides/DAVMAIL.md, section « Et ensuite »."

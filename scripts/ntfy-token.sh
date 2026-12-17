@@ -44,7 +44,7 @@ case "${1:-status}" in
     systemctl restart helvyx
     sleep 2
     runuser -u helvyx -- env HELVYX_CONFIG="$cfg" HELVYX_DATA_DIR="$data" "$bin" notify test \
-      || echo "Test échoué : voir 'helvyx notify history' et docs/NTFY.md"
+      || echo "Test échoué : voir 'helvyx notify history' et docs/exploitation/NTFY.md"
     ;;
   migrate)
     tok=$(sed -nE 's/^[[:space:]]*ntfy_token[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$cfg" | head -n1)

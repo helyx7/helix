@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publie une version : scripts/release.sh fix|feature|big
-# Bump du fichier VERSION (voir docs/VERSIONS.md), commit « release: vX.Y.Z.W », tag
+# Bump du fichier VERSION (voir docs/guides/VERSIONS.md), commit « release: vX.Y.Z.W », tag
 # annoté signé « vX.Y.Z.W ». Ne pousse jamais : affiche la commande à lancer.
 set -euo pipefail
 

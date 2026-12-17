@@ -67,7 +67,7 @@ liste `KINDS`.
 dédup, les blobs, les catégories et les notifications sont écrits une fois.
 
 **Conséquence** : ajouter une source = un fichier + quatre lignes de registre +
-une commande CLI. Voir `docs/ADDING-A-SOURCE.md`.
+une commande CLI. Voir `docs/guides/ADDING-A-SOURCE.md`.
 
 ## ADR-005 — Catégorisation par règles, pas de modèle
 
@@ -291,5 +291,5 @@ binaire `helvyx`, variables `HELVYX_*`, cookie `helvyx_session`, cache `helvyx-s
 unités `helvyx*.service`, chemins `/srv/helvyx`, `/etc/helvyx`, `/var/lib/helvyx-*`, comptes
 `helvyx` et `helvyx-build`, dépôt `helyx7/helvyx`). Aucune compatibilité avec l'ancien nom :
 la migration serveur renomme les fichiers. La version affichée vient du fichier `VERSION`
-(quatre chiffres, voir `docs/VERSIONS.md`) ; `Cargo.toml` reste en `0.0.1`.
+(quatre chiffres, voir `docs/guides/VERSIONS.md`) ; `Cargo.toml` reste en `0.0.1`.
 **Pourquoi :** décision du propriétaire du projet.

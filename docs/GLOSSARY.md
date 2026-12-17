@@ -1,0 +1,188 @@
+# Glossaire
+
+Un mot, un sens. Tout nouveau mot métier passe d'abord par ce fichier, puis dans l'interface, la doc
+et le code. Les règles détaillées sont dans [domain/](domain/).
+
+**À confirmer** : le mot ou la règle attend une décision
+([#78](https://github.com/helyx7/helvyx/issues/78) ou [#81](https://github.com/helyx7/helvyx/issues/81)).
+La définition décrit alors le code actuel.
+
+## Les objets
+
+### Source
+
+- **Interface** : « Source » (Réglages › Synchronisation et sources)
+- **Code** : table `sources`, `Source`, `SourceFetcher`
+- **Définition** : un endroit extérieur que Helvyx lit régulièrement, sans jamais y écrire.
+- **Exemple** : le calendrier ICS de Moodle, ou un dossier de notes Obsidian.
+- **Ce que ce n'est pas** : un élément lu dans cet endroit, ni une catégorie.
+
+### Élément
+
+- **Interface** : « élément » (Boîte de réception)
+- **Code** : table `items`, `Item` ; `IncomingItem` avant l'écriture en base
+- **Définition** : une chose importée d'une source, identifiée par `(source_id, external_id)`.
+- **Exemple** : une échéance notée dans Obsidian, un fichier ou un cours lu dans une source.
+- **Ce que ce n'est pas** : la tâche ou l'événement que Helvyx en tire. Dans la Corbeille, « élément » est
+  aussi employé au sens courant, pour tout ce qui s'y trouve.
+
+### Tâche
+
+- **Interface** : « Tâche »
+- **Code** : table `tasks`, `Task` ; statut `open`, `late`, `done` ou `dismissed`
+- **Définition** : une chose à faire, avec ou sans échéance.
+- **Exemple** : « Rendre le rapport », pour vendredi.
+- **Ce que ce n'est pas** : un événement, qui occupe un moment et ne se termine pas par une coche.
+
+### Tâche manuelle
+
+- **Interface** : pas de mot affiché
+- **Code** : `tasks.origin = 'manual'` (l'inverse est `'source'`)
+- **Définition** : une tâche créée dans Helvyx, et non par la synchro.
+- **Exemple** : une tâche saisie à la main, créée depuis la Boîte de réception, ou née d'une répétition.
+- **Ce que ce n'est pas** : une tâche de source que tu as modifiée. Celle-ci garde
+  `origin = 'source'` et passe à `managed_by_source = 0` : la synchro ne la met plus à jour.
+
+### Événement
+
+- **Interface** : « Événement » (Agenda)
+- **Code** : table `events`, `Event` ; `manual = 1` s'il est créé dans Helvyx
+- **Définition** : une chose qui a lieu à un moment donné.
+- **Exemple** : un cours mardi de 8 h à 10 h.
+- **Ce que ce n'est pas** : une échéance, qui est la date limite d'une tâche.
+
+## Les dates
+
+### Échéance
+
+- **Interface** : « Échéance »
+- **Code** : `tasks.due_at` ; `due_all_day = 1` si elle n'a pas d'heure
+- **Définition** : la date limite d'une tâche.
+- **Exemple** : vendredi 18 décembre à 17:00.
+- **Ce que ce n'est pas** : le moment où Helvyx te prévient.
+
+### Rappel
+
+- **Interface** : « Rappel »
+- **Code** : `tasks.remind_at` (demandé pour une tâche), `events.reminder_minutes` (événement),
+  `lead_days` (automatique, avant l'échéance) ; notification `kind = 'reminder'` ou `'event'`
+- **Définition** : le moment où Helvyx te prévient.
+- **Exemple** : une notification la veille de l'échéance.
+- **Ce que ce n'est pas** : l'échéance. Un rappel ne la change jamais.
+
+### Reporter le rappel
+
+- **Interface** : « Reporter », puis « Dans 1 h », « Ce soir », « Demain 8 h » ou « Lundi 8 h » ; boutons
+  ntfy « +1 h » et « Demain 8h ». **Mot à confirmer (#78)**
+- **Code** : action `snooze`, `snooze_until()`, `tasks.remind_at`
+- **Définition** : être prévenu plus tard, en gardant la même échéance et le lien avec la source.
+- **Exemple** : une tâche due à 17:00, reportée d'une heure à 16:30, donne un rappel à 17:30 ; son
+  échéance reste 17:00.
+- **Ce que ce n'est pas** : changer l'échéance. Le message « Reportée : … » de l'interface
+  donne l'heure du rappel.
+
+### Changer l'échéance
+
+- **Interface** : « Reporter », puis « Ou une date précise » ; la date dans la fiche de la tâche ; ou
+  le report à demain de « Clore la journée ».
+  **Mot à confirmer (#78)**
+- **Code** : action `reschedule`, ou `PATCH` de `due_at` / `due_date`
+- **Définition** : remplacer la date limite d'une tâche, qui cesse alors de suivre sa source.
+- **Exemple** : un rapport dû vendredi est maintenant dû lundi.
+- **Ce que ce n'est pas** : reporter le rappel. Si la source change ensuite de date :
+  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source), **règle à confirmer (#81)**.
+
+## Quand la date est passée
+
+### En retard
+
+- **Interface** : « En retard »
+- **Code** : calculé : tâche `open` ou `late` avec `due_at` avant maintenant
+- **Définition** : une tâche active dont l'échéance est passée.
+- **Exemple** : une tâche due hier et pas terminée.
+- **Ce que ce n'est pas** : le statut `late`, qui veut dire « gardée en retard ».
+
+### À décider
+
+- **Interface** : « À décider » (Aujourd'hui, Tâches)
+- **Code** : `GET /api/tasks?view=review` et `GET /api/events/past` (`PAST_EVENT_FILTER`)
+- **Définition** : les tâches en retard et les événements passés pour lesquels tu n'as pas encore choisi quoi
+  faire.
+- **Exemple** : une tâche due hier, encore `open`.
+- **Ce que ce n'est pas** : la Boîte de réception (éléments importés à trier), ni un statut en base.
+
+### Garder en retard
+
+- **Interface** : bouton « Garder en retard », étiquette « Gardée en retard », filtre « Gardées en
+  retard »
+- **Code** : action `keep_overdue`, `tasks.status = 'late'`
+- **Définition** : décider de laisser une tâche en retard dans la liste, sans que Helvyx repose la question.
+- **Exemple** : un exercice dû hier que tu feras quand même ce week-end.
+- **Ce que ce n'est pas** : changer l'échéance, qui reste passée. Si la source change ensuite de date :
+  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source), **règle à confirmer (#81)**.
+
+## Faire sortir quelque chose
+
+### Terminer
+
+- **Interface** : « Terminée » (fiche, liste), « Terminer » (bouton ntfy)
+- **Code** : action `complete`, `tasks.status = 'done'`, `done_at`
+- **Définition** : marquer une tâche comme faite.
+- **Exemple** : cocher « Rendre le rapport » après l'envoi.
+- **Ce que ce n'est pas** : la retirer. « Rouvrir » (`reopen`) annule les deux.
+
+### Retirer
+
+- **Interface** : « Retirer de Helvyx » ; filtre « Retirées »
+- **Code** : action `dismiss`, `tasks.status = 'dismissed'`
+- **Définition** : sortir une tâche non faite des listes, sans toucher à sa source.
+- **Exemple** : un devoir facultatif que tu ne feras pas.
+- **Ce que ce n'est pas** : la mettre à la corbeille ([trash.md](domain/trash.md)). « Retirer la
+  source » est une autre action ([sync.md](domain/sync.md#ce-qui-disparaît-de-la-source)).
+
+### Corbeille
+
+- **Interface** : « Corbeille », « Mettre à la corbeille », « Restaurer »
+- **Code** : `trashed_at` (tâche, événement), `items.status = 'trashed'`, `/api/trash`
+- **Définition** : l'endroit où va ce que tu supprimes, avant d'être effacé pour de bon après un délai
+  ([trash.md](domain/trash.md#délais)).
+- **Exemple** : une tâche créée par erreur, que tu peux encore restaurer.
+- **Ce que ce n'est pas** : un effacement immédiat. L'écran montre aussi les événements archivés et les
+  tâches terminées, qui ne sont pas à la corbeille.
+
+### Archiver
+
+- **Interface** : « Archiver », « Événements archivés »
+- **Code** : `events.archived = 1` ; `items.status = 'archived'`
+- **Définition** : ranger un événement passé ou un élément de la Boîte de réception, sans limite de durée.
+- **Exemple** : un cours de la semaine dernière qui ne demande rien de plus.
+- **Ce que ce n'est pas** : supprimer. Une tâche ne s'archive pas : elle se termine ou se retire.
+
+### Supprimer pour de bon
+
+- **Interface** : « Supprimer définitivement », « Vider la corbeille »
+- **Code** : `DELETE /api/trash/{kind}/{id}`, `delete_*_for_good()` ; `purged = 1` si l'objet vient d'une
+  source
+- **Définition** : faire disparaître quelque chose de Helvyx sans retour possible.
+- **Exemple** : vider la corbeille.
+- **Ce que ce n'est pas** : effacer l'original dans la source. Helvyx garde une trace cachée (pierre
+  tombale) pour que la synchro ne le recrée pas.
+
+## Ce qui se répète
+
+### Récurrence
+
+- **Interface** : « Répétition »
+- **Code** : `tasks.recurrence` (JSON, `Recurrence`), `events.rrule` (`RRule`)
+- **Définition** : la règle qui dit quand une tâche ou un événement revient.
+- **Exemple** : « chaque lundi ».
+- **Ce que ce n'est pas** : une des dates produites par la règle.
+
+### Occurrence
+
+- **Interface** : pas de mot affiché (« la suivante » pour une tâche)
+- **Code** : événement : `occurrence_start`, `occurrence_end` ; tâche : `next_occurrence()`, `next_task_id`
+- **Définition** : une des fois où la chose répétée a lieu.
+- **Exemple** : le cours du lundi 7 décembre, dans la série « chaque lundi ».
+- **Ce que ce n'est pas** : la série entière. Les occurrences d'un événement sont calculées à l'affichage ;
+  pour une tâche, la suivante est une vraie tâche, créée quand tu termines la précédente.
