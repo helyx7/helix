@@ -95,7 +95,7 @@ Déploiement actuel : conteneur LXC Debian 13 (CT `<CT>`) sur un hôte Proxmox V
 installé avec `./scripts/install.sh system` (binaire `/usr/local/bin/helvyx`,
 service `helvyx.service`, données + config dans `/srv/helvyx`). HTTPS par
 `tailscale serve` sur l'hôte Proxmox : `https://<machine>.<tailnet>.ts.net`
-(tailnet uniquement). Détails : `docs/HARDWARE.md`, `docs/REMOTE-ACCESS.md`
+(tailnet uniquement). Détails : `docs/exploitation/HARDWARE.md`, `docs/exploitation/REMOTE-ACCESS.md`
 et `MAP.md` (section « Live deployment »).
 
 Le script compile en release, installe le binaire, crée la config et la base,
@@ -184,17 +184,17 @@ cargo test --workspace
 
 - `MAP.md` — carte courte du dépôt, commandes, déploiement en cours
 - `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
-- `docs/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
-- `docs/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
+- `docs/comprendre/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
+- `docs/guides/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
 - `docs/ACCOUNTS.md` — quels comptes créer, quoi fournir, ce qui ne se partage jamais
-- `docs/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
-- `docs/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
-- `docs/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
+- `docs/guides/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
+- `docs/guides/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
+- `docs/decisions/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
 - `CHANGELOG.md` — ce qui change d’une version à l’autre
 - `CONTRIBUTING.md` — comment contribuer, construire, tester
 - `SECURITY.md` — signaler une faille en privé
-- `docs/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
-- `docs/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
+- `docs/exploitation/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
+- `docs/exploitation/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
 - `deploy/` — unité systemd, Caddyfile, modèle WireGuard
 
 ## Licence

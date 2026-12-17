@@ -87,7 +87,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
             if legacy.is_empty() {
                 None
             } else {
-                Some("voir docs/SERVER.md, « Déplacer les jetons »")
+                Some("voir docs/exploitation/SERVER.md, « Déplacer les jetons »")
             },
         ));
     }
@@ -398,7 +398,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if has_graph || has_outlook_ics {
             None
         } else {
-            Some("docs/OUTLOOK.md : ICS immédiat, ou Graph avec consentement Entra")
+            Some("docs/guides/OUTLOOK.md : ICS immédiat, ou Graph avec consentement Entra")
         },
     ));
 
@@ -487,7 +487,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         if https && ntfy {
             None
         } else {
-            Some("docs/ANDROID.md — 5 minutes, une seule fois")
+            Some("docs/guides/ANDROID.md — 5 minutes, une seule fois")
         },
     ));
 
@@ -531,7 +531,9 @@ fn secret_files_check(broken: &[&str]) -> Check {
             "Fichiers de secrets",
             Status::Warn,
             format!("fichier de secrets illisible : {}", broken.join(", ")),
-            Some("corrige le contenu ou les droits (root:helvyx 640), voir docs/SERVER.md"),
+            Some(
+                "corrige le contenu ou les droits (root:helvyx 640), voir docs/exploitation/SERVER.md",
+            ),
         )
     }
 }
@@ -682,7 +684,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             Some(if ts_up {
                 "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\""
             } else {
-                "tailscale serve (gratuit) ou Caddy + domaine, puis server.base_url en https — docs/REMOTE-ACCESS.md"
+                "tailscale serve (gratuit) ou Caddy + domaine, puis server.base_url en https — docs/exploitation/REMOTE-ACCESS.md"
             }),
         )
     };
@@ -863,7 +865,7 @@ fn offsite_backup_check(state_dir: &Path, env_file: &Path) -> Check {
 /// A copy older than this many days is a warning: the timer runs every day.
 const OFFSITE_MAX_AGE_DAYS: f64 = 8.0;
 const OFFSITE_SETUP: &str =
-    "sudo nano /etc/helvyx/restic.env (voir docs/SERVER.md, « Sauvegarde hors site »)";
+    "sudo nano /etc/helvyx/restic.env (voir docs/exploitation/SERVER.md, « Sauvegarde hors site »)";
 const OFFSITE_LOGS: &str = "journalctl -u helvyx-offsite -n 40 --no-pager";
 
 /// `env_file_present`: the credentials file exists. With no status yet, that means the

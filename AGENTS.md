@@ -18,7 +18,7 @@ calendrier, des documents annotables, des notes et des notifications.
   `/usr/local/bin/helvyx`, `helvyx.service`, `/srv/helvyx`). HTTPS par
   `tailscale serve` sur l'hôte Proxmox (`https://<machine>.<tailnet>.ts.net`), pas
   de WireGuard pour l'instant. Le Raspberry Pi 4 reste l'alternative documentée
-  (`docs/HARDWARE.md`). Mise à jour : snapshot du CT, `git pull`,
+  (`docs/exploitation/HARDWARE.md`). Mise à jour : snapshot du CT, `git pull`,
   `./scripts/install.sh system`, `systemctl restart helvyx` (voir `MAP.md`).
 - **Design** : `.claude/skills/impeccable/` est un skill de design local,
   exclu de Git (`.git/info/exclude`) ; ne pas le committer.
@@ -106,7 +106,7 @@ cargo run -p helvyx-cli -- serve --port 8799
 ## Ajouter une source
 
 La procédure complète, avec exemple compilable, est dans
-[`docs/ADDING-A-SOURCE.md`](docs/ADDING-A-SOURCE.md). Résumé :
+[`docs/guides/ADDING-A-SOURCE.md`](docs/guides/ADDING-A-SOURCE.md). Résumé :
 
 1. `crates/ingest/src/sources/<kind>.rs` : un struct de config + une impl de
    `SourceFetcher`.
@@ -115,7 +115,7 @@ La procédure complète, avec exemple compilable, est dans
 3. `crates/cli/src/main.rs` : une sous-commande `source add-<kind>` (optionnel
    mais recommandé).
 4. Un test (parseur ou fixture), puis `cargo test --workspace`.
-5. `docs/ARCHITECTURE.md` si le flux change, `docs/ADDING-A-SOURCE.md` si la
+5. `docs/comprendre/ARCHITECTURE.md` si le flux change, `docs/guides/ADDING-A-SOURCE.md` si la
    recette change.
 
 ## État réel (à tenir à jour)

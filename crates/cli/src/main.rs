@@ -58,7 +58,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NotifyCmd,
     },
-    /// Read-only token for AI agents (GET only, see docs/SERVER.md).
+    /// Read-only token for AI agents (GET only, see docs/exploitation/SERVER.md).
     Agent {
         #[command(subcommand)]
         cmd: AgentCmd,
@@ -556,7 +556,7 @@ async fn doctor(json: bool) -> Result<()> {
     if report.android_ready {
         println!("Téléphone : prêt — lance `helvyx connect` pour le lien et le QR code.");
     } else {
-        println!("Téléphone : pas encore prêt — voir docs/ANDROID.md.");
+        println!("Téléphone : pas encore prêt — voir docs/guides/ANDROID.md.");
     }
     Ok(())
 }
@@ -652,7 +652,7 @@ async fn connect() -> Result<()> {
     println!("  termux-open-url {base}");
     println!();
     println!("Application du quotidien : la PWA installée (pas encore d'APK).");
-    println!("Guide complet et dépannage : docs/ANDROID.md");
+    println!("Guide complet et dépannage : docs/guides/ANDROID.md");
     Ok(())
 }
 

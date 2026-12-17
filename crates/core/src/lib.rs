@@ -18,7 +18,7 @@ pub mod trash;
 pub use config::Config;
 
 /// Version shown to people and sent in the user-agent: the `VERSION` file at the repo root
-/// (four numbers, see docs/VERSIONS.md). Cargo only takes three, so the crate version stays fixed.
+/// (four numbers, see docs/guides/VERSIONS.md). Cargo only takes three, so the crate version stays fixed.
 pub const VERSION_FILE: &str = include_str!("../../../VERSION");
 
 pub fn app_version() -> &'static str {

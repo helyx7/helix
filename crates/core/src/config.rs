@@ -381,7 +381,7 @@ impl Config {
         ] {
             if source == SecretSource::Config {
                 out.push(format!(
-                    "{name} est encore dans config.toml : déplace-le dans {} (voir docs/SERVER.md)",
+                    "{name} est encore dans config.toml : déplace-le dans {} (voir docs/exploitation/SERVER.md)",
                     dir.join(file).display()
                 ));
             }

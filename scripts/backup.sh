@@ -5,7 +5,7 @@
 #
 # Default destination: <data_dir>/backups. That protects against a bad write,
 # NOT against disk loss: scripts/offsite.sh copies it off-site, as root, with
-# credentials this script never sees (#38). See docs/SERVER.md.
+# credentials this script never sees (#38). See docs/exploitation/SERVER.md.
 
 set -euo pipefail
 

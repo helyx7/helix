@@ -24,7 +24,7 @@ défilent dans la zone de travail.
 
 > Déploiement actuel (Proxmox, CT `<CT>`) : Tailscale tourne sur l'**hôte
 > Proxmox**, pas dans le conteneur, et l'URL est `https://<machine>.<tailnet>.ts.net`.
-> La commande `serve` et la config sont dans `docs/REMOTE-ACCESS.md`
+> La commande `serve` et la config sont dans `docs/exploitation/REMOTE-ACCESS.md`
 > (« Configuration actuelle »). Les étapes 1.1 ci-dessous valent quand Helvyx et
 > Tailscale sont sur la même machine.
 
@@ -70,7 +70,7 @@ d'installation PWA. WireGuard reste utile pour le PC et les transferts ;
 Tailscale fournit l'URL HTTPS dont le téléphone a besoin.
 
 **Alternative sans Tailscale** : un domaine (~10.–/an) + Caddy + ports 80/443.
-Voir `docs/REMOTE-ACCESS.md`. Le résultat doit être le même : une URL `https`.
+Voir `docs/exploitation/REMOTE-ACCESS.md`. Le résultat doit être le même : une URL `https`.
 
 ### 1.2 Choisir un sujet ntfy
 

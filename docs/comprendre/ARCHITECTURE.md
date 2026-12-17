@@ -252,12 +252,12 @@ systemd et préparation du téléphone.
   `ReadWritePaths=/srv/helvyx`).
 - `deploy/Caddyfile` : HTTPS public optionnel.
 - `deploy/wg0.conf.example` : modèle WireGuard.
-- `docs/REMOTE-ACCESS.md` : procédure complète, y compris `tailscale serve`
+- `docs/exploitation/REMOTE-ACCESS.md` : procédure complète, y compris `tailscale serve`
   pour obtenir un HTTPS valide et installer la PWA.
 
 ## Décisions
 
-Les choix et leurs raisons sont dans [`DECISIONS.md`](DECISIONS.md). En résumé :
+Les choix et leurs raisons sont dans [`DECISIONS.md`](../decisions/DECISIONS.md). En résumé :
 Rust + axum pour la robustesse et le coût mémoire, SQLite WAL pour la simplicité
 et les sauvegardes, blobs adressés par hash pour la déduplication, ntfy pour des
 notifications multi-appareils sans compte, WireGuard + Tailscale pour l'accès,

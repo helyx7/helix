@@ -31,7 +31,7 @@ if [ "$MODE" = "system" ]; then
     sudo useradd --system --home "$DATA" --shell /usr/sbin/nologin helvyx
   fi
   # Compte de compilation de la mise à jour automatique : aucun droit, son dossier
-  # porte la toolchain, le cache cargo et le dossier de build (voir docs/SERVER.md).
+  # porte la toolchain, le cache cargo et le dossier de build (voir docs/exploitation/SERVER.md).
   if ! id helvyx-build >/dev/null 2>&1; then
     sudo useradd --system --home /var/lib/helvyx-build --shell /usr/sbin/nologin helvyx-build
   fi

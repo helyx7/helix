@@ -4652,7 +4652,7 @@
 
   function aboutPane(config) {
     const update = config.update;
-    const docs = [["Installer et mettre à jour le serveur", "docs/SERVER.md"], ["Notifications ntfy", "docs/NTFY.md"], ["Utiliser Helvyx sur Android", "docs/ANDROID.md"], ["Accès à distance", "docs/REMOTE-ACCESS.md"]];
+    const docs = [["Installer et mettre à jour le serveur", "docs/exploitation/SERVER.md"], ["Notifications ntfy", "docs/exploitation/NTFY.md"], ["Utiliser Helvyx sur Android", "docs/guides/ANDROID.md"], ["Accès à distance", "docs/exploitation/REMOTE-ACCESS.md"]];
     return `${settingsGroup("Version", [
       settingsRow("Helvyx", "La version de ce serveur.", `<span class="settings-value">${esc(config.version || "inconnue")}</span>`),
       settingsRow("Dernière vérification de mise à jour", update ? esc(update.message || "") : "Le serveur n’a pas encore vérifié les mises à jour.",

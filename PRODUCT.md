@@ -15,7 +15,7 @@ web
 
 - One owner: a student who self-hosts Helvyx for personal use. The user is named `admin` in the docs. *(inferred: single user, student. Moodle école, "cours", the training file and the school's Microsoft tenant all point to vocational/college study.)*
 - Daily situation: opens Helvyx at the start of the day and between classes to see what's due, what's late and what arrived. Then decides what to do with each item and gets back to work. *(inferred from the Today-first layout and the overdue-decision flow)*
-- Devices: a desktop PC (browser, screens up to 4K) and an Android phone with Helvyx installed as a PWA, reached over Tailscale. *(inferred: desktop browser and 4K usage come from the team-lead brief; Android PWA over Tailscale comes from docs/ANDROID.md)*
+- Devices: a desktop PC (browser, screens up to 4K) and an Android phone with Helvyx installed as a PWA, reached over Tailscale. *(inferred: desktop browser and 4K usage come from the team-lead brief; Android PWA over Tailscale comes from docs/guides/ANDROID.md)*
 - Server: Helvyx itself runs on Debian (a Proxmox container; a Raspberry Pi 4 is the documented target). Server-side instructions such as `apt` are correct; only the browser runs on the desktop PC. (Confirmed by the team lead.)
 
 ## Product Purpose

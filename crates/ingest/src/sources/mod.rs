@@ -6,7 +6,7 @@
 //!   3. add its match arm in [`fetcher`],
 //!   4. add one line to [`KINDS`].
 //!
-//! See `docs/ADDING-A-SOURCE.md` for the full walkthrough.
+//! See `docs/guides/ADDING-A-SOURCE.md` for the full walkthrough.
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};

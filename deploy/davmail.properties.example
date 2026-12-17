@@ -1,7 +1,7 @@
 # Configuration DavMail pour Helvyx (#34). Modèle, aucun secret ici.
 # À faire : copier vers /srv/helvyx/davmail/davmail.properties puis
 #   chmod 600 /srv/helvyx/davmail/davmail.properties
-# Voir docs/DAVMAIL.md.
+# Voir docs/guides/DAVMAIL.md.
 
 # Mode serveur (sans fenêtre ni icône)
 davmail.server=true
