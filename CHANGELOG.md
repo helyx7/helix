@@ -3,6 +3,14 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/VERSIONS.md](docs/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## 0.1.0.1 — Corrections des tâches
+
+- Après un report de rappel, le message affiche l’heure du rappel, plus l’échéance.
+- Terminer, rouvrir ou changer l’échéance d’une tâche efface son ancien rappel.
+- Donner une heure précise à une tâche « toute la journée » retire bien ce réglage.
+- Une tâche à la corbeille ne peut plus être modifiée ni rouverte : il faut d’abord la restaurer.
+- Le compteur du menu inclut les tâches gardées en retard.
+
 ## 0.1.0.0 — Nouveau look
 
 Nouvelle interface, en thème noir et rouge.

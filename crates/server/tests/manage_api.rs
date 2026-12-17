@@ -1298,7 +1298,7 @@ async fn snooze_presets_via_api_and_ntfy_buttons() {
 }
 
 #[tokio::test]
-async fn overdue_push_fires_again_after_a_same_day_snooze() {
+async fn overdue_push_fires_again_after_a_same_day_due_date_change() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = &app.state.pool;
@@ -1324,13 +1324,13 @@ async fn overdue_push_fires_again_after_a_same_day_snooze() {
         .execute(pool)
         .await
         .unwrap();
-    // Snoozed to a time that is already past again (simulates "+1 h" elapsed).
-    sqlx::query("UPDATE tasks SET due_at = ? WHERE id = ?")
-        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
-        .bind(id)
-        .execute(pool)
-        .await
-        .unwrap();
+    // The due time itself moves (a snooze never does that) and is past again.
+    app.ok(
+        "PATCH",
+        &format!("/api/tasks/{id}"),
+        Some(json!({"due_at":(Utc::now() - Duration::minutes(1)).to_rfc3339()})),
+    )
+    .await;
     assert_eq!(
         helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
             .await
@@ -2387,4 +2387,89 @@ async fn note_links_resolve_backlinks_and_mark_missing_names() {
         html.contains("is-missing\" data-wikilink=\"Absent\""),
         "{html}"
     );
+}
+
+#[tokio::test]
+async fn closing_or_moving_a_task_drops_its_snooze() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let id = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Rendre","due_date":"2099-11-01"})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let task = format!("/api/tasks/{id}");
+    let action = format!("{task}/action");
+    let snooze = json!({"action":"snooze","preset":"monday"});
+
+    app.ok("POST", &action, Some(snooze.clone())).await;
+    let t = app
+        .ok("POST", &action, Some(json!({"action":"complete"})))
+        .await;
+    assert!(t["remind_at"].is_null(), "complete: {t}");
+
+    // A row closed before this rule may still carry an old reminder.
+    sqlx::query("UPDATE tasks SET remind_at = '2099-01-01T08:00:00Z' WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let t = app
+        .ok("POST", &action, Some(json!({"action":"reopen"})))
+        .await;
+    assert!(t["remind_at"].is_null(), "reopen: {t}");
+
+    // Only a new due date drops the snooze, not any other edit.
+    app.ok("POST", &action, Some(snooze.clone())).await;
+    let t = app.ok("PATCH", &task, Some(json!({"priority":2}))).await;
+    assert!(t["remind_at"].is_string(), "priority: {t}");
+    let t = app
+        .ok("PATCH", &task, Some(json!({"due_date":"2099-11-02"})))
+        .await;
+    assert!(t["remind_at"].is_null(), "due date: {t}");
+
+    app.ok("POST", &action, Some(snooze)).await;
+    // Old ntfy "Reporter d'un jour" button.
+    let token = helvyx_core::notifications::create_action_token(
+        pool,
+        id,
+        helvyx_core::notifications::ACTION_POSTPONE,
+    )
+    .await
+    .unwrap();
+    app.ok(
+        "POST",
+        "/api/notifications/action",
+        Some(json!({"token": token})),
+    )
+    .await;
+    let t = app.ok("GET", &task, None).await;
+    assert!(t["remind_at"].is_null(), "reschedule_to: {t}");
+}
+
+#[tokio::test]
+async fn reschedule_to_an_exact_time_is_no_longer_all_day() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let t = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Rendre","due_date":"2099-11-01"})),
+        )
+        .await;
+    assert_eq!(t["due_all_day"], true);
+    let t = app
+        .ok(
+            "POST",
+            &format!("/api/tasks/{}/action", t["id"]),
+            Some(json!({"action":"reschedule","due_at":"2099-11-02T09:00:00Z"})),
+        )
+        .await;
+    assert_eq!(t["due_all_day"], false);
 }

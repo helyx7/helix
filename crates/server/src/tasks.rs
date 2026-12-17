@@ -698,6 +698,7 @@ pub async fn update(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
+    crate::require_not_trashed(&current)?;
     if !matches!(current.status.as_str(), "open" | "late") {
         return Err(AppError::bad(
             "seules les tâches actives peuvent être modifiées",
@@ -734,8 +735,8 @@ pub async fn update(
             .push_bind(due.as_ref().map(|d| d.0.clone()));
         qb.push(", due_all_day = ")
             .push_bind(due.as_ref().is_some_and(|d| d.1));
-        // A new date reopens a task kept "late".
-        qb.push(", status = 'open', done_at = NULL");
+        // A new date reopens a task kept "late" and drops its snooze.
+        qb.push(", status = 'open', done_at = NULL, remind_at = NULL");
     }
     if let Some(c) = p.category {
         qb.push(", category = ").push_bind(clean_category(c)?);
@@ -985,7 +986,7 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, id: i64) -> Result<Option<i64>,
     let mut tx = pool.begin().await?;
     let changed = sqlx::query(
         "UPDATE tasks SET status = 'done', done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+         remind_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
          WHERE id = ? AND status IN ('open', 'late')",
     )
     .bind(id)
@@ -1118,7 +1119,7 @@ pub async fn reschedule_to(
 ) -> Result<(), AppError> {
     let changed = sqlx::query(
         "UPDATE tasks SET due_at = ?, due_all_day = 0, status = 'open', done_at = NULL,
-         managed_by_source = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+         remind_at = NULL, managed_by_source = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
          WHERE id = ? AND status IN ('open', 'late')",
     )
     .bind(due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
