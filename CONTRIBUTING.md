@@ -7,7 +7,7 @@ requests sont les bienvenues, même petites.
 
 - Pour un bug, ouvre une issue avec le modèle « Bug ». Pour une idée, le modèle « Idée ou demande ».
 - Pour une faille de sécurité, **n'ouvre pas d'issue** : voir [SECURITY.md](SECURITY.md).
-- Lis `AGENTS.md` (par où commencer, invariants) et `docs/comprendre/ARCHITECTURE.md` (crates, flux, API).
+- Lis `AGENTS.md` (façon de travailler, garde-fous) et `docs/comprendre/ARCHITECTURE.md` (crates, flux, API).
 
 ## Construire et tester
 

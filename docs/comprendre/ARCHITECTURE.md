@@ -24,9 +24,8 @@ Contraintes qui expliquent la plupart des choix :
 ```
 
 Le serveur et le planificateur tournent dans le même processus (`helvyx serve`).
-La synchro tourne toutes les `sync.interval_minutes` (15 min par défaut, toujours
-ramenée entre 15 et 30 min) ; le réglage `sync_interval_minutes` (`PUT /api/settings`)
-la remplace à chaud, sans redémarrage. Déclenchement manuel par source depuis l'UI ou la CLI.
+La synchro automatique suit un réglage modifiable à chaud ([sync.md](../domain/sync.md#planification)).
+Déclenchement manuel par source depuis l'UI ou la CLI.
 
 ## Crates
 
@@ -57,8 +56,6 @@ arrière.
    - écrit les fichiers dans `blobs/<sha256>` et une ligne `documents` ;
    - crée/met à jour `events` si `event_uid` est présent ;
    - crée/met à jour une `tasks` liée si `due_at` est présent et que ce n'est pas un événement ;
-     une tâche source suit les changements tant qu'elle est ouverte et non
-     modifiée par l'utilisateur ;
    - le worker de rappels crée séparément les notifications `pending` pour les
      tâches à échéance.
 5. Le run est clôturé (`ok` ou `error`), `sources.last_*` est mis à jour.
@@ -93,25 +90,14 @@ Propriétés importantes :
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
 | `items_fts` | index FTS5 maintenu par triggers |
 
-Migrations : `crates/core/migrations/0001_*.sql` à `0005_*.sql`, appliquées
+Migrations : `crates/core/migrations/*.sql`, appliquées
 par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
 
-## Cycle des tâches
+## Règles métier
 
-- `open` : tâche active. Si son échéance est passée, elle apparaît dans la
-  file de décision à chaque nouvelle ouverture de l'app.
-- `late` : l'utilisateur a choisi « Garder en retard ». Elle reste active,
-  mais ne redemande pas la même décision à chaque ouverture.
-- `done` : terminée, avec `done_at`.
-- `dismissed` : retirée de la liste Helvyx. L'élément importé, le document et la
-  source externe restent intacts.
-
-Reporter une tâche exige une date future, remet son statut à `open` et annule
-les rappels en attente liés à l'ancienne échéance. Une tâche reliée à une
-source (`managed_by_source = 1`) suit ses mises à jour tant qu'elle est ouverte;
-modifier son titre ou sa date la rend gérée par l'utilisateur, et la synchro
-ne l'écrase plus. Les rappels sont dédupliqués par tâche, échéance et nombre de
-jours d'avance.
+Le comportement des [tâches](../domain/tasks.md), des [événements](../domain/events.md), de la
+[corbeille](../domain/trash.md) et de la [synchro](../domain/sync.md) est décrit dans `docs/domain/`.
+Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md).
 
 ## API HTTP
 

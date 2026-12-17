@@ -182,20 +182,18 @@ cargo test --workspace
 
 ## Documentation
 
-- `MAP.md` — carte courte du dépôt, commandes, déploiement en cours
-- `AGENTS.md` — par où commencer (humains et agents IA), invariants, état réel
-- `docs/comprendre/ARCHITECTURE.md` — crates, flux de synchro, schéma, API, sécurité
-- `docs/guides/ADDING-A-SOURCE.md` — recette complète pour brancher une nouvelle source
-- `docs/ACCOUNTS.md` — quels comptes créer, quoi fournir, ce qui ne se partage jamais
-- `docs/guides/OUTLOOK.md` — Outlook : ICS immédiat ou Microsoft Graph (Entra)
-- `docs/guides/ANDROID.md` — PWA, ntfy, calendrier : connecter le téléphone
-- `docs/decisions/DECISIONS.md` — journal des choix (ADR) et alternatives écartées
-- `CHANGELOG.md` — ce qui change d’une version à l’autre
-- `CONTRIBUTING.md` — comment contribuer, construire, tester
-- `SECURITY.md` — signaler une faille en privé
-- `docs/exploitation/HARDWARE.md` — déploiement actuel (Proxmox) et plan Raspberry Pi
-- `docs/exploitation/REMOTE-ACCESS.md` — Tailscale + HTTPS pour la PWA (WireGuard prévu)
-- `deploy/` — unité systemd, Caddyfile, modèle WireGuard
+- `MAP.md` : carte courte du dépôt, commandes, déploiement en cours
+- `AGENTS.md` : façon de travailler, garde-fous, quel document lire (humains et agents IA)
+- `docs/GLOSSARY.md` : le sens exact des mots de Helvyx
+- `docs/comprendre/` : architecture, flux de synchro, schéma, API, sécurité
+- `docs/domain/` : règles métier (tâches, événements, corbeille, synchro)
+- `docs/guides/` : ajouter une source, connecter le téléphone, Outlook, DavMail, versions
+- `docs/exploitation/` : serveur, ntfy, accès distant, matériel, migration
+- `docs/decisions/` : journal des choix (ADR), études, suite du travail
+- `CHANGELOG.md` : ce qui change d’une version à l’autre
+- `CONTRIBUTING.md` : comment contribuer, construire, tester
+- `SECURITY.md` : signaler une faille en privé
+- `deploy/` : unités systemd, Caddyfile, modèle WireGuard
 
 ## Licence
 

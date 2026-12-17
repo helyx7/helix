@@ -1,5 +1,5 @@
 # MAP — Helvyx
-Updated: 2026-12-02 (task board/agenda merged, À décider inbox, Corbeille, Obsidian deadlines; migrations up to 0019)
+Updated: 2026-12-17 (docs/ sorted into folders, glossary, business rules in docs/domain/; migrations up to 0021)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -22,9 +22,15 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34)
-- `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = invariants de `AGENTS.md` (#31)
+- `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
 - `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
-- `docs/` — DAVMAIL (passerelle Microsoft 365, test #34), SPEC-trash-decide (À décider / Corbeille contract), ARCHITECTURE, ADDING-A-SOURCE, DECISIONS, HARDWARE (current Proxmox deployment + Pi plan), REMOTE-ACCESS (current Tailscale setup), ANDROID, ACCOUNTS, OUTLOOK
+- `docs/` — `GLOSSARY.md` (meaning of every domain word)
+  - `comprendre/` — ARCHITECTURE (crates, sync flow, schema, API, security)
+  - `domain/` — business rules, one file per subject: tasks, events, trash, sync
+  - `guides/` — ADDING-A-SOURCE, ANDROID, OUTLOOK, DAVMAIL (Microsoft 365 gateway, test #34), VERSIONS
+  - `exploitation/` — SERVER, NTFY, REMOTE-ACCESS (current Tailscale setup), HARDWARE (Proxmox deployment + Pi plan), MIGRATION-HELVYX, MEMORY
+  - `decisions/` — DECISIONS (ADR), DATABASE-CHOICE, SPEC-trash-decide (historical), AUDIT-2026-12-11 (design), NEXT
+  - `brand/`, `screenshots/` — images
 - `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
 
 ## Where to change things
