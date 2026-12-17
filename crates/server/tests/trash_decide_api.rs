@@ -851,6 +851,29 @@ async fn trashed_or_purged_tasks_cannot_be_completed_or_reopened() {
         .await
         .unwrap();
     assert_eq!(status, "open");
+    let (code, _) = app
+        .call(
+            "PATCH",
+            &format!("/api/tasks/{id}"),
+            Some(json!({"title": "Modifiée"})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "PATCH on a trashed task");
+
+    // A done task in the trash is restored, not reopened.
+    let done = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Finie"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let action = format!("/api/tasks/{done}/action");
+    app.ok("POST", &action, Some(json!({"action":"complete"})))
+        .await;
+    app.ok("DELETE", &format!("/api/tasks/{done}"), None).await;
+    let (code, _) = app
+        .call("POST", &action, Some(json!({"action":"reopen"})))
+        .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "reopen on a trashed task");
 
     // A tombstone (deleted for good, source row) stays closed even if reopened by a stale client.
     sqlx::query("INSERT INTO tasks (id, title, origin) VALUES (700, 'Source', 'source')")

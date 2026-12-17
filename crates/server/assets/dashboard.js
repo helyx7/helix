@@ -474,7 +474,7 @@
 
   // Open-task count for the nav badge: shown on every view, not only Aujourd'hui.
   function setTaskBadge(tasks) {
-    setBadge("tasks", tasks.filter((task) => task.status === "open").length);
+    setBadge("tasks", tasks.filter((task) => task.status === "open" || task.status === "late").length);
     setBadge("overdue", tasks.filter(isOverdue).length);
   }
   function loadTaskCount() {
@@ -2064,7 +2064,7 @@
     try {
       const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
       await refresh({ quiet: true });
-      toast(`Reportée : ${updated?.due_at ? formatDate(updated.due_at, { weekday: "long" }) : button.textContent}.`);
+      toast(`Reportée : ${updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent}.`);
     } catch (failure) {
       button.disabled = false;
       toast(failure.message);
@@ -2348,7 +2348,7 @@
       try {
         const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
         sheet.close();
-        toast(`Reportée : ${updated?.due_at ? formatDate(updated.due_at, { weekday: "long" }) : button.textContent}.`);
+        toast(`Reportée : ${updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent}.`);
         refresh({ quiet: true });
       } catch (failure) {
         error.textContent = failure.message;
