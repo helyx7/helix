@@ -2,21 +2,21 @@
 name: Helvyx
 description: Self-hosted personal hub, a dark red/black Today-first PWA for desktop and Android.
 colors:
-  ink-black: "#0e0a0c"
-  surface: "#181115"
-  surface-raised: "#21171b"
-  surface-soft: "#140e11"
-  surface-sunken: "#0b0709"
-  surface-hover: "#2a1b21"
-  surface-active: "#3a1a22"
-  line: "#3d2a30"
-  line-strong: "#5a3a43"
-  line-active: "#8d3748"
-  control-line: "#806069"
-  text: "#f8eef0"
-  text-soft: "#e3d3d7"
-  muted: "#bba7ad"
-  faint: "#9d878e"
+  ink-black: "#000000"
+  surface: "#0a0a0a"
+  surface-raised: "#111111"
+  surface-soft: "#050505"
+  surface-sunken: "#000000"
+  surface-hover: "#161616"
+  surface-active: "#1f1f1f"
+  line: "#1f1f1f"
+  line-strong: "#333333"
+  line-active: "#ff5268"
+  control-line: "#6a6a6a"
+  text: "#f2f2f2"
+  text-soft: "#d9d9d9"
+  muted: "#a0a0a0"
+  faint: "#8a8a8a"
   signal-red: "#ff5268"
   signal-red-hover: "#ff8292"
   accent-ink: "#2a080f"
@@ -66,9 +66,9 @@ typography:
     fontFamily: "ui-monospace, SF Mono, JetBrains Mono, Menlo, Consolas, monospace"
     fontSize: "clamp(11.5px, 0.14vw + 11px, 13px)"
 rounded:
-  xs: "6px"
-  sm: "6px"
-  md: "8px"
+  xs: "0"
+  sm: "0"
+  md: "2px"
   lg: "20px"
   pill: "999px"
 spacing:
@@ -133,12 +133,12 @@ components:
 
 **Creative North Star: "The Night Desk"**
 
-Helvyx is the desk lamp left on at home. It is a dark, warm-black workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
+Helvyx is the desk lamp left on at home. It is a dark, black workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
 
-The mood is calm, private and direct. Its blacks are tinted toward wine rather than neutral grey, so the red belongs to the room rather than sitting on top of it. Depth comes from tonal steps between surfaces and hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
+The mood is calm, private and direct. Its blacks are neutral, so the red is the only colour that calls. Depth comes from tonal steps between surfaces and hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
 
 **Key Characteristics:**
-- Warm wine-black surfaces in five tonal steps; one red accent.
+- Neutral black surfaces in small tonal steps; one red accent.
 - System UI type with tight negative tracking on headings and tabular numbers on every count.
 - Hairline borders: 1px everywhere, 0.5px row dividers on 2x screens.
 - Fixed shell: side rail on desktop, top bar plus bottom tab bar on phone.
@@ -146,7 +146,7 @@ The mood is calm, private and direct. Its blacks are tinted toward wine rather t
 
 ## Colors
 
-A monochrome wine-black ground with a single signal red. Amber, salmon and mint are reserved for status.
+A monochrome black ground with a single signal red. Amber, salmon and mint are reserved for status.
 
 ### Primary
 - **Signal Red** (#ff5268): the primary button, the active nav icon and its accent bar, the checked switch, the focus glow on inputs, section icons in panel titles, and the selection highlight. It is the only saturated hue that is not a status color.
@@ -158,12 +158,12 @@ A monochrome wine-black ground with a single signal red. Amber, salmon and mint 
 - **Ember** (#ff875e): the second upright of the brand mark only.
 
 ### Neutral
-- **Ink Black** (#0e0a0c): the page background, under two soft red radial glows (top right, bottom left).
-- **Surface** (#181115), **Surface Raised** (#21171b), **Surface Soft** (#140e11), **Surface Sunken** (#0b0709): panels, secondary buttons, tags and counters, and input wells, from mid to darkest.
-- **Surface Hover** (#2a1b21) and **Surface Active** (#3a1a22): hover and the selected nav item or filter.
-- **Line** (#3d2a30), **Line Strong** (#5a3a43), **Line Active** (#8d3748): panel borders, button borders, and selected-state borders.
-- **Control Line** (#806069): the outline of inputs, selects, switches and the task checkbox. It is at least 3:1 on every surface (WCAG 1.4.11).
-- **Text** (#f8eef0), **Text Soft** (#e3d3d7), **Muted** (#bba7ad), **Faint** (#9d878e): four text levels. Faint is the lowest level allowed for readable text (at least 4.5:1 on Surface).
+- **Ink Black** (#000000): the page background.
+- **Surface** (#0a0a0a), **Surface Raised** (#111111), **Surface Soft** (#050505), **Surface Sunken** (#000000): panels, secondary buttons, tags and counters, and input wells, from mid to darkest.
+- **Surface Hover** (#161616) and **Surface Active** (#1f1f1f): hover and the selected nav item or filter.
+- **Line** (#1f1f1f), **Line Strong** (#333333), **Line Active** (#ff5268): panel borders, button borders, and selected-state borders.
+- **Control Line** (#6a6a6a): the outline of inputs, selects, switches and the task checkbox. It is at least 3:1 on every surface (WCAG 1.4.11).
+- **Text** (#f2f2f2), **Text Soft** (#d9d9d9), **Muted** (#a0a0a0), **Faint** (#8a8a8a): four text levels. Faint is the lowest level allowed for readable text (at least 4.5:1 on Surface).
 
 ### Status
 - **Warn** (#ffd166): late or kept tasks, scheduled reminders, readiness warnings.
@@ -210,9 +210,9 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 
 ## Elevation & Depth
 
-The system is mostly flat with tonal layering. Panels are separated from the ground by a lighter wine gradient, a 1px Line border and a faint inset top highlight. Real shadows are rare and have a purpose:
+The system is mostly flat with tonal layering. Panels are separated from the ground by a flat Surface fill and a 1px Line border. Real shadows are rare and have a purpose:
 - **Lifted** (`0 16px 38px rgba(0,0,0,.32)`): the login and offline panels.
-- **Dialog** (`0 24px 60px rgba(0,0,0,.5)`) with a blurred backdrop at 74% wine-black.
+- **Dialog** (`0 24px 60px rgba(0,0,0,.5)`) with a blurred backdrop at 74% black.
 - **Glow** (`0 4px 14px rgba(255,82,104,.22)`): only under the primary red button. The brand mark has no glow.
 
 ### Named Rules
@@ -220,19 +220,19 @@ The system is mostly flat with tonal layering. Panels are separated from the gro
 
 ## Shapes
 
-Soft rectangles: 6px on buttons, inputs and task cards, 8px on panels, 20px on dialogs and the login panel, and fully round pills for tags, counters and filters. Radii do not grow at 4K; only type and spacing do. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
+Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px on dialogs and the login panel, and fully round pills for tags and counters. Radii do not grow at 4K; only type and spacing do. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
 
 ## Components
 
 ### Buttons
-- **Shape:** gently rounded (6px). The minimum height is 44px, or 36px for small buttons (44px on touch screens).
+- **Shape:** square corners. The minimum height is 44px, or 36px for small buttons (44px on touch screens).
 - **Primary:** a Signal Red fill, Accent Ink text, and a soft red glow.
 - **Secondary:** a Surface Raised fill with a Line Strong border. Hover moves to Surface Hover.
 - **Quiet:** no fill and no border. Hover shows the fill.
 - **States:** pressing nudges the button down 1px; a disabled button drops to 58% opacity with a wait cursor. Focus shows a 2px Focus outline offset by 2px.
 
 ### Panels
-- **Corner style:** 8px. **Background:** a vertical gradient from #22161b to #170f13. **Border:** 1px Line.
+- **Corner style:** 2px. **Background:** flat Surface. **Border:** 1px Line.
 - **Header:** a title and a Muted description on the left, a round counter pill on the right. The counter turns salmon or amber when it carries status.
 
 ### Rows (tasks, events, reminders)
@@ -245,7 +245,7 @@ Soft rectangles: 6px on buttons, inputs and task cards, 8px on panels, 20px on d
 - Pill shape, 12px text (the floor), a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
 
 ### Inputs
-- A Surface Sunken well, a Control Line border and a 6px radius. Text is at least 16px so iOS does not zoom.
+- A Surface Sunken well, a Control Line border and square corners. Text is at least 16px so iOS does not zoom.
 - Focus: the border turns Signal Red with a 3px red glow at 22% opacity.
 - Selects use an inline SVG chevron. Time and date inputs follow the dark color scheme.
 
@@ -287,7 +287,7 @@ Soft rectangles: 6px on buttons, inputs and task cards, 8px on panels, 20px on d
 ### Don't:
 - **Don't** add web fonts, CDNs or icon fonts. Everything is embedded in the binary.
 - **Don't** introduce a light theme or a second accent hue. The identity is red/black.
-- **Don't** use blue or teal neutrals. The greys are wine-tinted.
+- **Don't** use blue or teal neutrals. The greys are neutral.
 - **Don't** hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.
 - **Don't** put a red bar down one side of a row or card. Only the active rail nav item and the overdue mark (see Rows) carry a 3px red bar; other highlights use a tint plus a full 1px border.
 - **Don't** show more than one red primary button in the same view of a screen.
