@@ -75,7 +75,7 @@ couverts par la licence : voir [TRADEMARKS.md](TRADEMARKS.md).
 | Ingestion dossier local + flux ICS | fonctionnel |
 | Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
-| Notifications ntfy + bureau | ntfy JSON avec priorité selon l'urgence (3→5), appui = ouvre l'élément, boutons « Terminer » / « Reporter d'un jour », résumé quotidien, aucun doublon (même après redémarrage), heures calmes dans le fuseau `calendar.timezone`, réglages et historique dans Réglages |
+| Notifications ntfy + bureau | ntfy JSON avec priorité selon l'urgence (3→5), appui = ouvre l'élément, boutons « Terminer » / « +1 h » / « Demain 8h », résumé quotidien, aucun doublon (même après redémarrage), heures calmes dans le fuseau `calendar.timezone`, réglages et historique dans Réglages |
 | Tâches | créer, filtrer, reporter, terminer, garder en retard ou retirer de Helvyx |
 | Interface PWA responsive | Today-first, thème rouge/noir, shell fixe, vue hors ligne ; interface UHD (jetons de design, icônes SVG nettes, contraste WCAG AA, mises en page larges jusqu'à 4K) |
 | Rappel d’échéance dépassée | notification ntfy verrouillage Android (serveur allumé requis) |

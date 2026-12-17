@@ -19,20 +19,20 @@ La corbeille n'est pas un statut : c'est `trashed_at`, à côté du statut.
 
 | Action | Échéance (`due_at`) | Rappel (`remind_at`) | Statut | Lien avec la source |
 |---|---|---|---|---|
-| `complete` | gardée | gardé, sans effet | `done` | gardé |
+| `complete` | gardée | effacé | `done` | gardé |
 | `snooze` | **gardée** | heure choisie | `late` si la tâche était `open` et en retard, sinon inchangé | **gardé** |
 | `cancel_reminder` | gardée | effacé | inchangé | gardé |
 | `reschedule` | remplacée, date future obligatoire | effacé | `open` | **coupé** |
-| `keep_overdue` | gardée | effacé | `late`, refusé si la date n'est pas passée | gardé |
+| `keep_overdue` (sans effet si déjà `late`) | gardée | effacé | `late`, refusé si la date n'est pas passée | gardé |
 | `dismiss` | gardée | effacé | `dismissed` | gardé |
-| `reopen` | gardée | inchangé | `open` (depuis `done` ou `dismissed`) | **rétabli** si `origin = 'source'` et si l'élément existe encore |
+| `reopen` | gardée | effacé | `open` (depuis `done` ou `dismissed`) | **rétabli** si `origin = 'source'` et si l'élément existe encore |
 
-Toutes sauf `reopen` demandent une tâche active (`open` ou `late`) hors de la corbeille.
+Aucune n'agit sur une tâche à la corbeille. Toutes sauf `reopen` demandent une tâche active (`open` ou `late`).
 Chaque changement annule les notifications encore en attente de la tâche, sauf `reopen`.
 
-Pendant un report de rappel, la tâche sort des listes actives et de « À décider »
-jusqu'à `remind_at`. À cette heure, une notification « Rappel : … » part et
-`remind_at` est effacé. Préréglages : 1 h, ce soir 18:00 (demain si l'heure est passée),
+Pendant un report de rappel, la tâche sort d'Aujourd'hui et des vues `active`, `review` et `late` de
+l'API jusqu'à `remind_at`. L'écran Tâches (`view=all`) la montre toujours. À l'heure choisie, une
+notification « Rappel : … » part et `remind_at` est effacé. Préréglages : 1 h, ce soir 18:00 (demain si l'heure est passée),
 demain 08:00, lundi 08:00. Les boutons ntfy « +1 h » et « Demain 8h » font ce même `snooze`.
 
 ## Tâche qui suit sa source
@@ -45,9 +45,10 @@ demain 08:00, lundi 08:00. Les boutons ntfy « +1 h » et « Demain 8h » font c
   mais ne reçoit plus la nouvelle date.
 - `reschedule`, ou une modification (`PATCH`) du titre, de l'échéance, de la catégorie, de
   la priorité ou des étiquettes, met `managed_by_source = 0`. Modifier la description, la
-  liste de contrôle, la répétition ou la durée estimée ne coupe pas le lien.
-- Une case cochée dans une note (`- [x]`) termine la tâche qui suit encore sa source, une
-  seule fois : la rouvrir dans Helvyx n'est pas annulé à la synchro suivante.
+  liste de contrôle, la répétition, la durée estimée ou l'événement lié ne coupe pas le lien.
+- Une case cochée dans une note (`- [x]`) termine la tâche (`open` ou `late`) qui suit encore sa
+  source. La rouvrir dans Helvyx n'est pas annulé à la synchro suivante, tant que l'élément ne
+  change pas dans la note.
 
 Quelle date doit l'emporter en cas de conflit reste **à décider**
 ([#81](https://github.com/helyx7/helvyx/issues/81)) : ce qui précède décrit le code actuel.
@@ -56,18 +57,24 @@ Quelle date doit l'emporter en cas de conflit reste **à décider**
 
 `due_date` (date seule) est stockée à 23:59, heure locale, avec `due_all_day = 1` ;
 `due_at` porte une heure. L'API refuse les deux ensemble. Heure locale =
-`calendar.timezone`. Modifier l'échéance par `PATCH` remet la tâche à `open`.
+`calendar.timezone`. Modifier l'échéance par `PATCH` remet la tâche à `open`, accepte une date
+passée ou vide, et efface `remind_at`. `reschedule` prend une heure précise : `due_all_day` repasse à 0.
+
+## Priorité
+
+`tasks.priority` : 0 normale (par défaut), 1 basse, 2 importante, 3 très importante.
 
 ## Répétition
 
 Règle JSON dans `tasks.recurrence` (`crates/core/src/recurrence.rs`) : `daily`, `weekly`,
 `monthly`, intervalle 1 à 365, jours de semaine, date de fin.
 
-- Terminer une tâche répétée crée **une nouvelle tâche** avec la date suivante. Elle est
+- Terminer une tâche répétée dans Helvyx (ou par le bouton ntfy) crée **une nouvelle tâche** avec la date suivante. Elle est
   manuelle, sans lien avec la source ni l'événement ; la liste de contrôle est recopiée, décochée.
+  Une case cochée dans la note source termine la tâche sans créer la suivante.
 - `from = "due"` compte depuis l'échéance et saute les dates déjà passées ;
   `from = "completion"` compte depuis le jour où la tâche est terminée.
-- Une règle mensuelle garde son jour visé (`month_day`) : le 31 devient le dernier jour
+- Avec `from = "due"`, une règle mensuelle garde son jour visé (`month_day`) : le 31 devient le dernier jour
   d'un mois court, puis revient au 31.
 - Rouvrir l'ancienne tâche ne supprime pas la nouvelle.
 
@@ -76,7 +83,7 @@ Règle JSON dans `tasks.recurrence` (`crates/core/src/recurrence.rs`) : `daily`,
 Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, jour même, 30 min avant une
 échéance avec heure, échéance dépassée depuis 7 jours au plus). Une tâche `late` ne reçoit que le
 rappel demandé. Une tâche importée avec une échéance déjà passée ne déclenche pas
-« En retard ».
+« En retard ». Reporter le rappel d'une tâche `open` ne suspend pas ces rappels automatiques.
 
 Clé de dédup du retard : `task:<id>:<AAAA-MM-JJTHH:MM:SS+00:00>:overdue` (`overdue_key()`,
 `crates/ingest/src/reminders.rs`). La migration 0011 construit la même chaîne en SQL : garder

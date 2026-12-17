@@ -28,7 +28,8 @@ et `COUNT` **ou** `UNTIL`.
 - Une série mensuelle **saute** les mois sans ce jour. Une tâche mensuelle, elle, prend le
   dernier jour du mois.
 - `exdates` retire des occurrences. Une occurrence déplacée par la source est une ligne à part,
-  d'UID `<UID>#<instant d'origine>` ; mettre la série à la corbeille l'emporte aussi.
+  d'UID `<UID>#<instant d'origine>` ; mettre la série à la corbeille, l'archiver ou la
+  restaurer l'emporte aussi.
 
 ## Rappels
 
@@ -36,12 +37,13 @@ et `COUNT` **ou** `UNTIL`.
 - Journée entière : à `morning_hour` (07:00 par défaut) le jour même, ou `reminder_minutes`
   avant minuit si le réglage existe.
 - Un événement masqué, archivé ou à la corbeille n'envoie rien. Un rappel bloqué jusqu'au début
-  de l'événement est abandonné, jamais envoyé en retard.
+  de l'événement (journée entière : jusqu'à la fin du jour) est abandonné, jamais envoyé en retard.
 
 ## Événement passé
 
 Il entre dans « À décider » s'il n'est ni répété, ni masqué, ni archivé, ni à la corbeille, sans
-décision ni tâche liée. Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
+décision ni tâche liée, et terminé depuis 14 jours au plus (`days` de `GET /api/events/past`, 60 au
+maximum). Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
 Choix possibles (`POST /api/events/{id}/decide`) : `task` crée une tâche manuelle liée, `archive`
 archive, `trash` met à la corbeille. Sans choix, il est archivé après `past_event_days`
 ([trash.md](trash.md)).

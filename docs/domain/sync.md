@@ -10,6 +10,8 @@ dans [ADDING-A-SOURCE.md](../guides/ADDING-A-SOURCE.md). Code : `crates/ingest/s
   début, case cochée) décide s'il a changé. Relire un flux identique doit donner
   `inchangés=N`, pas `mis à jour=N`.
 - Un élément avec une échéance, autre qu'un événement, crée une tâche, une seule fois.
+  Aujourd'hui seules les notes d'un dossier local en donnent : un flux ICS (Moodle, Outlook) ne crée
+  que des événements.
 - Ce que la synchro peut réécrire : [tasks.md](tasks.md#tâche-qui-suit-sa-source) pour les tâches,
   [events.md](events.md#manuel-ou-synchronisé) pour les événements.
 
@@ -17,7 +19,8 @@ dans [ADDING-A-SOURCE.md](../guides/ADDING-A-SOURCE.md). Code : `crates/ingest/s
 
 Seul un flux ICS lu en entier peut retirer des événements, et seulement des événements à venir.
 Helvyx garde ceux qui sont à la corbeille, archivés, masqués, annotés, ou liés à une
-tâche ou à une note. Un flux vide, partiellement illisible ou inchangé (304) ne retire rien.
+tâche ou à une note. Un flux vide, inchangé (304) ou avec un bloc illisible sans UID ne retire
+rien. Un bloc illisible dont l'UID est connu protège seulement son propre événement.
 
 Si une échéance disparaît de l'élément source, la tâche `open` qui le suit perd la sienne.
 
@@ -35,14 +38,16 @@ Retirer une source de Helvyx efface ses éléments, événements, documents et t
 
 ## Sécurité des flux ICS
 
-- L'URL d'un flux contient un jeton : elle reste dans `sources.config`. L'API ne montre que
+- L'URL d'un flux contient un jeton : elle reste dans `sources.config`, jamais copiée
+  dans `items.url`. L'API ne montre que
   `hôte/…`, et les erreurs et journaux la masquent.
 - `https://` et `webcal://` seulement. Taille maximale : 20 Mo.
 - Une adresse privée (127.x, 10.x, 192.168.x, Tailscale 100.64/10, IPv6 locales) ou un nom local
-  (`localhost`, `*.lan`, `*.local`, `*.internal`, `*.home.arpa`, nom sans point…) est refusé à l'ajout
+  (`localhost`, `*.lan`, `*.local`, `*.internal`, `*.home.arpa`,
+  `*.intranet`, `*.corp`, nom sans point) est refusé à l'ajout
   et au téléchargement, résolution DNS comprise. Pour un agenda du réseau local :
   `[sources] allow_private_ics = true`.
-- Redirections : même hôte, nombre limité (`MAX_REDIRECTS`), jamais de https vers http.
+- Redirections : même hôte, 3 au plus (`MAX_REDIRECTS`), jamais de https vers http.
 
 ## Dossiers locaux
 

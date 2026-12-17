@@ -60,13 +60,10 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - PC notifications: `~/.local/bin/helvyx-notify` + user service `helvyx-notify` (ntfy subscriber).
 
 ## Gotchas
-- No secrets in Git or docs: ntfy topic, tokens, passwords stay in `config.toml` / env on the server only.
-- `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_DATA_DIR` are never written back to `config.toml`.
-- Never expose 8787 publicly; no Tailscale Funnel (notification action endpoint must stay private).
-- PWA only installs over HTTPS (tailscale serve / Caddy), not `http://192.168.x.x`.
-- `notify-send` does not work from a system service: server uses ntfy only.
-- `helvyx user add` asks the password interactively; never pass it as an argument.
-- `gh` must be on account **helyx7**.
+Each one is written in a single place:
+- secrets, public exposure, `gh` account → `AGENTS.md`, « Garde-fous »
+- env variables, port, password, storage, PWA over HTTPS → `docs/exploitation/SERVER.md`, « Pièges connus »
+- ntfy, `notify-send`, action buttons → `docs/exploitation/NTFY.md`, « Pièges connus »
 
 ## History & next
 - Session history + decisions: Obsidian `~/vault/Work/Helvyx/Helvyx History.md` (this map is linked there as `Helvyx MAP.md`).

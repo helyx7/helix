@@ -22,7 +22,7 @@ La définition décrit alors le code actuel.
 - **Interface** : « élément » (Boîte de réception)
 - **Code** : table `items`, `Item` ; `IncomingItem` avant l'écriture en base
 - **Définition** : une chose importée d'une source, identifiée par `(source_id, external_id)`.
-- **Exemple** : un devoir, un fichier ou un cours lu dans une source.
+- **Exemple** : une échéance notée dans Obsidian, un fichier ou un cours lu dans une source.
 - **Ce que ce n'est pas** : la tâche ou l'événement que Helvyx en tire. Dans la Corbeille, « élément » est
   aussi employé au sens courant, pour tout ce qui s'y trouve.
 
@@ -76,20 +76,21 @@ La définition décrit alors le code actuel.
   ntfy « +1 h » et « Demain 8h ». **Mot à confirmer (#78)**
 - **Code** : action `snooze`, `snooze_until()`, `tasks.remind_at`
 - **Définition** : être prévenu plus tard, en gardant la même échéance et le lien avec la source.
-- **Exemple** : un devoir Moodle dû à 17:00, reporté d'une heure à 16:30, revient à 17:30 ; son
+- **Exemple** : une tâche due à 17:00, reportée d'une heure à 16:30, donne un rappel à 17:30 ; son
   échéance reste 17:00.
-- **Ce que ce n'est pas** : changer l'échéance. Le message « Reportée : … » de l'interface affiche
-  aujourd'hui l'échéance, pas l'heure du rappel (#78).
+- **Ce que ce n'est pas** : changer l'échéance. Le message « Reportée : … » de l'interface
+  donne l'heure du rappel.
 
 ### Changer l'échéance
 
-- **Interface** : « Reporter », puis « Ou une date précise » ; ou la date dans la fiche de la tâche.
+- **Interface** : « Reporter », puis « Ou une date précise » ; la date dans la fiche de la tâche ; ou
+  le report à demain de « Clore la journée ».
   **Mot à confirmer (#78)**
 - **Code** : action `reschedule`, ou `PATCH` de `due_at` / `due_date`
 - **Définition** : remplacer la date limite d'une tâche, qui cesse alors de suivre sa source.
 - **Exemple** : un rapport dû vendredi est maintenant dû lundi.
-- **Ce que ce n'est pas** : reporter le rappel. Si la source change ensuite de date, la nouvelle est
-  ignorée : **règle à confirmer (#81)**.
+- **Ce que ce n'est pas** : reporter le rappel. Si la source change ensuite de date :
+  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source), **règle à confirmer (#81)**.
 
 ## Quand la date est passée
 
@@ -112,12 +113,13 @@ La définition décrit alors le code actuel.
 
 ### Garder en retard
 
-- **Interface** : bouton « Garder en retard », étiquette « Gardée en retard »
+- **Interface** : bouton « Garder en retard », étiquette « Gardée en retard », filtre « Gardées en
+  retard »
 - **Code** : action `keep_overdue`, `tasks.status = 'late'`
 - **Définition** : décider de laisser une tâche en retard dans la liste, sans que Helvyx repose la question.
 - **Exemple** : un exercice dû hier que tu feras quand même ce week-end.
-- **Ce que ce n'est pas** : changer l'échéance, qui reste passée. Une nouvelle date de la source est alors
-  ignorée : **règle à confirmer (#81)**.
+- **Ce que ce n'est pas** : changer l'échéance, qui reste passée. Si la source change ensuite de date :
+  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source), **règle à confirmer (#81)**.
 
 ## Faire sortir quelque chose
 
@@ -131,20 +133,20 @@ La définition décrit alors le code actuel.
 
 ### Retirer
 
-- **Interface** : « Retirer de Helvyx » ; filtre « Retirées » (3 jours par défaut)
+- **Interface** : « Retirer de Helvyx » ; filtre « Retirées »
 - **Code** : action `dismiss`, `tasks.status = 'dismissed'`
 - **Définition** : sortir une tâche non faite des listes, sans toucher à sa source.
 - **Exemple** : un devoir facultatif que tu ne feras pas.
-- **Ce que ce n'est pas** : la mettre à la corbeille : elle n'est jamais effacée toute seule. « Retirer la
-  source » est une autre action, qui efface tout ce que cette source a importé.
+- **Ce que ce n'est pas** : la mettre à la corbeille ([trash.md](domain/trash.md)). « Retirer la
+  source » est une autre action ([sync.md](domain/sync.md#ce-qui-disparaît-de-la-source)).
 
 ### Corbeille
 
 - **Interface** : « Corbeille », « Mettre à la corbeille », « Restaurer »
 - **Code** : `trashed_at` (tâche, événement), `items.status = 'trashed'`, `/api/trash`
-- **Définition** : l'endroit où va ce que tu supprimes, effacé pour de bon après `trash_days` (30 jours par
-  défaut).
-- **Exemple** : une tâche créée par erreur, restaurable pendant 30 jours.
+- **Définition** : l'endroit où va ce que tu supprimes, avant d'être effacé pour de bon après un délai
+  ([trash.md](domain/trash.md#délais)).
+- **Exemple** : une tâche créée par erreur, que tu peux encore restaurer.
 - **Ce que ce n'est pas** : un effacement immédiat. L'écran montre aussi les événements archivés et les
   tâches terminées, qui ne sont pas à la corbeille.
 

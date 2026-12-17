@@ -20,7 +20,8 @@ que les plus récentes. Les autres restent en base, accessibles par l'API seulem
 
 ## Restaurer
 
-- Tâche : sort de la corbeille avec son statut ; une tâche retirée redevient `open`.
+- Tâche : sort de la corbeille avec son statut ; une tâche retirée redevient `open`. Le rappel demandé
+  est perdu, et un lien coupé avec la source n'est pas rétabli.
 - Événement : perd aussi `archived` et `decided_at`, donc peut revenir dans « À décider ».
 - Élément : revient `new` dans la Boîte de réception.
 
@@ -35,7 +36,8 @@ tâches terminées ou retirées.
   synchro la recréerait. Aucune liste ne la montre.
 - Élément : pierre tombale `status = 'purged'`.
 
-La synchro n'écrit jamais `trashed_at`, `decided_at`, `archived`, `purged` ni `hidden`.
+La synchro n'écrit jamais `trashed_at`, `decided_at`, `archived` ni `purged` (champs locaux d'un
+événement : [events.md](events.md#manuel-ou-synchronisé)).
 
 ## Délais
 

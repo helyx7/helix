@@ -98,10 +98,8 @@ ntfy_actions = true       # boutons « Terminer » / « +1 h » / « Demain 8h �
 # ntfy_token = "tk_…"     # seulement si ton serveur ntfy exige un compte
 ```
 
-Sur un serveur (Proxmox LXC, Pi) mets `desktop = false` : `notify-send` ne
-marche pas depuis un service système. Les heures calmes et le résumé suivent
-`[calendar] timezone` (par défaut `Europe/Zurich`), même si le conteneur est
-en UTC.
+Sur un serveur (Proxmox LXC, Pi) mets `desktop = false`. Pourquoi, et quel fuseau suivent les heures
+calmes : [NTFY.md](../exploitation/NTFY.md#6-pièges-connus).
 
 Le jeton ntfy peut aussi venir de l'environnement (`HELVYX_NTFY_TOKEN`, par
 exemple dans un `EnvironmentFile=` `chmod 600` de l'unité systemd). Il est
@@ -170,18 +168,12 @@ sur le même tailnet.
 - Boutons d'une tâche : **Terminer**, **+1 h**, **Demain 8h** (heure de
   `calendar.timezone`) ; toucher la notification ouvre la tâche. Les autres
   notifications ont un bouton **Ouvrir**. Quand l'heure reportée arrive, une
-  nouvelle notification « En retard » part (sauf pendant les heures calmes,
+  notification « Rappel : … » (priorité 4) part, sans changer l'échéance (sauf pendant les heures calmes,
   où elle attend la fin de la fenêtre). Chaque bouton ne marche qu'une fois, pendant
   7 jours ; utiliser l'un désactive les autres. Le téléphone doit être sur
   Tailscale pour qu'ils fonctionnent (le jeton transite par ntfy.sh : garde un
   sujet long et secret, ou `ntfy_actions = false`).
-- Sécurité des boutons : ils restent actifs par défaut, car l'URL d'action
-  n'est joignable que dans ton tailnet Tailscale. Sur `ntfy.sh` public sans
-  `ntfy_token`, quiconque connaît le sujet lit les jetons des boutons.
-  `helvyx doctor` affiche alors un avertissement (`!` « Boutons ntfy »). Deux
-  règles : le sujet reste secret, et `/api/notifications/action` n'est jamais
-  exposé publiquement (pas de Tailscale Funnel, pas de port ouvert). La route
-  est limitée à 30 requêtes par minute.
+- Sécurité des boutons : voir [NTFY.md](../exploitation/NTFY.md#6-pièges-connus).
 - Heures calmes : **rien** ne sonne pendant la fenêtre, même en retard ; tout
   part à la fin de la fenêtre. Laisser `quiet_start` et `quiet_end` vides pour
   désactiver.
