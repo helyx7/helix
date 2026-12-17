@@ -220,7 +220,7 @@
     if (actionLabel && onAction) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "btn btn-primary btn-small empty-action";
+      button.className = "btn btn-small empty-action";
       button.textContent = actionLabel;
       button.addEventListener("click", onAction);
       box.append(button);
@@ -237,7 +237,7 @@
       emptyActions.set(key, onAction);
       if (emptyActions.size > 50) emptyActions.delete(emptyActions.keys().next().value);
     }
-    return `<div class="empty-state${extraClass ? ` ${extraClass}` : ""}">${icon}<strong>${esc(title)}</strong><p>${esc(hint)}</p>${key ? `<button class="btn btn-primary btn-small empty-action" type="button" data-empty-action="${key}">${esc(actionLabel)}</button>` : ""}</div>`;
+    return `<div class="empty-state${extraClass ? ` ${extraClass}` : ""}">${icon}<strong>${esc(title)}</strong><p>${esc(hint)}</p>${key ? `<button class="btn btn-small empty-action" type="button" data-empty-action="${key}">${esc(actionLabel)}</button>` : ""}</div>`;
   }
   document.addEventListener("click", (event) => {
     const button = event.target.closest?.("[data-empty-action]");
@@ -917,12 +917,6 @@
     return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><div class="doc-rendered" data-md>${esc(value)}</div></details>`;
   }
 
-  // Fallback for a task: only the category and due date the row already shows.
-  function taskFallback(task) {
-    const category = task.category ? `Catégorie ${task.category}` : "Sans catégorie";
-    return `${category} · ${task.due_at ? `échéance le ${formatDate(task.due_at)}` : "sans échéance"}`;
-  }
-
   // Fallback for an event: built from its own fields only (time, location, module, linked note).
   function eventFallback(event, time) {
     const parts = [event.all_day ? "Journée entière" : `Dès ${time}`];
@@ -972,7 +966,7 @@
           : `<button class="task-mark is-checked" type="button" aria-label="Rouvrir « ${esc(task.title)} »" title="Rouvrir" onclick="HelvyxUI.taskAction(${id},'reopen',this,'${prefix}')">${icons.check}</button>`}
       <div class="task-copy">
         <button class="task-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
-        ${descriptionBlock(task.description, taskFallback(task), `task-${id}`)}
+        ${descriptionBlock(task.description, "", `task-${id}`)}
         <div class="task-meta">${taskTag(task)}${priorityTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}${checklistBadge(task)}</div>
         ${actions}
       </div>
@@ -4492,7 +4486,7 @@
     return `<nav class="stats-kpis" aria-label="Chiffres clés de la période">
       ${kpi("Faites", `tâches sur ${(stats.days || []).length || 14} jours`, ledHtml(String(Number(w.done) || 0)), "")}
       ${kpi("À temps", `${Number(w.on_time) || 0} sur ${Number(w.with_due) || 0} avant l’échéance`, pct === null ? "—" : ledHtml(String(pct)), pct === null ? "" : "%")}
-      ${kpi("Série", streak.days ? `depuis le ${since}` : "aucune série en cours", ledHtml(String(Number(streak.days) || 0)), "jours")}
+      ${kpi("Série", streak.days ? `depuis le ${since}` : "aucune série en cours", ledHtml(String(Number(streak.days) || 0)), Number(streak.days) > 1 ? "jours" : "jour")}
     </nav>`;
   }
 

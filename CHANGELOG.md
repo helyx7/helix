@@ -3,13 +3,23 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## 0.1.0.1 — Corrections des tâches
+## 0.1.0.1 — Corrections des tâches et de l’interface
+
+### Tâches
 
 - Après un report de rappel, le message affiche l’heure du rappel, plus l’échéance.
 - Terminer, rouvrir ou changer l’échéance d’une tâche efface son ancien rappel.
 - Donner une heure précise à une tâche « toute la journée » retire bien ce réglage.
 - Une tâche à la corbeille ne peut plus être modifiée ni rouverte : il faut d’abord la restaurer.
 - Le compteur du menu inclut les tâches gardées en retard.
+
+### Interface
+
+- Sur ordinateur, une partie du nouveau look ne s’appliquait pas (filtres, agenda, statistiques). C’est réparé.
+- **Tâches** : lignes deux fois moins hautes, actions à droite, plus de texte répété.
+- **Aujourd’hui** : le prochain cours tient sur une ligne.
+- **Agenda** : le titre des échéances se lit sur deux lignes.
+- Panneaux et menu en noir neutre, comme le reste du thème.
 
 ## 0.1.0.0 — Nouveau look
 

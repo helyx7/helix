@@ -64,9 +64,9 @@
   --info-text: #c5d1d8;         /* neutral document kinds */
   --info-fill: #16232d;
   --info-line: #354653;
-  --dialog-bg: #161013;
-  --skeleton-base: #1a1215;  /* loading shimmer: base and highlight */
-  --skeleton-shine: #261a1f;
+  --dialog-bg: #0f0f0f;
+  --skeleton-base: #111;  /* loading shimmer: base and highlight */
+  --skeleton-shine: #1f1f1f;
 
   /* Space (4px base) */
   --space-1: 4px;
@@ -223,7 +223,7 @@
 .stats-charts .stats-panel:last-child { grid-column: 1 / -1; }
 .wg-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; }
 .wg-cols-14 .wg-dot { width: 5px; height: 5px; }
-.wg-cols-14 .wg-dots { min-height: 150px; }
+.wg-cols-14 .wg-dots { min-height: 80px; }
 .wg-axis { display: flex; justify-content: space-between; margin: var(--space-2) 0 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); }
 .hm-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); align-items: start; }
 .hm-days { display: grid; grid-template-rows: repeat(7, 14px); gap: 3px; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); line-height: 14px; }
@@ -260,7 +260,7 @@
 .led-colon { width: 12px; }
 .wg-cols { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); align-items: end; }
 .wg-col { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); min-width: 0; }
-.wg-dots { display: flex; flex-direction: column-reverse; align-items: center; gap: 4px; min-height: 120px; padding-bottom: 4px; border-bottom: 1px solid var(--line-strong); width: 100%; }
+.wg-dots { display: flex; flex-direction: column-reverse; align-items: center; gap: 4px; min-height: 64px; padding-bottom: 4px; border-bottom: 1px solid var(--line-strong); width: 100%; }
 .wg-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
 .wg-dot.plan { background: none; box-shadow: inset 0 0 0 1px #3a3a3a; }
 .wg-dot.late { background: var(--accent); }
@@ -338,7 +338,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   height: 100%;
   padding: calc(var(--space-5) + var(--safe-top)) var(--space-3) calc(var(--space-3) + var(--safe-bottom)) calc(var(--space-3) + var(--safe-left));
   overflow-y: auto;
-  background: linear-gradient(180deg, rgba(26, 17, 21, .97), rgba(18, 12, 15, .97));
+  background: var(--surface-soft);
   border-inline-end: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 2px var(--space-2); }
@@ -399,6 +399,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   display: grid;
   place-items: center;
   flex: 0 0 34px;
+  width: 34px;
   height: 34px;
   border: 1px solid var(--line-strong);
   border-radius: 50%;
@@ -477,9 +478,8 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   margin: 0 0 var(--gap);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: rgba(24, 16, 20, .86);
+  background: var(--surface);
   overflow: hidden;
-  box-shadow: var(--shadow-sm);
 }
 .overview-cell {
   appearance: none;
@@ -516,8 +516,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   padding: clamp(16px, 1.3vw, 26px) clamp(16px, 1.4vw, 28px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: linear-gradient(180deg, rgba(34, 22, 27, .97), rgba(23, 15, 19, .97));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025);
+  background: var(--surface);
 }
 .panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .panel-compact .panel-header { margin-bottom: 0; }
@@ -1091,7 +1090,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
   padding: clamp(24px, 5vw, 40px);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: linear-gradient(160deg, #1d1317, #140d10 80%);
+  background: var(--surface);
   box-shadow: var(--shadow);
 }
 .login-panel .brand { margin-bottom: var(--space-6); padding: 0; }
@@ -1106,7 +1105,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
   padding: clamp(22px, 5vw, 38px);
   border: 1px solid #63313d;
   border-radius: var(--radius-lg);
-  background: linear-gradient(150deg, #211419, #151013 78%);
+  background: var(--surface);
   box-shadow: var(--shadow);
 }
 .offline-mark {
@@ -1500,7 +1499,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
 
 /* ---------- Manage: tasks board, cards, detail sheet, quick add, agenda ---------- */
 .segmented { display: inline-flex; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-sunken); }
-.segmented button, .segmented label { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 6px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-weight: 620; cursor: pointer; transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease); }
+.segmented button, .segmented label { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 6px 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: var(--fs-sm); font-weight: 620; cursor: pointer; transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease); }
 .segmented svg { width: 17px; height: 17px; }
 .segmented button:hover, .segmented label:hover { color: var(--text); }
 .segmented button[aria-pressed="true"], .segmented label:has(input:checked) { background: var(--surface-active); color: var(--accent-text-strong); box-shadow: inset 0 0 0 1px var(--line-active); }
@@ -2351,6 +2350,7 @@ html.reduce-motion .today-progress-track > span { transition: none; }
 /* Phone: the toast sits above the red add button (bottom 78px, 56px tall, plus a 12px gap), not on top of it. */
 @media (max-width: 800px) {
   .toast { bottom: calc(146px + var(--safe-bottom)); }
+}
 
 /* ---------- Fin de journée: daily shutdown dialog ---------- */
 .shutdown-sheet .dialog-panel { width: min(600px, calc(100vw - 28px)); }
@@ -2418,10 +2418,25 @@ html.reduce-motion .today-progress-track > span { transition: none; }
 /* Agenda calendar filters: neutral chips, the colour is a small marker only. */
 .calendar-filter { border-color: var(--line-strong); background: transparent; color: var(--text-soft); }
 .calendar-filter:has(input:checked) { border-color: var(--text); background: transparent; color: var(--text); }
-.calendar-filter::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: hsl(var(--hue) 70% 65%); }
-.calendar-filter:has(input:checked)::before { background: hsl(var(--hue) 70% 65%); }
 .heatmap-legend-value { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); }
 
 .hm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .hm-key { display: inline-flex; align-items: center; gap: 6px; }
 .hm-key .hm-cell { width: 12px; height: 12px; }
+
+/* ---- Round 10: denser desktop, same content ---- */
+/* Tâches: every ranked row shares one left edge, late or not. From 1200px the actions sit beside the text. */
+.task-row.is-ranked { padding-inline: var(--space-2); }
+@media (min-width: 1200px) {
+  .task-row.is-ranked .task-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
+  .task-row.is-ranked .task-copy > * { grid-column: 1; }
+  .task-row.is-ranked .task-actions { grid-column: 2; grid-row: 1 / span 2; align-self: center; flex-wrap: nowrap; margin-top: 0; }
+  .task-row.is-ranked .reschedule-form { grid-column: 1 / -1; }
+  /* Today: the next event reads on one line. */
+  .next-event.is-band .next-event-title { flex: 1 1 160px; }
+  .next-event.is-band .next-event-meta, .next-event.is-band .next-event-place { flex-basis: auto; margin: 0; }
+}
+/* Agenda, week view: the title gets the full width on up to two lines, the time goes under it. */
+.agenda-week .agenda-task { grid-template-columns: 16px minmax(0, 1fr); }
+.agenda-week .agenda-task time { grid-column: 2; }
+.agenda-week .agenda-task span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; white-space: normal; }
