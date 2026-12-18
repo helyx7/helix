@@ -29,7 +29,9 @@ use helvyx_core::models::{
 };
 use helvyx_core::notifications;
 use helvyx_core::schedule;
-use helvyx_core::task::{TaskAction, TaskRefusal, TaskStatus, transition};
+use helvyx_core::task::{
+    Snooze, TaskAction, TaskRefusal, TaskStatus, UnknownSnooze, postponed_due, transition,
+};
 use helvyx_ingest::Engine;
 use helvyx_ingest::manage::{self, SourceError, SourceView};
 use helvyx_notify::Notifier;
@@ -174,6 +176,11 @@ impl From<anyhow::Error> for AppError {
 impl From<TaskRefusal> for AppError {
     fn from(refusal: TaskRefusal) -> Self {
         Self::bad(refusal.to_string())
+    }
+}
+impl From<UnknownSnooze> for AppError {
+    fn from(e: UnknownSnooze) -> Self {
+        Self::bad(e.to_string())
     }
 }
 
@@ -1045,7 +1052,7 @@ async fn task_action(
             let remind = match (req.preset.as_deref(), req.remind_at.as_deref()) {
                 (Some(preset), _) => {
                     let tz = state.notifier.timezone();
-                    tasks::Snooze::parse(preset)?.target(Utc::now(), tz)
+                    Snooze::parse(preset)?.target(Utc::now(), tz)
                 }
                 (None, Some(raw)) => DateTime::parse_from_rfc3339(&parse_task_due(raw)?)
                     .map_err(|_| AppError::bad("date de rappel invalide"))?
@@ -1737,34 +1744,6 @@ struct ActionRequest {
     token: String,
 }
 
-/// Next due date for "Reporter d'un jour": one day later, keeping the time
-/// of day, and at least an hour ahead. The hour matters: the reminder key of
-/// the new due time is written now, and a due time a moment away would turn
-/// overdue (and push) before the next reminder cycle (#39).
-///
-/// "One day" is a calendar day in the notifier timezone, not 24 h: across a
-/// DST change the local wall time (e.g. 09:00) stays the same.
-fn postponed_due(due: Option<&str>, now: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
-    let base = due
-        .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
-        .map(|d| d.with_timezone(&Utc))
-        .unwrap_or(now);
-    let mut next = add_local_day(base, tz);
-    while next <= now + Duration::hours(1) {
-        next = add_local_day(next, tz);
-    }
-    next
-}
-
-/// Same local time on the next day. A time that does not exist (spring DST
-/// gap) moves one hour later; 24 h is the last-resort fallback.
-fn add_local_day(at: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
-    let local = at.with_timezone(&tz).naive_local() + Duration::days(1);
-    helvyx_notify::local_to_utc(tz, local)
-        .or_else(|| helvyx_notify::local_to_utc(tz, local + Duration::hours(1)))
-        .unwrap_or(at + Duration::days(1))
-}
-
 async fn notification_action(
     State(state): State<AppState>,
     body: Result<Json<ActionRequest>, axum::extract::rejection::JsonRejection>,
@@ -1808,9 +1787,9 @@ async fn notification_action(
         notifications::ACTION_SNOOZE_HOUR | notifications::ACTION_SNOOZE_TOMORROW => {
             let tz = state.notifier.timezone();
             let preset = if action == notifications::ACTION_SNOOZE_HOUR {
-                tasks::Snooze::Hour
+                Snooze::Hour
             } else {
-                tasks::Snooze::Tomorrow
+                Snooze::Tomorrow
             };
             let status = transition(&task.state(), TaskAction::Snooze, Utc::now())?;
             snooze_until(&state.pool, task_id, status, preset.target(Utc::now(), tz)).await?;
@@ -2058,56 +2037,6 @@ mod tests {
         assert!(!constant_time_eq(b"abc124", b"abc123"));
         assert!(!constant_time_eq(b"abc", b"abc123"));
         assert!(!constant_time_eq(b"", b""));
-    }
-
-    fn utc(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
-    }
-
-    #[test]
-    fn postpone_never_lands_within_the_hour() {
-        // 11:00 today is only 30 min away: the postpone goes to tomorrow 11:00.
-        let now = utc("2026-11-29T10:30:00Z");
-        let next = postponed_due(Some("2026-11-28T11:00:00Z"), now, chrono_tz::UTC);
-        assert_eq!(next.to_rfc3339(), "2026-11-30T11:00:00+00:00");
-    }
-
-    #[test]
-    fn postpone_keeps_time_and_lands_in_future() {
-        let now = utc("2026-11-29T10:00:00Z");
-        let tz = chrono_tz::UTC;
-        let soon = postponed_due(Some("2026-11-29T14:00:00Z"), now, tz);
-        assert_eq!(soon.to_rfc3339(), "2026-11-30T14:00:00+00:00");
-        let late = postponed_due(Some("2026-11-25T08:00:00Z"), now, tz);
-        assert_eq!(late.to_rfc3339(), "2026-11-30T08:00:00+00:00");
-        let none = postponed_due(None, now, tz);
-        assert_eq!(none.to_rfc3339(), "2026-11-30T10:00:00+00:00");
-    }
-
-    #[test]
-    fn postpone_keeps_local_wall_time_across_dst() {
-        let tz = chrono_tz::Europe::Zurich;
-        // Spring: 2026-03-28 09:00 CET (08:00Z) -> 2026-03-29 09:00 CEST (07:00Z).
-        let spring = postponed_due(
-            Some("2026-03-28T08:00:00Z"),
-            utc("2026-03-28T06:00:00Z"),
-            tz,
-        );
-        assert_eq!(spring, utc("2026-03-29T07:00:00Z"));
-        // Autumn: 2026-10-24 09:00 CEST (07:00Z) -> 2026-10-25 09:00 CET (08:00Z).
-        let autumn = postponed_due(
-            Some("2026-10-24T07:00:00Z"),
-            utc("2026-10-24T06:00:00Z"),
-            tz,
-        );
-        assert_eq!(autumn, utc("2026-10-25T08:00:00Z"));
-        // 02:30 on 2026-03-29 does not exist in Zurich: moved to 03:30 CEST.
-        let gap = postponed_due(
-            Some("2026-03-28T01:30:00Z"),
-            utc("2026-03-28T00:00:00Z"),
-            tz,
-        );
-        assert_eq!(gap, utc("2026-03-29T01:30:00Z"));
     }
 
     #[test]

@@ -1045,76 +1045,7 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, task: &Task) -> Result<Option<i
     Ok(next_id)
 }
 
-// ---------- snooze ----------
-
-/// Snooze presets shared by the API (`action: "snooze"`) and ntfy buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Snooze {
-    /// +1 h from now.
-    Hour,
-    /// Next 18:00 (today, or tomorrow when it is already past).
-    Evening,
-    /// Tomorrow 08:00.
-    Tomorrow,
-    /// Next Monday 08:00 (a week later when today is Monday).
-    Monday,
-}
-
-impl Snooze {
-    pub fn parse(raw: &str) -> Result<Self, AppError> {
-        match raw {
-            "1h" => Ok(Self::Hour),
-            "evening" => Ok(Self::Evening),
-            "tomorrow" => Ok(Self::Tomorrow),
-            "monday" => Ok(Self::Monday),
-            _ => Err(AppError::bad(
-                "report invalide (1h, evening, tomorrow, monday)",
-            )),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Hour => "dans 1 h",
-            Self::Evening => "ce soir 18:00",
-            Self::Tomorrow => "demain 08:00",
-            Self::Monday => "lundi 08:00",
-        }
-    }
-
-    /// Target time, computed in the calendar timezone.
-    pub fn target(self, now: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
-        use chrono::{Duration, Timelike, Weekday};
-        let local = now.with_timezone(&tz);
-        let today = local.date_naive();
-        let at = |d: NaiveDate, h: u32| {
-            to_utc(tz, d.and_hms_opt(h, 0, 0).unwrap_or_default()).unwrap_or(now)
-        };
-        match self {
-            Self::Hour => (now + Duration::hours(1))
-                .with_second(0)
-                .unwrap_or(now + Duration::hours(1)),
-            Self::Evening => {
-                let tonight = at(today, 18);
-                if tonight > now {
-                    tonight
-                } else {
-                    at(today + Duration::days(1), 18)
-                }
-            }
-            Self::Tomorrow => at(today + Duration::days(1), 8),
-            Self::Monday => {
-                let ahead = (7 - local.weekday().num_days_from_monday()) % 7;
-                let ahead = if ahead == 0 { 7 } else { ahead };
-                debug_assert_eq!(
-                    (today + Duration::days(ahead as i64)).weekday(),
-                    Weekday::Mon
-                );
-                at(today + Duration::days(ahead as i64), 8)
-            }
-        }
-    }
-}
+// ---------- postpone ----------
 
 /// Move an active task to `due` (timed), reopen it if kept late, stop
 /// source updates (managed_by_source = 0: on purpose, otherwise the next
@@ -1156,41 +1087,4 @@ pub async fn reschedule_to(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const TZ: Tz = chrono_tz::Europe::Zurich;
-
-    fn local(s: &str) -> DateTime<Utc> {
-        to_utc(
-            TZ,
-            chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap(),
-        )
-        .unwrap()
-    }
-
-    fn fmt(d: DateTime<Utc>) -> String {
-        d.with_timezone(&TZ).format("%a %d.%m %H:%M").to_string()
-    }
-
-    #[test]
-    fn snooze_presets_in_local_time() {
-        let mon_10 = local("2026-11-30 10:00"); // Monday
-        assert_eq!(fmt(Snooze::Hour.target(mon_10, TZ)), "Mon 30.11 11:00");
-        assert_eq!(fmt(Snooze::Evening.target(mon_10, TZ)), "Mon 30.11 18:00");
-        assert_eq!(
-            fmt(Snooze::Evening.target(local("2026-11-30 19:00"), TZ)),
-            "Tue 01.12 18:00"
-        );
-        assert_eq!(fmt(Snooze::Tomorrow.target(mon_10, TZ)), "Tue 01.12 08:00");
-        assert_eq!(fmt(Snooze::Monday.target(mon_10, TZ)), "Mon 07.12 08:00");
-        assert_eq!(
-            fmt(Snooze::Monday.target(local("2026-12-03 23:30"), TZ)),
-            "Mon 07.12 08:00"
-        );
-        assert!(Snooze::parse("2h").is_err());
-    }
 }
