@@ -37,15 +37,16 @@
     taskIndex: new Map(), // tasks as last rendered, read by the edit form
     ptrBusy: false,
     counts: { trash: 0, inbox: 0 },
+    version: "", // version of the running binary, from /api/config
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v20";
+  const PWA_CACHE_VERSION = "helvyx-shell-v21";
 
   const icons = {
-    helvyx: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4v16M18 4v16M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
     today: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 2.8v3.4M16.5 2.8v3.4M3.8 9h16.4M8 13h3M8 16.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
     tasks: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 6.5 1.7 1.7L8.5 5M11 6.5h9M4 13l1.7 1.7 2.8-3.2M11 13h9M4 19l1.7 1.7 2.8-3.2M11 19h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     calendar: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 2.8v3.4M16.5 2.8v3.4M3.8 9h16.4M8 12.5h2M14 12.5h2M8 16h2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -481,12 +482,29 @@
     optionalApi("/api/tasks?view=all&recent_done=true").then((tasks) => { if (Array.isArray(tasks)) setTaskBadge(tasks); }).catch(() => {});
   }
 
+  // Version of the running binary. The server sends it, so a deploy changes it without touching the interface.
+  function versionPill() {
+    return `<span class="version-pill" data-app-version title="Version de ce serveur Helvyx" ${state.version ? "" : "hidden"}>${state.version ? `v${esc(state.version)}` : ""}</span>`;
+  }
+  function setVersion(version) {
+    if (!version) return;
+    state.version = version;
+    document.querySelectorAll("[data-app-version]").forEach((node) => {
+      node.textContent = `v${version}`;
+      node.hidden = false;
+    });
+  }
+  function loadVersion() {
+    optionalApi("/api/config").then((config) => setVersion(config?.version)).catch(() => {});
+  }
+
   async function showApp() {
     if (state.offlineTimer) clearInterval(state.offlineTimer);
     state.offlineTimer = null;
     setServerOnline(true);
     loadTaskCount();
     loadHealthDot();
+    loadVersion();
     root.innerHTML = `
       <div class="app-shell">
         <a class="skip-link" href="#pageView">Aller au contenu</a>
@@ -521,6 +539,7 @@
               </span>
               <button class="logout-button" type="button" aria-label="Se déconnecter" title="Se déconnecter" onclick="HelvyxUI.logout()">${icons.logout}</button>
             </div>
+            ${versionPill()}
           </div>
         </aside>
         <header class="mobile-topbar">
@@ -1752,6 +1771,10 @@
       refresh({ quiet: true });
     }));
     renderTaskCollection();
+    // Phone: the filters scroll sideways, so bring the selected one back into view after a redraw.
+    const filters = page.querySelector(".task-filters");
+    const selected = filters?.querySelector('[aria-pressed="true"]');
+    if (selected) filters.scrollLeft = Math.max(0, selected.getBoundingClientRect().right - filters.getBoundingClientRect().right);
     if (state.focusTask) {
       const row = document.querySelector(`#pageView [data-task-id="${state.focusTask}"]`);
       state.focusTask = null;
@@ -4648,7 +4671,7 @@
     const update = config.update;
     const docs = [["Installer et mettre à jour le serveur", "docs/exploitation/SERVER.md"], ["Notifications ntfy", "docs/exploitation/NTFY.md"], ["Utiliser Helvyx sur Android", "docs/guides/ANDROID.md"], ["Accès à distance", "docs/exploitation/REMOTE-ACCESS.md"]];
     return `${settingsGroup("Version", [
-      settingsRow("Helvyx", "La version de ce serveur.", `<span class="settings-value">${esc(config.version || "inconnue")}</span>`),
+      settingsRow("Helvyx", "La version de ce serveur.", config.version ? versionPill() : `<span class="settings-value">inconnue</span>`),
       settingsRow("Dernière vérification de mise à jour", update ? esc(update.message || "") : "Le serveur n’a pas encore vérifié les mises à jour.",
         update ? `<span class="settings-value">${esc(UPDATE_RESULTS[update.result] || update.result)} · ${esc(formatDate(update.at, { weekday: "short" }))}${update.version ? ` · ${esc(update.version)}` : ""}</span>` : `<span class="settings-value">Jamais</span>`),
     ].join(""))}
@@ -4749,6 +4772,7 @@
       optionalApi("/api/sync/settings"),
       optionalApi("/api/defaults"),
     ]);
+    setVersion(config.version);
     const sourceErrors = sources.filter((source) => source.enabled && source.last_status === "error").length;
     const failedNotices = (notices || []).filter((notice) => notice.status === "failed").length;
     // Menu summaries: [text, is it a problem].
@@ -4788,7 +4812,7 @@
     const shown = state.settingsSection || "general";
     // A save triggers a background re-render: carry the "Enregistré" lines over it.
     const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus", "cleanupSaveStatus", "appearanceSaveStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
-    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "Notifications, sources, rangement, apparence et compte.")}
+    page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "Notifications, sources, rangement, apparence et compte.", versionPill())}
       <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
         <nav class="settings-nav" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
           const [summary, alert] = summaries[id];
@@ -5211,7 +5235,7 @@
       ${navButton("trash", "Corbeille", "trash")}
       ${navButton("settings", "Réglages", "settings")}
       <button class="nav-link" type="button" data-shutdown>${icons.check}<span>Clore la journée</span></button>
-      <button class="logout-button" type="button" onclick="HelvyxUI.logout()">Se déconnecter</button>`;
+      <div class="more-foot"><button class="logout-button" type="button" onclick="HelvyxUI.logout()">Se déconnecter</button>${versionPill()}</div>`;
     dialog.querySelector("[data-shutdown]").addEventListener("click", () => { dialog.close(); openShutdown(); });
     dialog.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {

@@ -2023,6 +2023,23 @@ async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>,
 mod tests {
     use super::*;
 
+    /// The page reloads once per cache name, so both files must carry the same one.
+    #[test]
+    fn service_worker_and_page_share_the_cache_name() {
+        let name = |source: &str, declaration: &str, quote: char| {
+            let start = source.find(declaration).unwrap() + declaration.len();
+            source[start..].split(quote).next().unwrap().to_owned()
+        };
+        assert_eq!(
+            name(include_str!("../assets/sw.js"), "const CACHE = '", '\''),
+            name(
+                include_str!("../assets/dashboard.js"),
+                "const PWA_CACHE_VERSION = \"",
+                '"'
+            ),
+        );
+    }
+
     #[test]
     fn logged_paths_hide_the_calendar_token() {
         assert_eq!(log_path("/cal/s3cr3t/helvyx.ics"), "/cal/***/helvyx.ics");

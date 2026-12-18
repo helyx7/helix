@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
-  <img alt="Version 0.1.0.1" src="https://img.shields.io/badge/version-0.1.0.1-ff5268">
+  <img alt="Version 0.1.0.3" src="https://img.shields.io/badge/version-0.1.0.3-ff5268">
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
@@ -65,7 +65,7 @@ est publié sous licence AGPL : tu peux l’inspecter, le modifier, et le faire 
 | **Réglages → Notifications** | ntfy (priorité selon l’urgence, boutons « Terminer » et « Reporter »), notifications de bureau, résumé quotidien, heures calmes, historique | [voir](docs/screenshots/settings-notifications-desktop.png) |
 | **Réglages → Synchronisation et sources** | Sources ICS, dossiers locaux, kit DavMail ; synchro manuelle ou automatique | [voir](docs/screenshots/settings-sources-desktop.png) |
 | **Réglages → Agenda et tâches** | Délais de nettoyage (événements passés, tâches terminées, corbeille) |  |
-| **Réglages → Apparence, Compte, État du hub, À propos** | Apparence, compte, diagnostic des connexions, version |  |
+| **Réglages → Apparence, Compte, État du hub, À propos** | Apparence, compte, diagnostic des connexions, badge de version en direct dans la barre latérale et les réglages |  |
 | **Palette `Ctrl K`** | Aller à une page, chercher ou créer une tâche ; `?` affiche les raccourcis, `g` puis une lettre change de page | [voir](docs/screenshots/palette-desktop.png) |
 | **Raccourcis clavier** | `?` ouvre la liste ; `g` puis une lettre change de page (`g t` Tâches, `g a` Agenda…) | [voir](docs/screenshots/shortcuts-desktop.png) |
 | **Menu « Plus » (téléphone)** | Documents, notes, statistiques, corbeille, réglages et « Clore la journée » depuis la barre du bas | [voir](docs/screenshots/phone-menu.png) |
