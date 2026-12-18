@@ -46,6 +46,7 @@ vers `late`. Les cas qui laissent le statut tel quel :
 |---|---|
 | « cette tâche est dans la corbeille… » | action de l'utilisateur sur une tâche à la corbeille ; vérifié en premier |
 | « cette tâche n'est plus active » | tâche `done` ou `dismissed`, sauf `reopen` |
+| « seules les tâches actives peuvent être modifiées » | `PATCH` d'une tâche `done` ou `dismissed` |
 | « cette tâche n'est pas encore en retard » | `keep_overdue` sans échéance passée |
 
 La synchro, la restauration et la suppression définitive agissent aussi sur une tâche à la corbeille.

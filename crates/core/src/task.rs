@@ -166,6 +166,35 @@ mod tests {
         TaskAction::DeleteForGood,
     ];
 
+    /// No wildcard: a new variant stops the build here. Add it to the list above too.
+    #[test]
+    fn the_tables_cover_every_status_and_action() {
+        for (i, status) in STATUSES.into_iter().enumerate() {
+            let position = match status {
+                Open => 0,
+                Late => 1,
+                Done => 2,
+                Dismissed => 3,
+            };
+            assert_eq!(position, i);
+        }
+        for (i, action) in ACTIONS.into_iter().enumerate() {
+            let position = match action {
+                TaskAction::Complete => 0,
+                TaskAction::CompleteFromSource => 1,
+                TaskAction::KeepOverdue => 2,
+                TaskAction::Reschedule => 3,
+                TaskAction::Snooze => 4,
+                TaskAction::CancelReminder => 5,
+                TaskAction::Dismiss => 6,
+                TaskAction::Reopen => 7,
+                TaskAction::Restore => 8,
+                TaskAction::DeleteForGood => 9,
+            };
+            assert_eq!(position, i);
+        }
+    }
+
     type Outcome = Result<TaskStatus, TaskRefusal>;
 
     fn now() -> DateTime<Utc> {
