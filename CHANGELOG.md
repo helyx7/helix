@@ -3,6 +3,12 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## 0.1.0.2 — Statuts et logique des tâches
+
+- Les statuts et transitions des tâches sont centralisés dans `core::task` (`TaskStatus`, diagramme et invariants dans `docs/domain/tasks.md`), sans changement de comportement.
+- Les calculs de report (`Snooze`, `postponed_due`, `add_local_day`) vivent dans `core::task` avec tests dédiés (400 tests verts).
+- Restauration et suppression définitive de la corbeille exécutées en transaction atomique (`BEGIN IMMEDIATE`).
+
 ## 0.1.0.1 — Corrections des tâches et de l’interface
 
 ### Tâches
