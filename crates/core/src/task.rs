@@ -1,8 +1,11 @@
-//! Task status rules: which action is allowed from which status, and where it leads.
-//! Pure logic, no SQL and no HTTP. Diagram and invariants: `docs/domain/tasks.md`.
+//! Task rules: which action is allowed from which status and where it leads, plus the
+//! times offered by « Me le rappeler » and « Reporter d'un jour ». No query and no HTTP.
+//! Diagram and invariants: `docs/domain/tasks.md`.
 
 use crate::models::Task;
-use chrono::{DateTime, Utc};
+use crate::recurrence::to_utc;
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc, Weekday};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 /// `tasks.status`. The trash is not a status: see [`TaskState::trashed_at`].
@@ -145,12 +148,109 @@ pub fn transition(
     }
 }
 
+/// Snooze presets shared by the API (`action: "snooze"`) and ntfy buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snooze {
+    /// +1 h from now.
+    Hour,
+    /// Next 18:00 (today, or tomorrow when it is already past).
+    Evening,
+    /// Tomorrow 08:00.
+    Tomorrow,
+    /// Next Monday 08:00 (a week later when today is Monday).
+    Monday,
+}
+
+impl Snooze {
+    pub fn parse(raw: &str) -> Result<Self, UnknownSnooze> {
+        match raw {
+            "1h" => Ok(Self::Hour),
+            "evening" => Ok(Self::Evening),
+            "tomorrow" => Ok(Self::Tomorrow),
+            "monday" => Ok(Self::Monday),
+            _ => Err(UnknownSnooze),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hour => "dans 1 h",
+            Self::Evening => "ce soir 18:00",
+            Self::Tomorrow => "demain 08:00",
+            Self::Monday => "lundi 08:00",
+        }
+    }
+
+    /// Target time, computed in the calendar timezone.
+    pub fn target(self, now: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+        let local = now.with_timezone(&tz);
+        let today = local.date_naive();
+        let at = |d: NaiveDate, h: u32| {
+            to_utc(tz, d.and_hms_opt(h, 0, 0).unwrap_or_default()).unwrap_or(now)
+        };
+        match self {
+            Self::Hour => (now + Duration::hours(1))
+                .with_second(0)
+                .unwrap_or(now + Duration::hours(1)),
+            Self::Evening => {
+                let tonight = at(today, 18);
+                if tonight > now {
+                    tonight
+                } else {
+                    at(today + Duration::days(1), 18)
+                }
+            }
+            Self::Tomorrow => at(today + Duration::days(1), 8),
+            Self::Monday => {
+                let ahead = (7 - local.weekday().num_days_from_monday()) % 7;
+                let ahead = if ahead == 0 { 7 } else { ahead };
+                debug_assert_eq!(
+                    (today + Duration::days(ahead as i64)).weekday(),
+                    Weekday::Mon
+                );
+                at(today + Duration::days(ahead as i64), 8)
+            }
+        }
+    }
+}
+
+/// Preset outside [`Snooze`]; the text is shown to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("report invalide (1h, evening, tomorrow, monday)")]
+pub struct UnknownSnooze;
+
+/// Next due date for "Reporter d'un jour": one day later, keeping the time
+/// of day, and at least an hour ahead. The hour matters: the reminder key of
+/// the new due time is written now, and a due time a moment away would turn
+/// overdue (and push) before the next reminder cycle (#39).
+///
+/// "One day" is a calendar day in the notifier timezone, not 24 h: across a
+/// DST change the local wall time (e.g. 09:00) stays the same.
+pub fn postponed_due(due: Option<&str>, now: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let base = due
+        .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or(now);
+    let mut next = add_local_day(base, tz);
+    while next <= now + Duration::hours(1) {
+        next = add_local_day(next, tz);
+    }
+    next
+}
+
+/// Same local time on the next day. A time that does not exist (spring DST
+/// gap) moves one hour later; 24 h is the last-resort fallback.
+fn add_local_day(at: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let local = at.with_timezone(&tz).naive_local() + Duration::days(1);
+    to_utc(tz, local).unwrap_or(at + Duration::days(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use TaskRefusal::{Inactive, NotOverdue, Trashed};
     use TaskStatus::{Dismissed, Done, Late, Open};
-    use chrono::{Duration, TimeZone};
+    use chrono::TimeZone;
 
     const STATUSES: [TaskStatus; 4] = [Open, Late, Done, Dismissed];
     const ACTIONS: [TaskAction; 10] = [
@@ -439,5 +539,137 @@ mod tests {
                 .unwrap();
             assert_eq!((stored.as_str(), read), (text, status));
         }
+    }
+
+    const TZ: Tz = chrono_tz::Europe::Zurich;
+
+    fn local(s: &str) -> DateTime<Utc> {
+        to_utc(
+            TZ,
+            chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn fmt(d: DateTime<Utc>) -> String {
+        d.with_timezone(&TZ).format("%a %d.%m %H:%M").to_string()
+    }
+
+    #[test]
+    fn snooze_presets_in_local_time() {
+        let mon_10 = local("2026-11-30 10:00"); // Monday
+        assert_eq!(fmt(Snooze::Hour.target(mon_10, TZ)), "Mon 30.11 11:00");
+        assert_eq!(fmt(Snooze::Evening.target(mon_10, TZ)), "Mon 30.11 18:00");
+        assert_eq!(
+            fmt(Snooze::Evening.target(local("2026-11-30 19:00"), TZ)),
+            "Tue 01.12 18:00"
+        );
+        assert_eq!(fmt(Snooze::Tomorrow.target(mon_10, TZ)), "Tue 01.12 08:00");
+        assert_eq!(fmt(Snooze::Monday.target(mon_10, TZ)), "Mon 07.12 08:00");
+        assert_eq!(
+            fmt(Snooze::Monday.target(local("2026-12-03 23:30"), TZ)),
+            "Mon 07.12 08:00"
+        );
+        assert!(Snooze::parse("2h").is_err());
+    }
+
+    fn utc(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn postpone_never_lands_within_the_hour() {
+        // 11:00 today is only 30 min away: the postpone goes to tomorrow 11:00.
+        let now = utc("2026-11-29T10:30:00Z");
+        let next = postponed_due(Some("2026-11-28T11:00:00Z"), now, chrono_tz::UTC);
+        assert_eq!(next.to_rfc3339(), "2026-11-30T11:00:00+00:00");
+    }
+
+    #[test]
+    fn postpone_keeps_time_and_lands_in_future() {
+        let now = utc("2026-11-29T10:00:00Z");
+        let tz = chrono_tz::UTC;
+        let soon = postponed_due(Some("2026-11-29T14:00:00Z"), now, tz);
+        assert_eq!(soon.to_rfc3339(), "2026-11-30T14:00:00+00:00");
+        let late = postponed_due(Some("2026-11-25T08:00:00Z"), now, tz);
+        assert_eq!(late.to_rfc3339(), "2026-11-30T08:00:00+00:00");
+        let none = postponed_due(None, now, tz);
+        assert_eq!(none.to_rfc3339(), "2026-11-30T10:00:00+00:00");
+    }
+
+    #[test]
+    fn postpone_keeps_local_wall_time_across_dst() {
+        let tz = chrono_tz::Europe::Zurich;
+        // Spring: 2026-03-28 09:00 CET (08:00Z) -> 2026-03-29 09:00 CEST (07:00Z).
+        let spring = postponed_due(
+            Some("2026-03-28T08:00:00Z"),
+            utc("2026-03-28T06:00:00Z"),
+            tz,
+        );
+        assert_eq!(spring, utc("2026-03-29T07:00:00Z"));
+        // Autumn: 2026-10-24 09:00 CEST (07:00Z) -> 2026-10-25 09:00 CET (08:00Z).
+        let autumn = postponed_due(
+            Some("2026-10-24T07:00:00Z"),
+            utc("2026-10-24T06:00:00Z"),
+            tz,
+        );
+        assert_eq!(autumn, utc("2026-10-25T08:00:00Z"));
+        // 02:30 on 2026-03-29 does not exist in Zurich: moved to 03:30 CEST.
+        let gap = postponed_due(
+            Some("2026-03-28T01:30:00Z"),
+            utc("2026-03-28T00:00:00Z"),
+            tz,
+        );
+        assert_eq!(gap, utc("2026-03-29T01:30:00Z"));
+    }
+
+    #[test]
+    fn every_snooze_preset_has_a_name_and_a_label() {
+        for (raw, preset, label) in [
+            ("1h", Snooze::Hour, "dans 1 h"),
+            ("evening", Snooze::Evening, "ce soir 18:00"),
+            ("tomorrow", Snooze::Tomorrow, "demain 08:00"),
+            ("monday", Snooze::Monday, "lundi 08:00"),
+        ] {
+            assert_eq!(Snooze::parse(raw), Ok(preset));
+            assert_eq!(preset.label(), label);
+        }
+        assert_eq!(
+            Snooze::parse("2h").unwrap_err().to_string(),
+            "report invalide (1h, evening, tomorrow, monday)"
+        );
+    }
+
+    #[test]
+    fn a_snooze_always_lands_in_the_future() {
+        // At 18:00 sharp, "this evening" is tomorrow evening.
+        let six = local("2026-12-18 18:00");
+        assert_eq!(fmt(Snooze::Evening.target(six, TZ)), "Sat 19.12 18:00");
+        // 08:00 stays 08:00 local after the spring clock change (29.03.2026).
+        let before = local("2026-03-28 10:00");
+        assert_eq!(
+            Snooze::Tomorrow.target(before, TZ),
+            utc("2026-03-29T06:00:00Z")
+        );
+        for hour in 0..24 * 8 {
+            let now = six + Duration::hours(hour);
+            for preset in [
+                Snooze::Hour,
+                Snooze::Evening,
+                Snooze::Tomorrow,
+                Snooze::Monday,
+            ] {
+                assert!(preset.target(now, TZ) > now, "{preset:?} at {now}");
+            }
+        }
+    }
+
+    #[test]
+    fn postponing_an_unreadable_date_counts_from_now() {
+        let now = utc("2026-12-18T10:00:00Z");
+        assert_eq!(
+            postponed_due(Some("pas une date"), now, TZ),
+            utc("2026-12-19T10:00:00Z")
+        );
     }
 }
