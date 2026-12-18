@@ -3,14 +3,14 @@ name: Helvyx
 description: Self-hosted personal hub, a dark red/black Today-first PWA for desktop and Android.
 colors:
   ink-black: "#000000"
-  surface: "#0a0a0a"
-  surface-raised: "#111111"
-  surface-soft: "#050505"
+  surface: "#0c0c0c"
+  surface-raised: "#141414"
+  surface-soft: "#070707"
   surface-sunken: "#000000"
-  surface-hover: "#161616"
-  surface-active: "#1f1f1f"
-  line: "#1f1f1f"
-  line-strong: "#333333"
+  surface-hover: "#1a1a1a"
+  surface-active: "#222222"
+  line: "#232323"
+  line-strong: "#383838"
   line-active: "#ff5268"
   control-line: "#6a6a6a"
   text: "#f2f2f2"
@@ -159,9 +159,9 @@ A monochrome black ground with a single signal red. Amber, salmon and mint are r
 
 ### Neutral
 - **Ink Black** (#000000): the page background.
-- **Surface** (#0a0a0a), **Surface Raised** (#111111), **Surface Soft** (#050505), **Surface Sunken** (#000000): panels, secondary buttons, tags and counters, and input wells, from mid to darkest.
-- **Surface Hover** (#161616) and **Surface Active** (#1f1f1f): hover and the selected nav item or filter.
-- **Line** (#1f1f1f), **Line Strong** (#333333), **Line Active** (#ff5268): panel borders, button borders, and selected-state borders.
+- **Surface** (#0c0c0c), **Surface Raised** (#141414), **Surface Soft** (#070707), **Surface Sunken** (#000000): panels, secondary buttons, tags and counters, and input wells, from mid to darkest.
+- **Surface Hover** (#1a1a1a) and **Surface Active** (#222222): hover and the selected nav item or filter.
+- **Line** (#232323), **Line Strong** (#383838), **Line Active** (#ff5268): panel borders, button borders, and selected-state borders.
 - **Control Line** (#6a6a6a): the outline of inputs, selects, switches and the task checkbox. It is at least 3:1 on every surface (WCAG 1.4.11).
 - **Text** (#f2f2f2), **Text Soft** (#d9d9d9), **Muted** (#a0a0a0), **Faint** (#8a8a8a): four text levels. Faint is the lowest level allowed for readable text (at least 4.5:1 on Surface).
 
@@ -211,6 +211,7 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 ## Elevation & Depth
 
 The system is mostly flat with tonal layering. Panels are separated from the ground by a flat Surface fill and a 1px Line border. Real shadows are rare and have a purpose:
+- **Edge** (`inset 0 1px 0 rgba(255,255,255,.035)`): the lit top edge of panels and cards. It lifts a surface without blur.
 - **Lifted** (`0 16px 38px rgba(0,0,0,.32)`): the login and offline panels.
 - **Dialog** (`0 24px 60px rgba(0,0,0,.5)`) with a blurred backdrop at 74% black.
 - **Glow** (`0 4px 14px rgba(255,82,104,.22)`): only under the primary red button. The brand mark has no glow.
@@ -241,6 +242,8 @@ Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px o
 - A reminder row has a status icon, the title, the body, tags for status, urgency, type and channel, and a right-aligned time. Skipped reminders are muted to 62%.
 - Overdue = a 3px `--danger` bar on the left edge, drawn as an inset shadow so it follows the card's radius, full height, on task rows, board cards, agenda chips, event cards and past-event rows. This is the one exception to the no-one-sided-bar rule. It is never the only cue: the row also shows the « À décider » tag or the red date (`--danger-text`).
 
+- In the ranked Tâches list, only late, priority and done states keep a pill; the normal status is plain Muted text.
+
 ### Tags and Counters
 - Pill shape, 12px text (the floor), a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
 
@@ -259,8 +262,10 @@ Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px o
 - Secondary detail (passed checks, older reminders, technical diagnostics) sits behind a full-width disclosure row with a chevron, under a hairline.
 
 ### Navigation
-- **Rail:** 44px items with an 18px stroke icon and the label. The active item has an Accent Soft fill (12% Signal Red), Text colour #fff2f4, no border, and a 2px Signal Red bar inset 8px from the top and bottom on its left edge. Section labels are sentence case in Faint, 600.
-- **Bottom tabs (phone):** 54px tall, a 22px icon above a small label. The active tab has a Surface Active fill and a red icon.
+- **Rail:** 44px items with an 18px stroke icon and the label. The active item has an Accent Soft fill (12% Signal Red) that fades to the right, Text colour #fff2f4, no border, and a 2px Signal Red bar inset 8px from the top and bottom on its left edge. Section labels are sentence case in Faint, 600.
+- **Bottom tabs (phone):** 54px tall, a 22px icon above a small label. The active tab has no fill, a red icon and a 2px Signal Red line on its top edge.
+- **Segmented controls and filter tabs:** the selected one has a Surface Active fill and a 2px Signal Red line on its bottom edge. On a phone the task filters scroll on one line.
+- **Version pill:** `v` plus the version of the running binary (`/api/config`), in mono 12px Muted. It sits in the rail footer, the phone « Plus » menu and Réglages. Never write a version in the interface.
 
 ### Task cards and board
 - Five columns: À décider, Aujourd’hui, Cette semaine, Plus tard, Fait. The "À décider" heading is salmon, and the Aujourd’hui heading has a Signal Red underline.
@@ -289,6 +294,6 @@ Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px o
 - **Don't** introduce a light theme or a second accent hue. The identity is red/black.
 - **Don't** use blue or teal neutrals. The greys are neutral.
 - **Don't** hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.
-- **Don't** put a red bar down one side of a row or card. Only the active rail nav item and the overdue mark (see Rows) carry a 3px red bar; other highlights use a tint plus a full 1px border.
+- **Don't** put a red bar down one side of a row or card. Only the active menu item (2px) and the overdue mark (3px, see Rows) carry a red bar on the side; selected tabs and today in the Agenda carry a 2px line on the top or bottom edge; other highlights use a tint plus a full 1px border.
 - **Don't** show more than one red primary button in the same view of a screen.
 - **Don't** let a decorative shape look like a control. Status marks (the overdue clock) must not look like checkboxes.

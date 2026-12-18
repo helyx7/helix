@@ -5,15 +5,15 @@
 
   /* Colour */
   --bg: #000;
-  --surface: #0a0a0a;
-  --surface-raised: #111;
-  --surface-soft: #050505;
+  --surface: #0c0c0c;
+  --surface-raised: #141414;
+  --surface-soft: #070707;
   --surface-sunken: #000;
-  --surface-hover: #161616;
-  --surface-active: #1f1f1f;
-  --line: #1f1f1f;
+  --surface-hover: #1a1a1a;
+  --surface-active: #222;
+  --line: #232323;
   --line-soft: rgba(255, 255, 255, .06);
-  --line-strong: #333;
+  --line-strong: #383838;
   --line-active: #ff5268;
   --control-line: #6a6a6a;   /* ≥ 3:1 on every surface: input, switch and checkbox outlines (WCAG 1.4.11) */
   --text: #f2f2f2;
@@ -65,8 +65,8 @@
   --info-fill: #16232d;
   --info-line: #354653;
   --dialog-bg: #0f0f0f;
-  --skeleton-base: #111;  /* loading shimmer: base and highlight */
-  --skeleton-shine: #1f1f1f;
+  --skeleton-base: #0e0e0e;  /* loading shimmer: base and highlight */
+  --skeleton-shine: #1a1a1a;
 
   /* Space (4px base) */
   --space-1: 4px;
@@ -108,6 +108,7 @@
   /* Lines and depth */
   --hairline: 1px;
   /* Elevation: three steps. --elev-1 small lift (overview strip, active row), --elev-2 floating (menus, toast, lifted panels), --elev-3 dialog. */
+  --edge: inset 0 1px 0 rgba(255, 255, 255, .035); /* lit top edge of a raised surface */
   --elev-1: 0 4px 14px rgba(0, 0, 0, .22);
   --elev-2: 0 16px 38px rgba(0, 0, 0, .32);
   --elev-3: 0 24px 60px rgba(0, 0, 0, .5);
@@ -1321,7 +1322,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
     min-height: calc(60px + var(--safe-top));
     padding: calc(var(--space-2) + var(--safe-top)) calc(var(--space-4) + var(--safe-right)) var(--space-2) calc(var(--space-4) + var(--safe-left));
     border-bottom: 1px solid var(--line);
-    background: rgba(14, 10, 12, .96);
+    background: rgba(10, 10, 10, .94);
     backdrop-filter: saturate(140%) blur(10px);
   }
   .mobile-topbar .brand { padding: 0; }
@@ -1347,7 +1348,7 @@ dialog::backdrop { background: rgba(6, 3, 4, .74); backdrop-filter: blur(3px); }
     gap: 2px;
     padding: 6px calc(8px + var(--safe-right)) max(6px, var(--safe-bottom)) calc(8px + var(--safe-left));
     border-top: 1px solid var(--line);
-    background: rgba(16, 11, 13, .96);
+    background: rgba(10, 10, 10, .94);
     backdrop-filter: saturate(140%) blur(10px);
   }
   .mobile-nav button {
@@ -2440,3 +2441,138 @@ html.reduce-motion .today-progress-track > span { transition: none; }
 .agenda-week .agenda-task { grid-template-columns: 16px minmax(0, 1fr); }
 .agenda-week .agenda-task time { grid-column: 2; }
 .agenda-week .agenda-task span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; white-space: normal; }
+
+/* ---- Round 11: layered surfaces, one active mark, quieter rows ---- */
+/* Surfaces: a hairline and a lit top edge lift a panel off the black ground, no blur. */
+.panel, .settings-panel, .overview-strip, .stats-kpis, .next-event.is-band, .login-panel { box-shadow: var(--edge); }
+.stats-kpis, .next-event.is-band { border-color: var(--line); background: var(--surface); }
+.task-card { box-shadow: var(--edge); }
+.task-card.is-overdue { box-shadow: inset 3px 0 0 var(--danger), var(--edge); }
+
+/* Figures that change keep their width. */
+time, .tag, .panel-count, .nav-badge, .week-date, .settings-value, .settings-nav-summary, .today-progress-text, .agenda-title, .filter-tab span { font-variant-numeric: tabular-nums; }
+
+/* One active mark everywhere: a 2px crimson bar, on the left in menus and underneath in tabs. */
+.nav-link[aria-current="page"]::before, .settings-nav-item[aria-current="true"]::before { animation: mark-in .2s var(--ease) both; }
+@keyframes mark-in { from { opacity: 0; transform: scaleY(.3); } }
+.nav-link[aria-current="page"], .settings-nav-item[aria-current="true"] { background: linear-gradient(90deg, var(--accent-soft), rgba(255, 82, 104, .03)) border-box; }
+.segmented button[aria-pressed="true"], .segmented label:has(input:checked) { box-shadow: inset 0 -2px 0 var(--accent); }
+.filter-tab[aria-pressed="true"] { border-color: var(--line-strong); background: var(--surface-active); box-shadow: inset 0 -2px 0 var(--accent); }
+.mobile-nav button[aria-current="page"] { background: transparent; box-shadow: inset 0 2px 0 var(--accent); color: var(--text); }
+
+/* Version of the running binary: rail footer, « Plus » and Réglages. */
+.version-pill { display: inline-flex; align-items: center; justify-self: start; min-height: 22px; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-soft); color: var(--muted); font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1.4; white-space: nowrap; }
+.more-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-inline-end: var(--space-3); border-top: 1px solid var(--line); padding-top: var(--space-1); }
+.more-foot .logout-button { flex: 1; }
+
+/* Panel heads: title and counter share one line. */
+.panel-header { align-items: center; }
+.panel-count { min-width: 24px; height: 24px; }
+
+/* Empty states: one quiet dashed box aligned with the title above it. */
+.panel > .empty-state:not(.all-clear), .list > .empty-state, .tower > .empty-state { margin-top: var(--space-2); padding: var(--space-4); border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface-soft); }
+
+/* Today: columns may shrink under a long title (the phone page scrolled sideways). */
+.today-primary, .today-secondary, .list { grid-template-columns: minmax(0, 1fr); }
+.tower-row { position: relative; transition: background-color var(--dur) var(--ease); }
+.tower-row.is-leader { box-shadow: inset 2px 0 0 var(--line-strong); }
+.tower-rank { font-size: 15px; }
+.tower-rank svg { width: 16px; height: 16px; color: var(--good); }
+.tower-row:not(.is-late) .tower-tag { border-color: transparent; padding-inline: 0; color: var(--muted); }
+/* The whole row opens the task: the title button covers it. */
+.tower-name::after { content: ""; position: absolute; inset: 0; }
+.tower-name:focus-visible { outline: none; }
+.tower-row:has(.tower-name:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.task-row.review-row.is-overdue, .event-decide-row { padding-inline-start: var(--space-3); }
+
+/* Tâches: compact rows. Only a late, high-priority or finished state keeps a pill; the rest is plain text. */
+.task-row.is-ranked { grid-template-columns: 28px 22px minmax(0, 1fr); padding-block: 10px; transition: background-color var(--dur) var(--ease); }
+.task-rank { align-self: start; color: var(--faint); font-size: 14px; font-weight: 600; line-height: 24px; }
+.task-row.is-ranked .task-mark { width: 22px; height: 22px; border-radius: 6px; }
+.task-row.is-ranked .task-meta { margin-top: 3px; }
+.task-row.is-ranked .task-meta .tag { min-height: 20px; padding: 0 8px; }
+.task-row.is-ranked .task-meta .tag:not([class*="is-"]), .task-row.is-ranked .task-meta .tag.is-quiet { padding: 0; border: 0; background: none; color: var(--muted); font-weight: 500; }
+.task-row.is-ranked .btn-complete:not(:hover) { border-color: var(--line-strong); background: transparent; }
+.task-row.is-ranked.is-overdue { background: rgba(255, 82, 104, .07); }
+@media (hover: hover) {
+  .tower-row:not(.is-late):hover, .task-row.is-ranked:not(.is-overdue):hover { background: rgba(255, 255, 255, .025); }
+}
+
+/* Agenda: equal columns, a ruled day head, one crimson line on top of today. A past event keeps its bar and tag only. */
+.agenda-week { align-items: stretch; }
+.agenda-week .agenda-day { padding: 0 var(--space-2) var(--space-2); background: var(--surface-soft); box-shadow: var(--edge); }
+.agenda-week .agenda-day-head { min-height: 44px; margin-inline: calc(var(--space-2) * -1); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
+.agenda-week .agenda-day.is-today { background: var(--surface); box-shadow: inset 0 2px 0 var(--accent); }
+.agenda-week .agenda-day-head .tag { position: absolute; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; }
+.agenda-week .board-empty { padding: var(--space-1); font-size: var(--fs-2xs); }
+.agenda-list .agenda-day-head { justify-content: flex-start; padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.agenda-list .agenda-day.is-today .agenda-day-head { border-bottom-color: var(--accent); }
+.agenda-list .agenda-day-num { font-size: 17px; }
+.event-card { border-color: var(--line); background: var(--surface-raised); box-shadow: var(--edge); transition: border-color var(--dur) var(--ease); }
+.event-card:hover { border-color: var(--line-strong); }
+.event-card.is-overdue { border-color: var(--line); box-shadow: inset 3px 0 0 var(--danger); }
+.event-card-time, .event-card-time.is-overdue { color: var(--muted); font-weight: 600; }
+.event-card-meta { align-items: baseline; }
+.event-card-flags { align-items: center; gap: 4px 8px; }
+.event-card-flags .tag { min-height: 20px; padding: 0 8px; }
+.event-card-flags .tag.is-quiet { padding: 0; border: 0; background: none; }
+.agenda-tasks-label { font-size: var(--fs-label); font-weight: 600; }
+.agenda-task.is-overdue { border-color: var(--danger-line); color: var(--danger-text); }
+.calendar-filter input { min-height: 0; padding: 0; }
+
+/* Statistiques: 14 days on one line, panels of a row share their height, the key figures stand apart. */
+.wg-cols.wg-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; }
+.stats-charts { align-items: stretch; }
+.stats-strip { margin-block: var(--gap); }
+
+/* État du hub: the level pill and the border carry the status, the card stays neutral. */
+.health-problem.is-error, .health-problem.is-warning { background: var(--surface); box-shadow: var(--edge); }
+
+/* Réglages: documentation links are rows, not a stack of red text. */
+.about-links { gap: 0; }
+.about-links li { border-bottom: var(--hairline) solid var(--line-soft); }
+.about-links a { width: 100%; color: var(--text-soft); font-size: var(--fs-sm); text-decoration: none; }
+.about-links a::after { content: "↗" / ""; margin-inline-start: auto; color: var(--faint); }
+.about-links a:hover { color: var(--text); }
+.about-links a:hover::after { color: var(--accent); }
+
+@media (max-width: 800px) {
+  .page-head:has(> .page-actions > .version-pill) { flex-direction: row; }
+  .page-actions:has(> .version-pill) { flex: 0 0 auto; align-self: start; width: auto; min-height: 28px; }
+  /* Tâches: filters scroll on one line and the list loses its frame, so the first task shows sooner. */
+  .task-filters-panel, .task-filters-panel + .panel { padding: 0; border: 0; background: none; box-shadow: none; }
+  .task-filters-panel { margin-bottom: var(--space-3); }
+  .task-toolbar { gap: 0; }
+  .task-toolbar .search-bar { background: var(--bg); }
+  .task-toolbar .disclosure { margin-top: 0; border-top: 0; }
+  .task-filters-panel .task-filters { flex-wrap: nowrap; gap: 6px; margin: 0; overflow-x: auto; scrollbar-width: none; }
+  .task-filters .filter-tab { flex: 0 0 auto; padding-inline: var(--space-3); }
+  .task-row.is-ranked { grid-template-columns: 22px 22px minmax(0, 1fr); gap: 10px; padding-block: var(--space-3); }
+  .task-row.is-ranked .task-actions { display: flex; flex-wrap: nowrap; gap: 4px; margin: 2px 0 0 -12px; }
+  .task-row.is-ranked .task-actions .btn { flex: 0 1 auto; width: auto; padding-inline: var(--space-3); }
+  .task-row.is-ranked .btn-complete:not(:hover) { border-color: transparent; }
+  /* Titles stay one line tall on screen but take a 44px touch. */
+  button.task-mark::after { inset: -12px; }
+  button.task-title, .task-card-title { position: relative; }
+  button.task-title::after, .task-card-title::after { content: ""; position: absolute; inset: -13px 0; }
+  /* The week fits: seven equal days, no cut-off Sunday. */
+  .agenda-chips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; overflow: visible; }
+  .agenda-chip { min-width: 0; padding-inline: 2px; border-color: var(--line); background: var(--surface); }
+  .agenda-chip.is-today { box-shadow: inset 0 2px 0 var(--accent); }
+}
+@media (max-width: 800px) {
+  .board-column { padding: 0; }
+}
+/* Icon rail (76px): the version fits without its frame. */
+@media (min-width: 801px) and (max-width: 1199.98px) {
+  .side-rail .version-pill { justify-self: center; padding: 0; border: 0; background: none; font-family: var(--font); }
+}
+/* Native 4K keeps its larger step. */
+@media (min-width: 2560px) {
+  .task-row.is-ranked { grid-template-columns: 40px 28px minmax(0, 1fr); }
+  .task-row.is-ranked .task-mark { width: 28px; height: 28px; }
+  .task-rank { font-size: 18px; line-height: 28px; }
+  .tower-rank { font-size: 20px; }
+  .tower-rank svg { width: 22px; height: 22px; }
+  .version-pill { min-height: 28px; font-size: 14px; }
+}

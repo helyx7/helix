@@ -38,11 +38,12 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - DB schema → new `crates/core/migrations/000N_*.sql`
 - Inbox triage (#24) → `crates/server/src/inbox.rs` + `crates/core/src/inbox.rs` (statuses, auto-archive, migration 0019); UI = `viewInbox` in `assets/dashboard.js`; delay = cleanup key `read_item_days`
 - Secrets (#33) → `crates/core/src/config.rs` (env > `secrets/*.env` > config.toml, redacted Debug), `scripts/calendar-token.sh` (migrate/rotate ICS token), `scripts/ntfy-token.sh`; steps in `docs/exploitation/SERVER.md`
-- Réglages (#27) → `viewSettings` + `SETTINGS_SECTIONS`, `cleanupBlock` (all `/api/defaults` delays + morning hour), `appearancePane` (per-device prefs in localStorage), `aboutPane` (`/api/config` version + update status) in `assets/dashboard.js`
+- Réglages (#27) → `viewSettings` + `SETTINGS_SECTIONS`, `cleanupBlock` (all `/api/defaults` delays + morning hour), `appearancePane` (per-device prefs in localStorage), `aboutPane` (`/api/config` version + update status), `versionPill` (live version: rail footer, « Plus », Réglages) in `assets/dashboard.js`
 - Sync errors in plain French (#28) → `crates/core/src/syncerr.rs` (`explain(raw) -> Friendly{code,message,action,detail}`), used by `core/src/mask.rs` (`mask_urls`, `url_hint`, re-exported by ingest/manage), `ingest/src/manage.rs` (SourceView.last_error_info), `core/src/health.rs` (problem detail + `technical`), `core/src/stats.rs` (errors[].friendly), `server` outcome_json (`error_info`); UI `friendlyError` in `assets/dashboard.js`
 - Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/dashboard.css`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
+- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
 - task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`
