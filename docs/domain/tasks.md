@@ -1,8 +1,8 @@
 # Tâches
 
-Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/server/src/tasks.rs`,
-`task_action` et `snooze_until` (`crates/server/src/lib.rs`), `Engine::upsert`
-(`crates/ingest/src/lib.rs`).
+Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/src/task.rs`
+(statuts et transitions, sans SQL), `crates/server/src/tasks.rs`, `task_action` et `snooze_until`
+(`crates/server/src/lib.rs`), `Engine::upsert` (`crates/ingest/src/lib.rs`).
 
 ## Statuts
 
@@ -14,6 +14,55 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/server
 | `dismissed` | retirée de Helvyx, source intacte | masquée des listes ; voir [trash.md](trash.md) |
 
 La corbeille n'est pas un statut : c'est `trashed_at`, à côté du statut.
+
+## Diagramme d'états
+
+`transition(état, action, maintenant)` (`crates/core/src/task.rs`) donne le nouveau statut ou un refus.
+Tout changement de statut passe par elle ; une tâche est toujours créée `open`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> open : création
+    open --> late : keep_overdue ou snooze, si l'échéance est passée
+    late --> open : reschedule, « Reporter d'un jour » (ntfy), PATCH de l'échéance
+    open --> done : complete, case cochée dans la source
+    late --> done : complete, case cochée dans la source
+    open --> dismissed : dismiss, suppression définitive (tâche de source)
+    late --> dismissed : dismiss, suppression définitive (tâche de source)
+    done --> open : reopen
+    dismissed --> open : reopen, restauration
+```
+
+Toute flèche absente est interdite, en particulier `done` ↔ `dismissed`, et `done` ou `dismissed`
+vers `late`. Les cas qui laissent le statut tel quel :
+
+- `snooze` sur une tâche `late`, ou `open` dont l'échéance n'est pas passée ; `cancel_reminder` ;
+  `reschedule` sur une tâche `open` ; `reopen` sur une tâche active.
+- Action déjà faite (`complete` sur `done`, `keep_overdue` sur `late`, `dismiss` sur `dismissed`) :
+  acceptée sans effet, même à la corbeille. Exception : un bouton ntfy exige une tâche active.
+- Mettre à la corbeille ; restaurer une tâche `open`, `late` ou `done`.
+
+| Refus | Quand |
+|---|---|
+| « cette tâche est dans la corbeille… » | action de l'utilisateur sur une tâche à la corbeille ; vérifié en premier |
+| « cette tâche n'est plus active » | tâche `done` ou `dismissed`, sauf `reopen` |
+| « seules les tâches actives peuvent être modifiées » | `PATCH` d'une tâche `done` ou `dismissed` |
+| « cette tâche n'est pas encore en retard » | `keep_overdue` sans échéance passée |
+
+La synchro, la restauration et la suppression définitive agissent aussi sur une tâche à la corbeille.
+
+## Invariants
+
+1. Une tâche `late` a une échéance passée.
+2. `done_at` est rempli si et seulement si la tâche est `done`.
+3. Une tâche `done` ou `dismissed` ne redevient active que par `reopen` ou la restauration, et
+   toujours en `open`, jamais en `late`.
+4. Une tâche `done`, `dismissed` ou à la corbeille n'envoie aucun rappel. `remind_at` est effacé, sauf
+   quand une case cochée dans la source termine la tâche : il reste alors en base, sans effet.
+5. Une pierre tombale (`purged = 1`) n'est jamais active.
+
+`dismissed_at` n'est pas un invariant : `reopen` ne l'efface pas, et les tâches retirées avant la
+migration 0018 ou supprimées pour de bon n'en ont pas toujours.
 
 ## Actions (`POST /api/tasks/{id}/action`)
 

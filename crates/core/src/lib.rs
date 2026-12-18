@@ -13,6 +13,7 @@ pub mod recurrence;
 pub mod schedule;
 pub mod stats;
 pub mod syncerr;
+pub mod task;
 pub mod trash;
 
 pub use config::Config;

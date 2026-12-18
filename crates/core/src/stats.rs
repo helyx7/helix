@@ -13,6 +13,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
+use crate::task::TaskStatus;
 
 /// Weeks of completed tasks shown, the current week included.
 pub const DONE_WEEKS: i64 = 8;
@@ -561,7 +562,7 @@ async fn daily(
     .fetch_all(pool)
     .await?;
 
-    let due: Vec<(String, String, Option<String>)> = sqlx::query_as(
+    let due: Vec<(String, TaskStatus, Option<String>)> = sqlx::query_as(
         "SELECT due_at, status, done_at FROM tasks
          WHERE due_at IS NOT NULL AND julianday(due_at) >= julianday(?)
            AND trashed_at IS NULL AND purged = 0",
@@ -602,7 +603,10 @@ async fn daily(
             .as_deref()
             .and_then(parse_utc)
             .is_some_and(|d| d > due_at);
-        let open = matches!(status.as_str(), "open" | "late");
+        let open = match status {
+            TaskStatus::Open | TaskStatus::Late => true,
+            TaskStatus::Done | TaskStatus::Dismissed => false,
+        };
         if due_at < now && (open || done_after_due) {
             *late.entry(day).or_default() += 1;
         }

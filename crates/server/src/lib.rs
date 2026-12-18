@@ -29,6 +29,7 @@ use helvyx_core::models::{
 };
 use helvyx_core::notifications;
 use helvyx_core::schedule;
+use helvyx_core::task::{TaskAction, TaskRefusal, TaskStatus, transition};
 use helvyx_ingest::Engine;
 use helvyx_ingest::manage::{self, SourceError, SourceView};
 use helvyx_notify::Notifier;
@@ -168,6 +169,11 @@ impl From<sqlx::Error> for AppError {
 impl From<anyhow::Error> for AppError {
     fn from(e: anyhow::Error) -> Self {
         Self::internal(e)
+    }
+}
+impl From<TaskRefusal> for AppError {
+    fn from(refusal: TaskRefusal) -> Self {
+        Self::bad(refusal.to_string())
     }
 }
 
@@ -938,24 +944,20 @@ async fn patch_item(
 }
 
 /// Remind later: keep the due date, hide the task from the active lists until
-/// `remind` (a still-open overdue task becomes "late" so it leaves the inbox).
+/// `remind`. `status` comes from [`TaskAction::Snooze`].
 async fn snooze_until(
     pool: &sqlx::SqlitePool,
-    task: &Task,
+    task_id: i64,
+    status: TaskStatus,
     remind: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    let status = if task.status == "open" && task_is_overdue(task.due_at.as_deref()) {
-        "late"
-    } else {
-        task.status.as_str()
-    };
     sqlx::query("UPDATE tasks SET status = ?, remind_at = ? WHERE id = ?")
         .bind(status)
         .bind(remind.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-        .bind(task.id)
+        .bind(task_id)
         .execute(pool)
         .await?;
-    cancel_pending_task_reminders(pool, task.id).await?;
+    cancel_pending_task_reminders(pool, task_id).await?;
     Ok(())
 }
 
@@ -982,20 +984,17 @@ async fn task_action(
         .ok_or_else(AppError::not_found)?;
 
     let mut next_task_id = None;
+    let next_status = |action| transition(&current.state(), action, Utc::now());
     match req.action.as_str() {
         "complete" => {
-            if current.status != "done" {
-                require_active_task(&current)?;
-                next_task_id = tasks::complete(&state.pool, state.notifier.timezone(), id).await?;
-            }
+            next_task_id =
+                tasks::complete(&state.pool, state.notifier.timezone(), &current).await?;
         }
         "keep_overdue" => {
-            if current.status != "late" {
-                require_active_task(&current)?;
-                if !task_is_overdue(current.due_at.as_deref()) {
-                    return Err(AppError::bad("cette tâche n'est pas encore en retard"));
-                }
-                sqlx::query("UPDATE tasks SET status = 'late', remind_at = NULL WHERE id = ?")
+            let status = next_status(TaskAction::KeepOverdue)?;
+            if status != current.status {
+                sqlx::query("UPDATE tasks SET status = ?, remind_at = NULL WHERE id = ?")
+                    .bind(status)
                     .bind(id)
                     .execute(&state.pool)
                     .await?;
@@ -1003,7 +1002,7 @@ async fn task_action(
             }
         }
         "reschedule" => {
-            require_active_task(&current)?;
+            let status = next_status(TaskAction::Reschedule)?;
             let raw = req
                 .due_at
                 .as_deref()
@@ -1018,19 +1017,21 @@ async fn task_action(
                 ));
             }
             sqlx::query(
-                "UPDATE tasks SET due_at = ?, due_all_day = 0, status = 'open', done_at = NULL,
+                "UPDATE tasks SET due_at = ?, due_all_day = 0, status = ?, done_at = NULL,
                  remind_at = NULL, managed_by_source = 0 WHERE id = ?",
             )
             .bind(due_at)
+            .bind(status)
             .bind(id)
             .execute(&state.pool)
             .await?;
             cancel_pending_task_reminders(&state.pool, id).await?;
         }
         "dismiss" => {
-            if current.status != "dismissed" {
-                require_active_task(&current)?;
-                sqlx::query("UPDATE tasks SET status = 'dismissed', remind_at = NULL, dismissed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?")
+            let status = next_status(TaskAction::Dismiss)?;
+            if status != current.status {
+                sqlx::query("UPDATE tasks SET status = ?, remind_at = NULL, dismissed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?")
+                    .bind(status)
                     .bind(id)
                     .execute(&state.pool)
                     .await?;
@@ -1038,7 +1039,7 @@ async fn task_action(
             }
         }
         "snooze" => {
-            require_active_task(&current)?;
+            let status = next_status(TaskAction::Snooze)?;
             // Remind later: the original due date is kept, the task leaves the
             // active lists until `remind_at`.
             let remind = match (req.preset.as_deref(), req.remind_at.as_deref()) {
@@ -1054,10 +1055,10 @@ async fn task_action(
             if remind <= Utc::now() {
                 return Err(AppError::bad("le rappel doit être dans le futur"));
             }
-            snooze_until(&state.pool, &current, remind).await?;
+            snooze_until(&state.pool, id, status, remind).await?;
         }
         "cancel_reminder" => {
-            require_active_task(&current)?;
+            next_status(TaskAction::CancelReminder)?;
             sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = ?")
                 .bind(id)
                 .execute(&state.pool)
@@ -1065,20 +1066,21 @@ async fn task_action(
             cancel_pending_task_reminders(&state.pool, id).await?;
         }
         "reopen" => {
-            require_not_trashed(&current)?;
+            let status = next_status(TaskAction::Reopen)?;
             // Done or dismissed → open again. Already-active tasks are a no-op.
             // A repeating task's next occurrence (if any) is kept.
-            if matches!(current.status.as_str(), "done" | "dismissed") {
+            if status != current.status {
                 // A source task whose item still exists follows its source
                 // again (title/date updates), like before it was closed.
                 sqlx::query(
-                    "UPDATE tasks SET status = 'open', done_at = NULL, remind_at = NULL,
+                    "UPDATE tasks SET status = ?, done_at = NULL, remind_at = NULL,
                      managed_by_source = CASE
                          WHEN origin = 'source' AND item_id IS NOT NULL
                               AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
                          THEN 1 ELSE managed_by_source END,
                      updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ? AND purged = 0",
                 )
+                .bind(status)
                 .bind(id)
                 .execute(&state.pool)
                 .await?;
@@ -1094,36 +1096,12 @@ async fn task_action(
     Ok(Json(value))
 }
 
-fn require_not_trashed(task: &Task) -> Result<(), AppError> {
-    if task.trashed_at.is_some() {
-        return Err(AppError::bad(
-            "cette tâche est dans la corbeille : restaure-la d'abord",
-        ));
-    }
-    Ok(())
-}
-
-fn require_active_task(task: &Task) -> Result<(), AppError> {
-    require_not_trashed(task)?;
-    if matches!(task.status.as_str(), "open" | "late") {
-        Ok(())
-    } else {
-        Err(AppError::bad("cette tâche n'est plus active"))
-    }
-}
-
 pub(crate) fn parse_task_due(raw: &str) -> Result<String, AppError> {
     let date = DateTime::parse_from_rfc3339(raw)
         .map_err(|_| AppError::bad("date invalide : utilise une date ISO avec fuseau"))?;
     Ok(date
         .with_timezone(&Utc)
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-}
-
-fn task_is_overdue(due_at: Option<&str>) -> bool {
-    due_at
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .is_some_and(|due| due.with_timezone(&Utc) < Utc::now())
 }
 
 pub(crate) async fn cancel_pending_task_reminders(
@@ -1814,16 +1792,17 @@ async fn notification_action(
     let Some(task) = task else {
         return Err(AppError::not_found());
     };
-    require_active_task(&task)?;
+    // A button on a closed task is refused, even « Terminé » on a done one.
+    task.state().require_active()?;
     let message = match action.as_str() {
         notifications::ACTION_COMPLETE => {
-            tasks::complete(&state.pool, state.notifier.timezone(), task_id).await?;
+            tasks::complete(&state.pool, state.notifier.timezone(), &task).await?;
             format!("Terminé : {}", task.title)
         }
         notifications::ACTION_POSTPONE => {
             let tz = state.notifier.timezone();
             let next = postponed_due(task.due_at.as_deref(), Utc::now(), tz);
-            tasks::reschedule_to(&state.pool, tz, task_id, next).await?;
+            tasks::reschedule_to(&state.pool, tz, &task, next).await?;
             format!("Reporté d'un jour : {}", task.title)
         }
         notifications::ACTION_SNOOZE_HOUR | notifications::ACTION_SNOOZE_TOMORROW => {
@@ -1833,7 +1812,8 @@ async fn notification_action(
             } else {
                 tasks::Snooze::Tomorrow
             };
-            snooze_until(&state.pool, &task, preset.target(Utc::now(), tz)).await?;
+            let status = transition(&task.state(), TaskAction::Snooze, Utc::now())?;
+            snooze_until(&state.pool, task_id, status, preset.target(Utc::now(), tz)).await?;
             format!("Reporté {} : {}", preset.label(), task.title)
         }
         _ => return Err(AppError::bad("action inconnue")),

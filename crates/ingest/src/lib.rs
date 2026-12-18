@@ -1,5 +1,6 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use helvyx_core::task::{TaskAction, TaskState, TaskStatus, transition};
 use helvyx_core::{config::Config, models::Source};
 use helvyx_notify::Notifier;
 use sha2::{Digest, Sha256};
@@ -611,15 +612,27 @@ impl Engine {
                 .await?;
                 // A ticked line (`- [x]`) finishes the task it made. Only when the
                 // item changed (or is new), so a task reopened in Helvyx stays open.
-                let open_task: Option<(i64,)> = sqlx::query_as(
-                    "SELECT id FROM tasks
-                     WHERE item_id = ? AND managed_by_source = 1 AND status IN ('open', 'late')
-                     LIMIT 1",
-                )
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
-                if let (true, true, Some((task_id,))) = (item.done, changed, open_task) {
+                let open_task: Option<(i64, TaskStatus, Option<String>, Option<String>)> =
+                    sqlx::query_as(
+                        "SELECT id, status, trashed_at, due_at FROM tasks
+                         WHERE item_id = ? AND managed_by_source = 1 AND status IN ('open', 'late')
+                         LIMIT 1",
+                    )
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+                if let (true, true, Some((task_id, status, trashed_at, due_at))) =
+                    (item.done, changed, open_task)
+                    && let Ok(status) = transition(
+                        &TaskState {
+                            status,
+                            trashed_at,
+                            due_at,
+                        },
+                        TaskAction::CompleteFromSource,
+                        Utc::now(),
+                    )
+                {
                     sqlx::query(
                         "DELETE FROM notifications
                          WHERE status = 'pending' AND dedupe_key LIKE ?",
@@ -628,10 +641,11 @@ impl Engine {
                     .execute(&self.pool)
                     .await?;
                     sqlx::query(
-                        "UPDATE tasks SET status = 'done', done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
+                        "UPDATE tasks SET status = ?, done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
                          updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
                          WHERE id = ?",
                     )
+                    .bind(status)
                     .bind(task_id)
                     .execute(&self.pool)
                     .await?;
@@ -902,6 +916,38 @@ mod trash_sync_tests {
         again.done = true;
         engine.upsert(&source, again).await.unwrap();
         assert_eq!(status(engine.pool.clone()).await, "open");
+    }
+
+    #[tokio::test]
+    async fn ticked_line_completes_active_tasks_only_even_in_the_trash() {
+        for (from, trashed_at, expected) in [
+            ("open", None, "done"),
+            ("late", None, "done"),
+            ("late", Some("2026-05-03T00:00:00Z"), "done"),
+            ("dismissed", None, "dismissed"),
+        ] {
+            let (engine, source) = engine().await;
+            engine.upsert(&source, assignment("Rendu")).await.unwrap();
+            sqlx::query("UPDATE tasks SET status = ?, trashed_at = ?")
+                .bind(from)
+                .bind(trashed_at)
+                .execute(&engine.pool)
+                .await
+                .unwrap();
+            let mut ticked = assignment("Rendu");
+            ticked.done = true;
+            engine.upsert(&source, ticked).await.unwrap();
+            let (status, trash): (String, Option<String>) =
+                sqlx::query_as("SELECT status, trashed_at FROM tasks")
+                    .fetch_one(&engine.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                (status.as_str(), trash.as_deref()),
+                (expected, trashed_at),
+                "from {from}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@
 //! shows. Manual rows are really deleted. The sync never writes
 //! `trashed_at`, `decided_at`, `archived`, `purged` or `hidden`.
 
+use crate::task::{TaskAction, TaskState, TaskStatus, transition};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
@@ -52,10 +53,10 @@ pub async fn counts(pool: &SqlitePool) -> Result<(i64, i64)> {
     Ok((past, trash))
 }
 
-async fn cancel_pending(pool: &SqlitePool, prefix: &str, id: i64) -> Result<()> {
+async fn cancel_pending(db: impl sqlx::SqliteExecutor<'_>, prefix: &str, id: i64) -> Result<()> {
     sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
         .bind(format!("{prefix}:{id}:%"))
-        .execute(pool)
+        .execute(db)
         .await?;
     Ok(())
 }
@@ -88,30 +89,39 @@ pub async fn can_delete_for_good(pool: &SqlitePool, kind: &str, id: i64) -> Resu
 
 /// Delete a task for good: manual rows disappear, source rows keep a tombstone.
 pub async fn delete_task_for_good(pool: &SqlitePool, id: i64) -> Result<bool> {
-    let Some((origin,)): Option<(String,)> =
-        sqlx::query_as("SELECT origin FROM tasks WHERE id = ?")
+    // Write lock first: the status must not change between the read and the write.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let Some((origin, status, trashed_at, due_at)): Option<(String, TaskStatus, _, _)> =
+        sqlx::query_as("SELECT origin, status, trashed_at, due_at FROM tasks WHERE id = ?")
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?
     else {
         return Ok(false);
     };
-    cancel_pending(pool, "task", id).await?;
+    cancel_pending(&mut *tx, "task", id).await?;
     if origin == "manual" {
         sqlx::query("DELETE FROM tasks WHERE id = ?")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
     } else {
+        let state = TaskState {
+            status,
+            trashed_at,
+            due_at,
+        };
+        let status = transition(&state, TaskAction::DeleteForGood, Utc::now())?;
         sqlx::query(
-            "UPDATE tasks SET purged = 1, trashed_at = NULL, remind_at = NULL,
-             status = CASE WHEN status IN ('open', 'late') THEN 'dismissed' ELSE status END,
+            "UPDATE tasks SET purged = 1, trashed_at = NULL, remind_at = NULL, status = ?,
              managed_by_source = 0 WHERE id = ?",
         )
+        .bind(status)
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
     Ok(true)
 }
 
