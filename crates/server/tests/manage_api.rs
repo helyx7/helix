@@ -2473,3 +2473,136 @@ async fn reschedule_to_an_exact_time_is_no_longer_all_day() {
         .await;
     assert_eq!(t["due_all_day"], false);
 }
+
+/// Every action on every status, in and out of the trash, for a task overdue since 2020.
+/// The rules live in `helvyx_core::task`; this checks that the API follows them.
+#[tokio::test]
+async fn task_actions_follow_the_state_diagram() {
+    const INACTIVE: &str = "cette tâche n'est plus active";
+    const TRASHED: &str = "cette tâche est dans la corbeille : restaure-la d'abord";
+    const NOT_EDITABLE: &str = "seules les tâches actives peuvent être modifiées";
+    const NOT_TRASHED: &str = "seul un élément de la corbeille peut être supprimé pour de bon";
+    const STATUSES: [&str; 4] = ["open", "late", "done", "dismissed"];
+
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let future = (Utc::now() + Duration::days(2)).to_rfc3339();
+    let action = |body: Value| ("POST", "/api/tasks/1/action", Some(body));
+    // (request, outcome per status, outcome per status in the trash)
+    let cases = [
+        (
+            action(json!({"action":"complete"})),
+            ["done", "done", "done", INACTIVE],
+            [TRASHED, TRASHED, "done", TRASHED],
+        ),
+        (
+            action(json!({"action":"keep_overdue"})),
+            ["late", "late", INACTIVE, INACTIVE],
+            [TRASHED, "late", TRASHED, TRASHED],
+        ),
+        (
+            action(json!({"action":"reschedule","due_at":future})),
+            ["open", "open", INACTIVE, INACTIVE],
+            [TRASHED; 4],
+        ),
+        (
+            // The state is checked before the request body.
+            action(json!({"action":"reschedule"})),
+            [
+                "choisis une nouvelle échéance",
+                "choisis une nouvelle échéance",
+                INACTIVE,
+                INACTIVE,
+            ],
+            [TRASHED; 4],
+        ),
+        (
+            action(json!({"action":"dismiss"})),
+            ["dismissed", "dismissed", INACTIVE, "dismissed"],
+            [TRASHED, TRASHED, TRASHED, "dismissed"],
+        ),
+        (
+            action(json!({"action":"snooze","preset":"1h"})),
+            ["late", "late", INACTIVE, INACTIVE],
+            [TRASHED; 4],
+        ),
+        (
+            action(json!({"action":"snooze"})),
+            [
+                "choisis quand te le rappeler",
+                "choisis quand te le rappeler",
+                INACTIVE,
+                INACTIVE,
+            ],
+            [TRASHED; 4],
+        ),
+        (
+            action(json!({"action":"cancel_reminder"})),
+            ["open", "late", INACTIVE, INACTIVE],
+            [TRASHED; 4],
+        ),
+        (
+            action(json!({"action":"reopen"})),
+            ["open", "late", "open", "open"],
+            [TRASHED; 4],
+        ),
+        (
+            ("PATCH", "/api/tasks/1", Some(json!({"due_at":future}))),
+            ["open", "open", NOT_EDITABLE, NOT_EDITABLE],
+            [TRASHED; 4],
+        ),
+        (
+            ("PATCH", "/api/tasks/1", Some(json!({"title":"Autre"}))),
+            ["open", "late", NOT_EDITABLE, NOT_EDITABLE],
+            [TRASHED; 4],
+        ),
+        (("DELETE", "/api/tasks/1", None), STATUSES, STATUSES),
+        (
+            ("POST", "/api/trash/task/1/restore", None),
+            ["open", "late", "done", "open"],
+            ["open", "late", "done", "open"],
+        ),
+        (
+            ("DELETE", "/api/trash/task/1", None),
+            [NOT_TRASHED, NOT_TRASHED, "done", "dismissed"],
+            ["dismissed", "dismissed", "done", "dismissed"],
+        ),
+    ];
+    for ((method, uri, body), listed, trashed) in cases {
+        for (in_trash, expected) in [(false, listed), (true, trashed)] {
+            for (from, expected) in STATUSES.into_iter().zip(expected) {
+                sqlx::query("DELETE FROM tasks")
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                sqlx::query(
+                    "INSERT INTO tasks (id, title, status, due_at, remind_at, done_at, dismissed_at, trashed_at, origin)
+                     VALUES (1, 'T', ?1, '2020-01-01T10:00:00Z', '2099-01-01T08:00:00Z',
+                             iif(?1 = 'done', '2020-01-02T10:00:00Z', NULL),
+                             iif(?1 = 'dismissed', '2020-01-02T10:00:00Z', NULL),
+                             iif(?2, '2020-01-03T10:00:00Z', NULL), 'source')",
+                )
+                .bind(from)
+                .bind(in_trash)
+                .execute(pool)
+                .await
+                .unwrap();
+                let (code, answer) = app.call(method, uri, body.clone()).await;
+                let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = 1")
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                let context = format!("{method} {uri} {body:?} from {from}, trash: {in_trash}");
+                if STATUSES.contains(&expected) {
+                    assert!(code.is_success(), "{context}: {answer}");
+                    assert_eq!(status, expected, "{context}");
+                } else {
+                    assert_eq!(code, StatusCode::BAD_REQUEST, "{context}");
+                    assert_eq!(answer["error"], expected, "{context}");
+                    assert_eq!(status, from, "a refused action changes nothing: {context}");
+                }
+            }
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use crate::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
@@ -150,7 +151,7 @@ pub struct Task {
     pub priority: i64,
     pub category: Option<String>,
     pub labels: Option<String>,
-    pub status: String,
+    pub status: TaskStatus,
     pub created_at: String,
     pub managed_by_source: i64,
     /// The user's description, else the linked item's body (see `TASK_COLUMNS`).

@@ -8,6 +8,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helvyx_core::models::Task;
 use helvyx_core::recurrence::{Recurrence, to_utc};
+use helvyx_core::task::{TaskAction, TaskRefusal, TaskStatus, transition};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -44,7 +45,7 @@ pub struct TaskView {
     pub tags: Vec<String>,
     /// Raw JSON of `tags`, kept for older clients.
     pub labels: Option<String>,
-    pub status: String,
+    pub status: TaskStatus,
     pub origin: String,
     pub deletable: bool,
     pub recurrence: Option<Recurrence>,
@@ -698,12 +699,15 @@ pub async fn update(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
-    crate::require_not_trashed(&current)?;
-    if !matches!(current.status.as_str(), "open" | "late") {
-        return Err(AppError::bad(
-            "seules les tâches actives peuvent être modifiées",
-        ));
-    }
+    let task_state = current.state();
+    task_state
+        .require_active()
+        .map_err(|refusal| match refusal {
+            TaskRefusal::Inactive => {
+                AppError::bad("seules les tâches actives peuvent être modifiées")
+            }
+            other => other.into(),
+        })?;
     let tz = state.notifier.timezone();
 
     // Due date: either field may be sent; null on either clears.
@@ -736,7 +740,12 @@ pub async fn update(
         qb.push(", due_all_day = ")
             .push_bind(due.as_ref().is_some_and(|d| d.1));
         // A new date reopens a task kept "late" and drops its snooze.
-        qb.push(", status = 'open', done_at = NULL, remind_at = NULL");
+        qb.push(", status = ").push_bind(transition(
+            &task_state,
+            TaskAction::Reschedule,
+            Utc::now(),
+        )?);
+        qb.push(", done_at = NULL, remind_at = NULL");
     }
     if let Some(c) = p.category {
         qb.push(", category = ").push_bind(clean_category(c)?);
@@ -976,19 +985,21 @@ pub async fn check_order(
 // ---------- completion + recurrence ----------
 
 /// Mark a task done. If it repeats, create the next occurrence (same fields,
-/// checklist reset, next future due date) and return its id.
-pub async fn complete(pool: &SqlitePool, tz: Tz, id: i64) -> Result<Option<i64>, AppError> {
-    let task: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(AppError::not_found)?;
+/// checklist reset, next future due date) and return its id. Already done: no effect.
+pub async fn complete(pool: &SqlitePool, tz: Tz, task: &Task) -> Result<Option<i64>, AppError> {
+    let id = task.id;
+    let status = transition(&task.state(), TaskAction::Complete, Utc::now())?;
+    if status == task.status {
+        return Ok(None);
+    }
     let mut tx = pool.begin().await?;
     let changed = sqlx::query(
-        "UPDATE tasks SET status = 'done', done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
+        // Still active: two requests at once must not create two next occurrences.
+        "UPDATE tasks SET status = ?, done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
          remind_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
          WHERE id = ? AND status IN ('open', 'late')",
     )
+    .bind(status)
     .bind(id)
     .execute(&mut *tx)
     .await?
@@ -1114,21 +1125,24 @@ impl Snooze {
 pub async fn reschedule_to(
     pool: &SqlitePool,
     tz: Tz,
-    id: i64,
+    task: &Task,
     due: DateTime<Utc>,
 ) -> Result<(), AppError> {
+    let id = task.id;
+    let status = transition(&task.state(), TaskAction::Reschedule, Utc::now())?;
     let changed = sqlx::query(
-        "UPDATE tasks SET due_at = ?, due_all_day = 0, status = 'open', done_at = NULL,
+        "UPDATE tasks SET due_at = ?, due_all_day = 0, status = ?, done_at = NULL,
          remind_at = NULL, managed_by_source = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
          WHERE id = ? AND status IN ('open', 'late')",
     )
     .bind(due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    .bind(status)
     .bind(id)
     .execute(pool)
     .await?
     .rows_affected();
     if changed == 0 {
-        return Err(AppError::bad("cette tâche n'est plus active"));
+        return Err(TaskRefusal::Inactive.into());
     }
     cancel_pending_task_reminders(pool, id).await?;
     let days = (due.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())

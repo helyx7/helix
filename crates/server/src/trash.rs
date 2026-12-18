@@ -7,7 +7,9 @@ use crate::tasks::{TASK_SELECT, TaskView, views};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, State};
+use chrono::Utc;
 use helvyx_core::models::{Event, Item, Task};
+use helvyx_core::task::{TaskAction, TaskState, transition};
 use helvyx_core::trash;
 use serde_json::{Value, json};
 
@@ -84,14 +86,28 @@ pub async fn restore(
 ) -> Result<Json<Value>, AppError> {
     let changed = match kind.as_str() {
         // A retired task comes back open.
-        "task" => sqlx::query(
-            "UPDATE tasks SET trashed_at = NULL, status = CASE WHEN status = 'dismissed' THEN 'open' ELSE status END,
-             dismissed_at = NULL WHERE id = ? AND purged = 0",
-        )
+        "task" => {
+            // Write lock first: the status must not change between the read and the write.
+            let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let task: TaskState = sqlx::query_as(
+                "SELECT status, trashed_at, due_at FROM tasks WHERE id = ? AND purged = 0",
+            )
             .bind(id)
-            .execute(&state.pool)
+            .fetch_optional(&mut *tx)
             .await?
-            .rows_affected(),
+            .ok_or_else(AppError::not_found)?;
+            let status = transition(&task, TaskAction::Restore, Utc::now())?;
+            let changed = sqlx::query(
+                "UPDATE tasks SET trashed_at = NULL, status = ?, dismissed_at = NULL WHERE id = ?",
+            )
+            .bind(status)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            tx.commit().await?;
+            changed
+        }
         "event" => {
             // Same series as trashing: the moved occurrences come back with it.
             let mut changed = 0;
