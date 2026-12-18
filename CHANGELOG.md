@@ -3,6 +3,11 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## 0.1.0.3 — Nouveau logo Helix H et interface affinée
+
+- **Identité** : nouveau logo géométrique Helix H (favicon, icônes PWA, bannière GitHub).
+- **Interface** : retouches visuelles du thème rouge/noir (contraste, cartes, barre active), correctif du débordement mobile sur Aujourd’hui, badge de version en direct dans le menu et les réglages, cache PWA mis à jour.
+
 ## 0.1.0.2 — Statuts et logique des tâches
 
 - Les statuts et transitions des tâches sont centralisés dans `core::task` (`TaskStatus`, diagramme et invariants dans `docs/domain/tasks.md`), sans changement de comportement.
